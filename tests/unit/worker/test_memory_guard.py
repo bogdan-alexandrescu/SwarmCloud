@@ -21,8 +21,17 @@ What is pinned here:
   * against the real process table: a real `sleep` grandchild under a
     `start_new_session` child is killed, and only it.
 
-No real process is signalled except in the last test, which kills only the
-`sleep` it started. Imports are inside the tests so each one fails on its own.
+No test signals a process it did not spawn (issue 518: run inside an agent's
+container, a widened victim rule once SIGKILLed the agent's own CLI). It is
+enforced, not trusted to `memory_guard_victim`: a test that runs the guard over
+the real process table passes `kill=OwnTreeKill(...)`, which signals only the
+pids that test started and records any other; and the autouse fixture in this
+directory's conftest.py replaces the sampler's default kill
+(`metrics._signal_process`) with a recorder that signals nothing and fails the
+test at teardown, so a sampler built without `kill=` can never deliver a signal.
+The worker's pid is passed to the guard explicitly (`worker_pid`), never read
+from `os.getpid()`, which under pytest is pytest. Imports are inside the tests
+so each one fails on its own.
 """
 
 from __future__ import annotations
@@ -40,6 +49,8 @@ GIB = 1024**3
 LIMIT = 8 * GIB
 
 RUNNER, CLI, BASH, PYTEST, NODE, OUTSIDER = 1000, 1001, 1002, 1003, 1004, 2000
+#: The worker in a scripted table: a fixed pid, never this test's own.
+WORKER = 900
 
 
 class NoCpu:
@@ -68,10 +79,29 @@ class Kills:
         self.sent.append((pid, sig))
 
 
+class OwnTreeKill:
+    """A kill that signals only the pids its test spawned (issue 518).
+
+    Any other pid is recorded in `.escaped` and NOT signalled, so a victim rule
+    that wanders out of the test's tree -- to the worker, the agent CLI or
+    pytest itself -- cannot hurt the container the test runs in.
+    """
+
+    def __init__(self, allowed: set[int]) -> None:
+        self.allowed = frozenset(allowed)
+        self.escaped: list[int] = []
+
+    def __call__(self, pid: int, sig: int) -> None:
+        if pid in self.allowed:
+            os.kill(pid, sig)
+        else:
+            self.escaped.append(pid)
+
+
 def _tree(*, worker_rss: int = 300 << 20, runner_rss: int = 80 << 20, cli_rss: int = 400 << 20):
     from agent_worker.metrics import ProcessInfo
 
-    worker = os.getpid()
+    worker = WORKER
     return [
         ProcessInfo(pid=worker, ppid=1, pgid=worker, rss_bytes=worker_rss, name="python"),
         # procman starts the runner with start_new_session: its own group.
@@ -85,7 +115,7 @@ def _tree(*, worker_rss: int = 300 << 20, runner_rss: int = 80 << 20, cli_rss: i
     ]
 
 
-def _sampler(*, fraction_of_max: float, table, kill, clock=None, current=None, interval=2.0):
+def _sampler(*, fraction_of_max: float, table, kill, clock=None, current=None, interval=2.0, worker_pid=WORKER):
     from agent_worker.metrics import ResourceSampler
 
     reading = {"current": int(LIMIT * fraction_of_max)} if current is None else current
@@ -101,6 +131,7 @@ def _sampler(*, fraction_of_max: float, table, kill, clock=None, current=None, i
         memory_max_reader=lambda: LIMIT,
         process_table=table,
         kill=kill,
+        worker_pid=worker_pid,
     )
 
 
@@ -149,13 +180,13 @@ def test_the_worker_the_runner_and_the_cli_are_never_chosen(biggest):
 
     assert kills.sent == [(PYTEST, signal.SIGKILL)]
     chosen = [pid for pid, _ in kills.sent]
-    assert os.getpid() not in chosen and RUNNER not in chosen and CLI not in chosen
+    assert WORKER not in chosen and RUNNER not in chosen and CLI not in chosen
 
 
 def test_a_process_outside_the_runners_tree_and_group_is_never_chosen():
     from agent_worker.metrics import ProcessInfo
 
-    worker = os.getpid()
+    worker = WORKER
     table = [
         ProcessInfo(pid=worker, ppid=1, pgid=worker, rss_bytes=1 * GIB, name="python"),
         ProcessInfo(pid=RUNNER, ppid=worker, pgid=RUNNER, rss_bytes=1 * GIB, name="python"),
@@ -191,7 +222,7 @@ def test_a_process_in_the_runners_group_but_reparented_away_is_still_a_candidate
 def test_with_no_candidate_nothing_is_killed_and_nothing_raises():
     from agent_worker.metrics import ProcessInfo
 
-    worker = os.getpid()
+    worker = WORKER
     table = [
         ProcessInfo(pid=worker, ppid=1, pgid=worker, rss_bytes=1 * GIB, name="python"),
         ProcessInfo(pid=RUNNER, ppid=worker, pgid=RUNNER, rss_bytes=1 * GIB, name="python"),
@@ -236,6 +267,7 @@ def test_a_reader_or_a_kill_that_raises_does_not_take_the_sampler_down():
         memory_max_reader=lambda: LIMIT,
         process_table=_tree,
         kill=kills,
+        worker_pid=WORKER,
     )
     sampler.sample_once()
     assert kills.sent == []
@@ -257,6 +289,7 @@ def test_no_runner_or_no_limit_means_no_kill():
             memory_max_reader=lambda limit=limit: limit,
             process_table=_tree,
             kill=kills,
+            worker_pid=WORKER,
         )
         sampler.sample_once()
         assert kills.sent == []
@@ -390,6 +423,9 @@ def test_a_real_sleep_grandchild_is_killed_and_only_it():
                 time.sleep(0.05)
         assert cli and sleeper, "the tree did not come up"
 
+        # Only the `sleep` this test started may be signalled: not the runner,
+        # not the sh, and nothing outside the tree (issue 518).
+        kill = OwnTreeKill({sleeper[0]})
         sampler = ResourceSampler(
             pid_provider=lambda: runner.pid,
             disk_provider=lambda: 0,
@@ -401,11 +437,13 @@ def test_a_real_sleep_grandchild_is_killed_and_only_it():
             # from a scripted `memory.current`.
             memory_stat_reader=dict,
             memory_max_reader=lambda: LIMIT,
+            kill=kill,
         )
         sampler.sample_once()
 
         kills = sampler.drain_guard_kills()
         assert [k["pid"] for k in kills] == [sleeper[0]]
+        assert kill.escaped == []
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and _alive(sleeper[0]):
             time.sleep(0.05)
@@ -414,6 +452,190 @@ def test_a_real_sleep_grandchild_is_killed_and_only_it():
     finally:
         os.killpg(runner.pid, signal.SIGKILL)
         runner.wait(timeout=10)
+
+
+def _decoy() -> subprocess.Popen:
+    """A `sleep 60` this test owns, in its own session: the only process it may signal."""
+    return subprocess.Popen(["sleep", "60"], start_new_session=True)  # noqa: S603,S607 - fixed argv
+
+
+def _end(decoy: subprocess.Popen) -> None:
+    decoy.kill()
+    decoy.wait(timeout=10)
+
+
+def test_a_guarded_kill_refuses_a_pid_outside_its_tree():
+    decoy = _decoy()
+    try:
+        kill = OwnTreeKill(set())
+
+        kill(decoy.pid, signal.SIGKILL)
+
+        time.sleep(0.1)
+        assert decoy.poll() is None
+        assert kill.escaped == [decoy.pid]
+    finally:
+        _end(decoy)
+
+
+def test_a_real_table_sampler_built_without_a_kill_cannot_signal_a_real_process(
+    monkeypatch, _guard_kill_refused
+):
+    """Red first (issue 518): a victim rule that widens past the test's tree.
+
+    The patched rule stands for any `memory_guard_victim` that returns a process
+    the test did not mean to touch -- on the day of the issue, the agent's own
+    CLI. With the default kill left in place, the conftest's refusal must take
+    the signal: the decoy lives and the attempt is recorded.
+    """
+    if not Path("/proc/self/stat").exists():
+        pytest.skip("no procfs")
+    from agent_worker import metrics
+    from agent_worker.metrics import ProcessInfo, ResourceSampler
+
+    decoy = _decoy()
+    try:
+        victim = ProcessInfo(pid=decoy.pid, ppid=os.getpid(), pgid=decoy.pid, rss_bytes=1 << 20, name="sleep")
+        monkeypatch.setattr(metrics, "memory_guard_victim", lambda *args, **kwargs: victim)
+        sampler = ResourceSampler(
+            pid_provider=lambda: decoy.pid,
+            disk_provider=lambda: 0,
+            memory_limit_bytes=LIMIT,
+            cpu_meter=NoCpu(),
+            clock=Clock(),
+            memory_current_reader=lambda: LIMIT,
+            memory_stat_reader=dict,
+            memory_max_reader=lambda: LIMIT,
+        )
+
+        sampler.sample_once()
+
+        time.sleep(0.1)
+        assert decoy.poll() is None, "the sampler's default kill reached a real process"
+        assert [pid for pid, _ in _guard_kill_refused] == [decoy.pid]
+        _guard_kill_refused.clear()
+    finally:
+        _end(decoy)
+
+
+def _victim(table, runner, worker):
+    from agent_worker.metrics import memory_guard_victim
+
+    return memory_guard_victim(table, runner, worker_pid=worker)
+
+
+def test_the_worker_pid_passed_in_is_never_chosen_even_when_it_is_the_largest_in_the_group():
+    from agent_worker.metrics import ProcessInfo
+
+    table = _tree() + [
+        # The worker, reparented and in the runner's group: the largest of all.
+        ProcessInfo(pid=5000, ppid=1, pgid=RUNNER, rss_bytes=30 * GIB, name="python"),
+    ]
+
+    chosen = _victim(table, RUNNER, 5000)
+
+    assert chosen is not None and chosen.pid == PYTEST
+
+
+def test_the_guard_does_not_read_its_own_pid():
+    """Under pytest `os.getpid()` is pytest, not the worker: it must not be consulted.
+
+    This process sits in the runner's group as the largest; the worker is
+    another pid. Only a function that ignores `os.getpid()` picks this pid --
+    a pure call on a scripted table, so nothing is signalled.
+    """
+    from agent_worker.metrics import ProcessInfo
+
+    me = os.getpid()
+    table = [p for p in _tree() if p.pid != me] + [
+        ProcessInfo(pid=me, ppid=BASH, pgid=RUNNER, rss_bytes=30 * GIB, name="pytest"),
+    ]
+
+    chosen = _victim(table, RUNNER, WORKER)
+
+    assert chosen is not None and chosen.pid == me
+
+
+def test_the_worker_pid_is_required_and_keyword_only():
+    import inspect
+
+    from agent_worker.metrics import memory_guard_victim
+
+    parameter = inspect.signature(memory_guard_victim).parameters["worker_pid"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is inspect.Parameter.empty
+
+
+def test_an_ancestor_of_the_worker_is_never_chosen():
+    from agent_worker.metrics import ProcessInfo
+
+    grandparent, parent, worker = 4000, 4001, 4002
+    table = _tree() + [
+        # The worker's parent and grandparent, both (somehow) in the runner's
+        # group and far larger than anything of the agent's.
+        ProcessInfo(pid=grandparent, ppid=1, pgid=RUNNER, rss_bytes=40 * GIB, name="claude"),
+        ProcessInfo(pid=parent, ppid=grandparent, pgid=RUNNER, rss_bytes=30 * GIB, name="bash"),
+        ProcessInfo(pid=worker, ppid=parent, pgid=worker, rss_bytes=1 * GIB, name="python"),
+    ]
+
+    chosen = _victim(table, RUNNER, worker)
+
+    assert chosen is not None and chosen.pid == PYTEST
+
+
+def test_an_ancestry_loop_in_the_table_ends():
+    from agent_worker.metrics import ProcessInfo
+
+    table = _tree() + [
+        # A table read mid-reparenting can show a loop; the walk must stop.
+        ProcessInfo(pid=4000, ppid=4001, pgid=RUNNER, rss_bytes=40 * GIB, name="a"),
+        ProcessInfo(pid=4001, ppid=4000, pgid=RUNNER, rss_bytes=30 * GIB, name="b"),
+    ]
+
+    chosen = _victim(table, RUNNER, 4001)
+
+    assert chosen is not None and chosen.pid == PYTEST
+
+
+def test_the_sampler_passes_its_worker_pid_to_the_guard():
+    from agent_worker.metrics import ProcessInfo
+
+    table = _tree() + [
+        ProcessInfo(pid=5000, ppid=1, pgid=RUNNER, rss_bytes=30 * GIB, name="python"),
+    ]
+    kills = Kills()
+    sampler = _sampler(fraction_of_max=0.99, table=lambda: table, kill=kills, worker_pid=5000)
+
+    sampler.sample_once()
+
+    assert kills.sent == [(PYTEST, signal.SIGKILL)]
+
+
+def test_the_sampler_defaults_the_worker_pid_to_its_own_process():
+    """The worker builds the sampler, so its own pid is the worker's (lifecycle.py passes none)."""
+    from agent_worker.metrics import ProcessInfo, ResourceSampler
+
+    me = os.getpid()
+    table = [p for p in _tree() if p.pid != me] + [
+        ProcessInfo(pid=me, ppid=1, pgid=RUNNER, rss_bytes=30 * GIB, name="python"),
+    ]
+    kills = Kills()
+    sampler = ResourceSampler(
+        pid_provider=lambda: RUNNER,
+        disk_provider=lambda: 0,
+        memory_limit_bytes=LIMIT,
+        cpu_meter=NoCpu(),
+        clock=Clock(),
+        memory_current_reader=lambda: LIMIT,
+        memory_stat_reader=dict,
+        memory_max_reader=lambda: LIMIT,
+        process_table=lambda: table,
+        kill=kills,
+    )
+
+    sampler.sample_once()
+
+    assert kills.sent == [(PYTEST, signal.SIGKILL)]
 
 
 def test_the_worker_logs_each_kill_when_it_reaps_the_runner(
