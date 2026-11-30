@@ -90,7 +90,7 @@ def _guard_kill_refused(monkeypatch):
     def refuse(pid: int, sig: int) -> None:
         refused.append((pid, sig))
 
-    monkeypatch.setattr(metrics, "_signal_process", refuse, raising=False)
+    monkeypatch.setattr(metrics, "_signal_process", refuse)
     yield refused
     if refused:
         pytest.fail(
