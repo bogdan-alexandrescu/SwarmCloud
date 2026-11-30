@@ -30,9 +30,14 @@ const PRETTIER_BIN = join(PACKAGE_DIR, 'node_modules', 'prettier', 'bin', 'prett
 // is wrong here.
 const MISFORMATTED = 'const greeting = "hello";\nexport function probe(): string {return greeting + "!";}\n'
 
-// One file per test, named at runtime so parallel runs never share it.
+// One file per test, named at runtime so parallel runs never share it. The
+// name starts with a dot because test/no-company-name.test.mjs, which runs
+// beside this file, lists every non-dot file under the package once and reads
+// each later: a probe that came and went in between would fail it with ENOENT.
+// Prettier checks a dotfile it is given by name -- the first test below shows
+// it -- so the src/generated/ test is skipped by .prettierignore, not by the dot.
 function withProbe(dir, body) {
-  const name = `${dir}/format-probe-${randomBytes(6).toString('hex')}.ts`
+  const name = `${dir}/.format-probe-${randomBytes(6).toString('hex')}.ts`
   writeFileSync(join(PACKAGE_DIR, name), MISFORMATTED)
   try {
     return body(name)
