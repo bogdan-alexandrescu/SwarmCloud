@@ -1899,6 +1899,15 @@ jobs:
           echo "node $(node --version), npm $(npm --version)"
           npm ci --no-audit --no-fund
 
+      - name: format check
+        # `prettier --check .` with apps/swarm-ui/.prettierrc.json (no
+        # semicolons, single quotes, width 120) and .prettierignore: fails on
+        # any file Prettier would rewrite. `npm run format` in apps/swarm-ui
+        # fixes it (part of issue 78; docs/ci.md, "swarm-ui is formatted with
+        # Prettier"). First, because it takes seconds and names the files.
+        working-directory: apps/swarm-ui
+        run: npm run format:check
+
       - name: typecheck
         # THE FIRST THING IN THIS REPOSITORY THAT EVER COMPILES THE TYPESCRIPT.
         # Nothing ran `tsc` -- not make lint, not make test, not any workflow --

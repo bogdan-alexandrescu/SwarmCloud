@@ -9,6 +9,17 @@ npm install
 npm run dev          # http://localhost:5173, fixtures, no network
 ```
 
+Formatting is Prettier's (`.prettierrc.json`: no semicolons, single quotes,
+width 120; `.prettierignore` says what it skips and why):
+
+```bash
+npm run format       # prettier --write . -- run it before pushing a UI change
+npm run format:check # prettier --check . -- what CI's `format check` step runs
+```
+
+Why these options, and how to bring forward a branch cut before the reformat:
+[docs/ci.md](../../docs/ci.md#swarm-ui-is-formatted-with-prettier).
+
 Against the real API, at its deployed origin (`swarm.example.com` below stands for it):
 
 ```bash

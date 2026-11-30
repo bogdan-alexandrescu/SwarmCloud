@@ -1,0 +1,37 @@
+# Prettier formats apps/swarm-ui; this file lists what it must not touch, and
+# docs/ci.md (section "swarm-ui is formatted with Prettier") explains each block.
+# Prettier also reads .gitignore, so node_modules/, dist/ and .test-build/ are
+# skipped twice over; they are named here so the list does not depend on it.
+
+# Build and test output: written by vite, vitest, Playwright and the node:test
+# build, never by hand, and never committed.
+dist/
+coverage/
+test-results/
+.test-build/
+node_modules/
+
+# Generated sources. src/generated/ is written by scripts/gen_api_types.py and
+# held byte for byte by its drift test; src/guidePages.ts is written by
+# guide-sync.mjs (it stamps a `// GENERATED` header) and the guide test fails
+# while it differs from docs/user-guide/*.md. Reformatting either would break
+# its generator's check, so the generator owns its layout.
+src/generated/
+src/guidePages.ts
+
+# ESLint writes this file itself (`npm run lint:prune`); a reformat would be
+# undone, and diffed, on the next prune.
+eslint-suppressions.json
+
+# Static assets served as they are (the voice-activity model files under
+# public/vad/), not sources.
+public/
+
+# Not formatted in this change. The stylesheets hold one rule per line and
+# Prettier would expand them about 4.5x (+43,000/-9,400 lines for the 77 files);
+# Markdown is prose. Owner question 3 in issue 78's plan decides whether a later
+# change takes them in.
+*.css
+*.md
+
+# Over ESLint's max-lines when formatted (issue 80 splits them; remove a line when its file is split)

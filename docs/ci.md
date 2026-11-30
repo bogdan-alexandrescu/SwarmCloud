@@ -39,7 +39,7 @@ Three reasons, in the order they cost the most:
 
 | workflow | runs on | jobs |
 |---|---|---|
-| `application.yml` | push to `main`; **every** pull request (no path filter since 2026-10-07: its `ci-gate` job is the required check). Its `what this change reaches` job skips every other job unless the change touches `apps/`, `images/`, `kubernetes/`, `scripts/`, `tests/`, `docs/`, `Makefile`, `pyproject.toml`, `uv.lock`, `README.md`, `CLAUDE.md`, `CONTRACT.md`, `release.yml`, `accept.yml`, `iam-refusal-probe.yml`, `ci-fix.yml`, `auto-merge.yml`, `.dockerignore`, `.gcloudignore` or the workflow itself ([below](#the-merge-pipelines-wall-time)) | `what this change reaches` · `shellcheck` · `release workflow wiring (actionlint)` (also lints `accept.yml`, `iam-refusal-probe.yml`, `ci-fix.yml` and `auto-merge.yml`) · `ruff check` ([below](#ruff-lint-is-the-house-python-linter-and-formatting-is-not-adopted)) · `format / unit tests` (stands for `lock / contract / format / bridge install` and the four `unit tests (k/4)` shards) · `swarm-ui typecheck / component tests` (stands for `swarm-ui typecheck / build` and the one to eight `swarm-ui component tests (k/N)` shards, sized by measured weight — [below](#the-component-test-shards-are-sized-by-measured-weight)) · `integration tests (emulator)` · `kubernetes manifests` · `build images` (**push to `main` only** — the one build of each commit) · `build changed images without pushing` (**pull requests only** — [below](#images-are-built-on-a-pull-request-without-pushing)) · `record the tested tree` (every run but main's: what it passed, keyed by its tree, which main's push run reuses — [below](#main-reuses-the-tested-tree)) · `ci-gate` — `needs` every job above but the two name-keepers `format / unit tests` and `swarm-ui typecheck / component tests` (whose own `needs` it holds; [below](#where-pull-request-ci-time-goes-2026-10-09)) and passes only when each passed or was skipped by its own `if:`, then waits for this commit's `terraform.yml` run ([below](#the-ruleset-on-main-and-ci-gate)) |
+| `application.yml` | push to `main`; **every** pull request (no path filter since 2026-10-07: its `ci-gate` job is the required check). Its `what this change reaches` job skips every other job unless the change touches `apps/`, `images/`, `kubernetes/`, `scripts/`, `tests/`, `docs/`, `Makefile`, `pyproject.toml`, `uv.lock`, `README.md`, `CLAUDE.md`, `CONTRACT.md`, `release.yml`, `accept.yml`, `iam-refusal-probe.yml`, `ci-fix.yml`, `auto-merge.yml`, `.dockerignore`, `.gcloudignore` or the workflow itself ([below](#the-merge-pipelines-wall-time)) | `what this change reaches` · `shellcheck` · `release workflow wiring (actionlint)` (also lints `accept.yml`, `iam-refusal-probe.yml`, `ci-fix.yml` and `auto-merge.yml`) · `ruff check` ([below](#ruff-lint-is-the-house-python-linter-and-formatting-is-not-adopted)) · `format / unit tests` (stands for `lock / contract / format / bridge install` and the four `unit tests (k/4)` shards) · `swarm-ui typecheck / component tests` (stands for `swarm-ui typecheck / build`, whose first step after `install` is `format check` — [below](#swarm-ui-is-formatted-with-prettier) — and the one to eight `swarm-ui component tests (k/N)` shards, sized by measured weight — [below](#the-component-test-shards-are-sized-by-measured-weight)) · `integration tests (emulator)` · `kubernetes manifests` · `build images` (**push to `main` only** — the one build of each commit) · `build changed images without pushing` (**pull requests only** — [below](#images-are-built-on-a-pull-request-without-pushing)) · `record the tested tree` (every run but main's: what it passed, keyed by its tree, which main's push run reuses — [below](#main-reuses-the-tested-tree)) · `ci-gate` — `needs` every job above but the two name-keepers `format / unit tests` and `swarm-ui typecheck / component tests` (whose own `needs` it holds; [below](#where-pull-request-ci-time-goes-2026-10-09)) and passes only when each passed or was skipped by its own `if:`, then waits for this commit's `terraform.yml` run ([below](#the-ruleset-on-main-and-ci-gate)) |
 | `terraform.yml` | push to `main`; pull requests touching `terraform/`, `tests/terraform/`, the plan guard, the destroy guard, the unlabelable-type list or the workflow itself | `fmt / validate / tflint` · `terraform test` · `checkov` · `plan` (**not** on a pull request) · `plan (not run on a pull request)` |
 | `security.yml` | every pull request; push to `main`; Mondays 06:00 UTC | `trivy (repo)` · `secret scan` · `checkov (terraform + kubernetes)` · `platform policy assertions` · `trivy (published images)` (schedule / dispatch only) |
 | `release.yml` | **every** push to `main` (no path filter since 2026-10-26: only the newest commit is released, and a release whose commit `main` has moved past ends green, superseded — [below](#only-the-newest-commit-on-main-is-built-and-released)); or manual dispatch with an environment | `verify` (**dispatch only** — on a push CI proved the same SHA, [below](#the-release-timeline)) · `images and scan` (reuses `application.yml`'s build of the commit; moves nothing) · `approval` (the one job naming `dev` or `prod` — prod waits here) · `promote` · `terraform apply` · `terraform apply, IAM (dev-iam)` (dev only, and only when the plan changes IAM — the owner approves it [below](#a-dev-release-that-changes-iam-waits-for-the-owner)) · `deploy` (verifies the digests; **on prod** also warms, smokes and proves GKE) — the apply and deploy jobs only after `approval` succeeded, and on prod only in the attempt it succeeded in · `prod approval is from an earlier attempt` (runs only on a partial re-run of prod, and fails it) |
@@ -5701,6 +5701,76 @@ that runs it is `ruff check` in `application.yml` (SPEED-B, 2026-10-14):
 installs the dev group alone -- the pinned ruff with it -- so it takes
 seconds, and annotates each finding on its line. It is in `ci-gate`'s
 `needs`, so it is required the way every job there is.
+
+## swarm-ui is formatted with Prettier
+
+`apps/swarm-ui` is formatted by Prettier (issue 78), pinned exactly in its
+`devDependencies` like every other package there, and checked in CI by the
+`format check` step of `swarm-ui typecheck / build` (`application.yml`),
+which runs `npm run format:check` (`prettier --check .`) right after
+`install` and fails on any file Prettier would rewrite. **Before pushing a UI
+change, run `npm run format` in `apps/swarm-ui`** (`prettier --write .`), or
+`npx prettier --write <files>` over the files you touched.
+
+**Why Prettier here while Python formatting is not adopted**
+([above](#ruff-lint-is-the-house-python-linter-and-formatting-is-not-adopted)):
+the objection to `ruff format` is the conflict a repository-wide reformat
+causes with every open lane. The UI is one package with one owner of its
+style, its lanes are few, and the reformat is one mechanical commit whose id
+goes in `.git-blame-ignore-revs`; the cost is paid once, and after it no
+review spends a line on layout.
+
+**The config is three options**, `apps/swarm-ui/.prettierrc.json`
+(JSON holds no comments, so the reasons are here): `"semi": false` and
+`"singleQuote": true` are the style the tree was already written in, and
+`"printWidth": 120` is the measured smallest reformat. Measured on main
+`b46fd4e` with Prettier 3.10.1 on a scratch copy: width 120 changes 1,259 of
+1,474 files (+126,835/-33,910 lines), width 100 changes 1,366
+(+187,302/-46,306); the 77 stylesheets alone are +43,000/-9,400 at either
+width, because their rules are written one per line. 20 hand-written files
+(31 at width 100) that sit at or under ESLint's `max-lines` 1000 today go
+over it once formatted, e.g. `src/AccountsTimeline.tsx` 999 -> 1116,
+`src/Capacity.tsx` 999 -> 1127. There is no `eslint-config-prettier`: the
+ESLint config (`eslint.config.mjs`) sets no formatting rule for it to turn
+off.
+
+**What `.prettierignore` skips, and why** (each block carries its reason in
+the file too):
+
+* build and test output -- `dist/`, `coverage/`, `test-results/`,
+  `.test-build/`, `node_modules/` -- written by tools, never committed;
+* generated sources -- `src/generated/` (written by
+  `scripts/gen_api_types.py`, held byte for byte by its drift test) and
+  `src/guidePages.ts` (written by `guide-sync.mjs`, held by the guide test):
+  the generator owns their layout, and a reformat would fail its check;
+* `eslint-suppressions.json`, which ESLint itself writes on
+  `npm run lint:prune`;
+* `public/`, static assets served as they are;
+* `*.css` and `*.md`, not formatted in this change: the stylesheets would
+  expand about 4.5x, and Markdown is prose. Owner question 3 in issue 78's
+  plan decides whether a later change takes them in;
+* the files that would cross ESLint's `max-lines` once formatted, in a block
+  of their own until issue 80 splits them, so the lint baseline is not
+  touched; a line is removed when its file is split.
+
+`apps/swarm-ui/test/formatGate.test.mjs` (run by `npm run test:node`) holds
+the gate with the real CLI and config: a misformatted file fails `--check`,
+passes after `--write` with no semicolons and single quotes, and the same
+file under `src/generated/` is skipped.
+
+**A branch cut before the reformat** conflicts on nearly every UI line it
+touched. Bring it forward without resolving those by hand:
+
+1. take the config from main: `git checkout origin/main --
+   apps/swarm-ui/.prettierrc.json apps/swarm-ui/.prettierignore
+   apps/swarm-ui/package.json apps/swarm-ui/package-lock.json`, then
+   `npm ci` in `apps/swarm-ui`;
+2. format only the files the branch changed: from `apps/swarm-ui`,
+   `git diff --name-only --diff-filter=d --relative origin/main...HEAD |
+   xargs npx prettier --write --ignore-unknown`;
+3. commit that;
+4. merge main (`git merge origin/main`): both sides now hold the same layout,
+   so what conflicts is only what the branch really changed.
 
 ## The finishing sequence
 

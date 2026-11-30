@@ -154,6 +154,8 @@ available ([why](docs/working-in-this-repository.md#workspace-storage)).
   code ([laptop](docs/working-in-this-repository.md#laptop)).
 * Prove a test catches its defect by committing the failing assertion and
   letting CI show it red ([laptop](docs/working-in-this-repository.md#laptop)).
+* A swarm-ui change runs `npm run format` in `apps/swarm-ui` on the files it
+  touched; CI's `format check` step refuses the rest ([why](docs/ci.md#swarm-ui-is-formatted-with-prettier)).
 * What each CI workflow runs and what offline `make test` covers:
   [CI jobs](docs/working-in-this-repository.md#ci-jobs). A change to admission,
   dispatch or reconciliation also runs `make smoke concurrency-test race-test`
