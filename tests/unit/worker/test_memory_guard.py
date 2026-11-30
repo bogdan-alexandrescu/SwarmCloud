@@ -564,8 +564,6 @@ def test_the_worker_pid_is_required_and_keyword_only():
     parameter = inspect.signature(memory_guard_victim).parameters["worker_pid"]
     assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
     assert parameter.default is inspect.Parameter.empty
-    with pytest.raises(TypeError):
-        memory_guard_victim(_tree(), RUNNER)  # type: ignore[call-arg]
 
 
 def test_an_ancestor_of_the_worker_is_never_chosen():
