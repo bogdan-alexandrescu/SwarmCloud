@@ -177,7 +177,7 @@ def test_claude_code_registers_the_shim_with_the_url_in_its_env(monkeypatch, tmp
     # 2026-11-23), in the one flag.
     flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
     assert seen["args"].count(flag) == 1, seen["args"]
-    system = seen["args"][seen["args"].index(flag) + 1]
+    system = claude_code.appended_system_prompt(seen["args"])
     assert system.endswith("\n\n" + claude_code.SAVED_OUTPUT_NOTE + "\n\n"
                            + claude_code.SUBAGENT_NOTE + "\n\n"
                            + claude_code.GRAPH_FIRST_NOTE), system

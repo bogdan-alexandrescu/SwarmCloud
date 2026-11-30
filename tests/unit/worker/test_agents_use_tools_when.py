@@ -12,7 +12,7 @@ quoted that rule to their helpers. Nothing named a moment for `jev_decide`.
 
 So, in the Claude Code runner, a step with the switch on gets:
 
-* `--append-system-prompt` carrying a short block per switched-on tool,
+* the `--append-system-prompt-file` file carrying a short block per switched-on tool,
   naming the moments it beats a text search (code graph: before editing, the
   tests to run, before finishing) or a solo call (Jev: a choice, the
   acceptance check, a failure of unclear cause). The system prompt is carried
@@ -37,7 +37,7 @@ from agent_worker.runners import claude_code
 
 from test_agents_use_tools import _graph_env, _judge_config, _run, _served_env
 
-FLAG = "--append-system-prompt"
+FLAG = claude_code.APPEND_SYSTEM_PROMPT_FLAG
 
 
 def _system(seen: dict) -> str | None:
@@ -45,7 +45,7 @@ def _system(seen: dict) -> str | None:
     if FLAG not in args:
         return None
     assert args.count(FLAG) == 1
-    return args[args.index(FLAG) + 1]
+    return claude_code.appended_system_prompt(args)
 
 
 def _tools_when_blocks(seen: dict) -> list[str]:

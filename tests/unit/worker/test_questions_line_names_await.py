@@ -125,7 +125,7 @@ def test_a_repository_steps_prompt_names_await_answers_and_blocking(
     prompt = (ctx.work_dir / "stdin.txt").read_text()
     argv = json.loads((ctx.work_dir / "argv.json").read_text())
     flag = runner.SPEC.system_prompt_flag
-    system = argv[argv.index(flag) + 1] if flag and flag in argv[:-1] else ""
+    system = claude_code.appended_system_prompt(argv) if flag else ""
     # A repository step: the agent started in the checkout and was told the
     # worker publishes its committed branch. Without this the test could pass
     # on a standalone prompt and say nothing about a pull-request step.

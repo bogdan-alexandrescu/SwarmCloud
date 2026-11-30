@@ -172,7 +172,7 @@ of the deployment: **not read from here**.
 | Context ceiling (a fresh session with a handoff past it) | 200,000 tokens or 150 tool calls; at most 4 fresh sessions | `agent_worker/runners/ceiling.py` `CONTEXT_CEILING_TOKENS`, `TOOL_CALL_CEILING`, `MAX_FRESH_SESSIONS`; a step's `input.context_ceiling` may only lower them |
 | Max turns | uncapped unless the step lowers it | `swarm_api/validation.py::validate_max_turns` (contract request 133) |
 | Graph tools loaded up front | `alwaysLoad: true` on `swarm-graph`, `jev` and `swarm-jev` when registered | `agent_worker/runners/claude_code.py` `ALWAYS_LOAD` |
-| When to call the graph and Jev | `GRAPH_SYSTEM_NOTE`, `JEV_SYSTEM_NOTE` in `--append-system-prompt`, only with the switch on | `claude_code.py::system_note` |
+| When to call the graph and Jev | `GRAPH_SYSTEM_NOTE`, `JEV_SYSTEM_NOTE` in the system-prompt file passed with `--append-system-prompt-file`, only with the switch on | `claude_code.py::system_note` |
 | Graph snapshot format floor | 3, and an ancestor of the checkout | `graphstage.py` `MIN_FORMAT`, `prove_ancestry` |
 | Context pack bound | 30 s for the whole pack (10 s per service answer) | `contextpack/build.py` `PACK_DEADLINE_SECONDS`, `SERVICE_TIMEOUT_SECONDS` |
 | Pre-publish gate | skipped below 120 s of budget; 600 s per check; 1 fix turn | `agent_worker/prepublish.py` `MIN_GATE_SECONDS`, `CHECK_TIMEOUT_SECONDS`, `FIX_TURNS` |

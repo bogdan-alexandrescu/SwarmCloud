@@ -594,13 +594,13 @@ def test_the_cli_runner_appends_the_context_line_before_the_platform_s(
                                    / contextpack.CONTEXT_FILE)
     assert line in stdin
     # The platform's publishing paragraph rides claude-code's system prompt
-    # (`--append-system-prompt`, standing paragraphs, 2026-11-23), so it
+    # (`--append-system-prompt-file`, standing paragraphs, 2026-11-23), so it
     # cannot follow the line in stdin: the line is in the user prompt, before
     # the step's time-limit line, which ends it, and the paragraph is not.
     argv = json.loads((work / "argv.json").read_text())
     flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
     assert argv.count(flag) == 1, argv
-    system = argv[argv.index(flag) + 1]
+    system = claude_code.appended_system_prompt(argv)
     assert system.count(cliagent.PUBLISH_PARAGRAPH) == 1
     assert cliagent.PUBLISH_PARAGRAPH not in stdin and line not in system
     limit_at = stdin.rstrip().rindex("\n\n")
@@ -1122,11 +1122,11 @@ def test_a_review_with_a_slow_graph_service_reaches_its_agent_within_the_bound(
     assert "The context pack for this step could not be built" in stdin
     assert "within 1.0 s" in stdin
     # The graph line is a standing paragraph: it rides the system prompt
-    # (`--append-system-prompt`, 2026-11-23), once.
+    # (`--append-system-prompt-file`, 2026-11-23), once.
     argv = json.loads((work / "argv.json").read_text())
     flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
     assert argv.count(flag) == 1, argv
-    assert argv[argv.index(flag) + 1].count(claude_code.GRAPH_FIRST_NOTE) == 1
+    assert claude_code.appended_system_prompt(argv).count(claude_code.GRAPH_FIRST_NOTE) == 1
     assert claude_code.GRAPH_FIRST_NOTE not in stdin
     assert "work from the checkout as usual" not in stdin
     record = json.loads((ctx.artifacts_dir / contextpack.ARTIFACT_NAME).read_text())

@@ -12,7 +12,7 @@ shell results the CLI had saved to files were read back whole (about 175,000
 tokens).
 
 So, held here against the real runner and a fake CLI that records its stdin
-and its argv -- a first message is the `--append-system-prompt` value, where
+and its argv -- a first message is the `--append-system-prompt-file` file, where
 the standing paragraphs ride since 2026-11-23, and the stdin prompt together:
 
 * a step the worker says publishes nothing (`SWARM_STEP_PUBLISHES=0`) gets no
@@ -150,14 +150,14 @@ def _first_start(ctx: RunnerContext) -> dict[str, Any]:
 def _first_message(tmp_path, monkeypatch, payload, *, repo=True,
                    publishes=None) -> tuple[str, str]:
     """(system prompt, user prompt) of the first start. The standing
-    paragraphs ride the one `--append-system-prompt` (2026-11-23), so a first
+    paragraphs ride the one `--append-system-prompt-file` (2026-11-23), so a first
     message is the two together."""
     _install(tmp_path, monkeypatch, publishes=publishes)
     run = _first_start(_ctx(tmp_path, payload, repo=repo))
     argv = run["argv"]
     flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
     assert argv.count(flag) <= 1, argv
-    system = argv[argv.index(flag) + 1] if flag in argv else ""
+    system = claude_code.appended_system_prompt(argv)
     return system, run["stdin"]
 
 

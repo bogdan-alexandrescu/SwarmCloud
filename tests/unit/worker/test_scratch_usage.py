@@ -249,7 +249,7 @@ def test_the_live_browser_stub_is_not_overwritten_by_the_cli_runners_passthrough
 # The claude-code agent is told where big scratch data belongs
 # ---------------------------------------------------------------------------
 # Every repository step on this runner gets one sentence in its system prompt
-# (`--append-system-prompt`, where the standing paragraphs ride since
+# (`--append-system-prompt-file`, where the standing paragraphs ride since
 # 2026-11-23): big scratch data under $TMPDIR, never a literal /tmp, never
 # the workspace -- and on Cloud Run, where there is no cache volume, a
 # shorter one that promises none.
@@ -282,7 +282,7 @@ def _run(ctx: RunnerContext, monkeypatch, *, tmpdir: Path, workspace: Path,
         args = list(extra_args)
         flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
         assert args.count(flag) <= 1, args
-        seen["system"] = args[args.index(flag) + 1] if flag in args else ""
+        seen["system"] = claude_code.appended_system_prompt(args)
         return {"summary": "ok"}
 
     monkeypatch.setattr(claude_code, "run_cli_agent", fake_run)

@@ -479,7 +479,7 @@ def test_claude_code_names_swarm_graph_only_when_staged(monkeypatch, tmp_path):
     args = seen["args"]
     flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
     assert args.count(flag) == 1, args
-    system = args[args.index(flag) + 1]
+    system = claude_code.appended_system_prompt(args)
     assert system.endswith("\n\n" + claude_code.SAVED_OUTPUT_NOTE + "\n\n"
                            + claude_code.SUBAGENT_NOTE + "\n\n"
                            + claude_code.GRAPH_FIRST_NOTE), system

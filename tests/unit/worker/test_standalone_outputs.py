@@ -187,10 +187,11 @@ for hexname, text in sorted((plan.get("write_raw_name_artifact") or {}).items())
 out = {"type": "result", "subtype": "success", "is_error": False, "result": "done"}
 if plan.get("echo_prompt"):
     out["prompt"] = prompt
-    # The standing paragraphs ride `--append-system-prompt` (2026-11-23).
-    flag = "--append-system-prompt"
+    # The standing paragraphs ride the file `--append-system-prompt-file`
+    # names (2026-11-23; GitHub issue 519), read at start time.
+    flag = "--append-system-prompt-file"
     argv = sys.argv[1:]
-    out["system"] = argv[argv.index(flag) + 1] if flag in argv[:-1] else ""
+    out["system"] = open(argv[argv.index(flag) + 1], encoding="utf-8").read() if flag in argv[:-1] else ""
 print(json.dumps(out))
 """
 
@@ -422,7 +423,7 @@ def test_both_cli_runners_end_the_prompt_with_the_line_once(tmp_path, monkeypatc
     assert "compute primes" not in json.dumps(argv), argv
 
     flag = spec.system_prompt_flag
-    system = argv[argv.index(flag) + 1] if flag and flag in argv[:-1] else ""
+    system = module.appended_system_prompt(argv) if flag else ""
 
     assert prompt.startswith("compute primes\n\n"), prompt
     assert (system + prompt).count(deliverables_line(ctx.artifacts_dir)) == 1, prompt
@@ -990,7 +991,7 @@ def test_a_repository_task_is_unchanged(db, tmp_path, monkeypatch, worker_factor
     appended = prompt[len(json.dumps(plan)):]
     lines = [line for line in appended.splitlines() if line.strip()]
     system_lines = [line for line in system.splitlines() if line.strip()]
-    # The standing paragraphs ride the system prompt (`--append-system-prompt`,
+    # The standing paragraphs ride the system prompt (`--append-system-prompt-file`,
     # 2026-11-23), never the user prompt.
     # The claude-code runner's scratch note (archived issue 2436,
     # `cachedirs.scratch_note`): where big scratch data goes -- $TMPDIR, not
