@@ -36,7 +36,9 @@ SILENT_EXCEPT_RULES = ("BLE001", "S110", "S112")
 # 1061 -> 1054, issue 54's review of the worker's publish-side handlers: two
 # merge handlers read once instead (one logged handler in their place), and
 # six `pass`/`continue` bodies now log, so their S110/S112 go.
-SUPPRESSED_SITE_CEILING = 1054
+# 1054 -> 1052, issue 54's review of the worker's core handlers: the review
+# verdict's re-read lost its handler, and the child-path note now logs.
+SUPPRESSED_SITE_CEILING = 1052
 
 
 def _project() -> dict:

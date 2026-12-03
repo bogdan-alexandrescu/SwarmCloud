@@ -396,8 +396,12 @@ class SessionCarrier:
         name = plan.login_name
         try:
             payload = self._vault.read(plan.login_secret)
-        except Exception:  # noqa: BLE001
-            payload = None
+        except Exception:  # noqa: BLE001 -- any store failure, named apart from an absent login
+            # `Vault.read` already answers None for a login that is gone; anything
+            # it raises is Secret Manager failing, which is not "no such login".
+            raise BrowserLoginRefused(
+                "browser_login_unavailable", f"the browser login {name} could not be read from the vault"
+            ) from None
         envelope = _envelope(payload)
         if envelope is None:
             # Never saved, revoked (every version destroyed), or deleted by its TTL.
