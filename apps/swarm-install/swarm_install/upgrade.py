@@ -350,6 +350,10 @@ class UpgradePlan:
     app: GithubApp | None = None
     #: The bundle records to build again on the new base (section 1.4.4).
     bundles: list[str] = field(default_factory=list)
+    #: False when the previous release's `images.json` could not be fetched or
+    #: verified: `images` then lists every image of the target, and `show`
+    #: says the previous digests are unknown rather than calling each new.
+    previous_images_read: bool = True
 
 
 def _actions(change: Mapping[str, Any]) -> list[str]:
@@ -516,10 +520,14 @@ class Upgrade:
 
     def plan(self, target: str, previous: str) -> UpgradePlan:
         images_new = parse_images_json(self.world.fetch(target, "images.json"))
+        previous_read = True
         try:
             images_old = parse_images_json(self.world.fetch(previous, "images.json"))
         except Exception:  # noqa: BLE001 -- the previous release's files are informative only here
+            # The plan goes on without them, and says so: `previous_images_read`
+            # keeps a failed read from being shown as "every image is new".
             images_old = {}
+            previous_read = False
         images = {name: (images_old.get(name), digest) for name, digest in sorted(images_new.items())
                   if images_old.get(name) != digest}
         if tfvars.builtins_managed(self.store.load()) == "on" and not carries_bundle_manifests(images_new):
@@ -555,7 +563,7 @@ class Upgrade:
                            migrations=pending, policy_admit=changed, policy_delete=removed, policy_tighten=added,
                            iam=iam, app_added=added_perms,
                            replaced_metrics=[a for a, _ in replaced_metrics(terraform["infra"])], app=app,
-                           bundles=bundles)
+                           bundles=bundles, previous_images_read=previous_read)
 
     def show(self, plan: UpgradePlan) -> None:
         say = self.out
@@ -568,9 +576,14 @@ class Upgrade:
                     counts[word] = counts.get(word, 0) + 1
             summary = ", ".join(f"{n} to {w}" for w, n in sorted(counts.items())) or "no changes"
             say(f"  terraform {root}: {summary}")
-        say(f"  images: {len(plan.images)} change digest")
+        if plan.previous_images_read:
+            say(f"  images: {len(plan.images)} change digest")
+        else:
+            say(f"  images: {len(plan.images)} listed; {plan.previous}'s images.json could not be read, so its "
+                "digests are unknown and every image of the target is listed")
         for name, (old, new) in plan.images.items():
-            say(f"    {name}: {old or '(new)'} -> {new}")
+            was = old or ("(new)" if plan.previous_images_read else "(unknown)")
+            say(f"    {name}: {was} -> {new}")
         say(f"  bundles to rebuild: {len(plan.bundles)}")
         say("  firestore migrations: " + (", ".join(plan.migrations) if plan.migrations else "none to run"))
         say(f"  cluster policies: {len(plan.policy_admit)} changed and {len(plan.policy_delete)} removed before "

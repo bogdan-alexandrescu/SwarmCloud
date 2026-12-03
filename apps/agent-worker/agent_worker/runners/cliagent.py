@@ -3529,7 +3529,10 @@ def _jev_client(spec: CliAgentSpec) -> Any:
         own = collect_secrets(os.environ.get(name) for name in
                               (spec.key_env, *spec.alt_key_envs, *_SENSITIVE_PASSTHROUGH))
         return dataclasses.replace(client, secrets=tuple(client.secrets) + tuple(own))
-    except Exception:  # noqa: BLE001 -- Jev is never worth the step
+    except Exception as exc:  # noqa: BLE001 -- Jev is never worth the step
+        # Only the type: the text could carry a scrubbed secret's value.
+        StructuredLogger(stream=sys.stderr, component=f"{spec.name}-runner").warning(
+            "jev did not start for this attempt; going on without it", error=type(exc).__name__)
         return None
 
 

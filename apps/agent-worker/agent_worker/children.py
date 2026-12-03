@@ -872,8 +872,9 @@ class ChildPath:
         self.log.warning("no child path for this attempt", child_path=what, reason=why)
         try:
             note({"phase": "child_key", "child_path": what, "reason": why})
-        except Exception:  # a note must never stop the attempt  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # noqa: BLE001 -- a note must never stop the attempt
+            self.log.warning("the child-path note was not recorded", child_path=what,
+                             error=type(exc).__name__)
 
     def _retry_deadline(self) -> float:
         return self._clock() + max(0, int(self.cfg.child_submit_retry_seconds))

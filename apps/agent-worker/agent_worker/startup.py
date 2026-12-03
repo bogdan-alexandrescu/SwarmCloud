@@ -446,6 +446,8 @@ class Phases:
             try:
                 stream.flush()
             except Exception:  # noqa: BLE001, S110
+                # A signal handler on its way to a hard exit: a stream that
+                # cannot flush must not stop the exit, and logging could deadlock.
                 pass
         self.hard_exit(EXIT_INTERRUPTED)
 
@@ -471,6 +473,8 @@ def say_from_signal_handler(emit: Callable[[], Any], *, wait_seconds: float = 1.
         try:
             emit()
         except Exception:  # noqa: BLE001, S110
+            # The log line itself failed; logging that would fail the same way,
+            # and this helper thread must end so the signal handler can go on.
             pass
 
     speaker = threading.Thread(target=_say, name="signal-log", daemon=True)

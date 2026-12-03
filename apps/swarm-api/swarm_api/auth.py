@@ -1934,7 +1934,12 @@ def qa_origin_refused(settings: Any, iap: Any, *, method: str, origin: str | Non
         return False
     try:
         claims = iap.verify(assertion)
-    except Exception:  # noqa: BLE001 - AuthError or any verifier failure
+    except AuthError:
+        # A rejected assertion is not the QA account; authentication refuses it
+        # with its own 401. Any other verifier fault (the certificate fetch,
+        # say) propagates and fails the request: answering "not the QA
+        # account" for it would let a cross-origin QA write past this guard
+        # whenever the fault cleared before authentication verified again.
         return False
     return str(claims.get("email", "")).strip().lower() == qa
 

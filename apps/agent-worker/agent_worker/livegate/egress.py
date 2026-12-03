@@ -526,6 +526,7 @@ class LocalForwarder:
             try:
                 writer.close()
             except Exception:  # noqa: BLE001, S110
+                # Closing a client connection that is already gone has nothing left to report.
                 pass
 
     def _refuse(self, writer: asyncio.StreamWriter, status: int, cause: str) -> None:
@@ -652,6 +653,7 @@ class LocalForwarder:
                 try:
                     dst.close()
                 except Exception:  # noqa: BLE001, S110
+                    # Closing a side of the pipe that is already gone has nothing left to report.
                     pass
 
         await asyncio.gather(pump(reader, up_writer, True), pump(up_reader, writer, False))

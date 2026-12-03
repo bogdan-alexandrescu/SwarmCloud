@@ -616,6 +616,9 @@ def _ticket_tenant(ticket: str) -> str | None:
         tenant = claims.get("tenant_id")
         return tenant if isinstance(tenant, str) and tenant else None
     except Exception:  # noqa: BLE001
+        # A ticket that does not decode names no tenant: the caller's own
+        # membership is selected, and LiveService.admit verifies the ticket and
+        # refuses it. The ticket is a credential and is never logged.
         return None
 
 

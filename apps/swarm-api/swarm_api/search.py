@@ -338,8 +338,11 @@ class SecretManagerKey:
                                  kind=KEY_ERROR) from None
         try:
             value = bytes(version.payload.data).decode("utf-8").strip()
-        except Exception:  # noqa: BLE001
-            value = ""
+        except (TypeError, ValueError, AttributeError):
+            # A payload that is not UTF-8 text is a broken key, not an empty
+            # one: the operator must be told which to fix.
+            raise KeyUnavailable(f"{self.secret} is not UTF-8 text",
+                                 kind=KEY_ERROR) from None
         if not value:
             raise KeyUnavailable(f"{self.secret} is empty", kind=KEY_EMPTY)
         return value

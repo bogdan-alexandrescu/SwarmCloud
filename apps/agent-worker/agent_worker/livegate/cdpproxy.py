@@ -1485,7 +1485,8 @@ class CdpProxy:
     async def _recheck_page(self, target_id: str, blank: bool) -> None:
         try:
             url = await self._url(target_id)
-        except Exception:  # noqa: BLE001 -- unreadable is not blank: fail closed
+        except Exception as exc:  # noqa: BLE001 -- unreadable is not blank: fail closed
+            log.info("live gate: the controlled page's address did not read (%s)", type(exc).__name__)
             url = ""
         if self._controlled != target_id or (blank and not self._granted_blank):
             return

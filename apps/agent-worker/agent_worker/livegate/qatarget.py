@@ -1957,7 +1957,8 @@ class SignIn:
         urls = [f"{origin}/" for origin in self._target.origins]
         try:
             result = await self._cdp.call("Network.getCookies", {"urls": urls}, self.session)
-        except Exception:  # noqa: BLE001 -- a jar the browser does not read is no evidence
+        except Exception as exc:  # noqa: BLE001 -- a jar the browser does not read is no evidence
+            log.info("qa target: the session cookies did not read (%s)", type(exc).__name__)
             return None
         cookies = (result or {}).get("cookies")
         if not isinstance(cookies, list):
@@ -2044,7 +2045,8 @@ class SignIn:
             return False
         try:
             await self._cdp.call("Input.insertText", {"text": text}, self.session)
-        except Exception:  # noqa: BLE001 -- never the exception's text: it could carry what was typed
+        except Exception as exc:  # noqa: BLE001 -- never the exception's text: it could carry what was typed
+            log.warning("qa target: typing into the login form failed (%s)", type(exc).__name__)
             return False
         return True
 

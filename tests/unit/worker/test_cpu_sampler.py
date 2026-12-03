@@ -217,10 +217,22 @@ def test_a_cpu_bound_attempt_reports_the_cpu_it_used(db, worker_factory):
     assert usage.cpu_source in ("cgroup", "proc", "rusage")
 
 
-def test_the_heartbeat_series_carries_cumulative_cpu(db, worker_factory):
+def test_the_heartbeat_series_carries_cumulative_cpu(db, worker_factory, monkeypatch):
     """HEARTBEAT is the one time series the platform keeps. A reader turns two
     consecutive cumulative readings into utilisation over that span, which a
-    monotonic peak could never give it."""
+    monotonic peak could never give it.
+
+    The sampler samples every quarter second here. At its 2 s default, the
+    second sample raced the first live heartbeat (about 2 s in): a worker that
+    started quickly -- imports already warm from an earlier test -- beat with
+    only the first sample taken, whose total is 0.0 by definition, and the
+    assertion failed by test order alone."""
+    from functools import partial
+
+    from agent_worker import lifecycle
+    from agent_worker.metrics import ResourceSampler
+
+    monkeypatch.setattr(lifecycle, "ResourceSampler", partial(ResourceSampler, interval_seconds=0.25))
     seed_attempt(db, task_input={"prompt": "burn", "steps": 4, "sleep_seconds": 4.5,
                                  "cpu_burn_seconds": 2.0})
     worker, _, _ = worker_factory(heartbeat_interval_seconds=1)
