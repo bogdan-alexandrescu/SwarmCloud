@@ -301,6 +301,8 @@ def _refusal_kind(answer: Any) -> str | None:
     try:
         data = answer.json()
     except Exception:  # noqa: BLE001
+        # A message that does not parse names neither, which is the documented
+        # MINT_NOT_GRANTED answer; the body is a forge answer and is never logged.
         data = None
     message = str(data.get("message") or "").lower() if isinstance(data, dict) else ""
     if "repositor" in message and "permission" not in message:
@@ -521,6 +523,9 @@ class InstallationTokens:
         try:
             data = answer.json()
         except Exception:  # noqa: BLE001
+            # An answer that does not parse has no token, which the check below
+            # refuses as an unreadable answer; the body may hold the token and is
+            # never logged.
             data = None
         token = data.get("token") if isinstance(data, dict) else None
         expires = _expiry(data.get("expires_at")) if isinstance(data, dict) else None

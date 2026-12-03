@@ -376,13 +376,15 @@ def _create_only(store: ObjectStore, key: str, data: bytes) -> bool:
 
 
 def publish_verdict(store: ObjectStore, key: str, data: bytes) -> str:
-    """Write the verdict once. `"created"`, `"unchanged"`, or `VerdictAlreadyPublished`."""
+    """Write the verdict once. `"created"`, `"unchanged"`, or `VerdictAlreadyPublished`.
+
+    A store that fails raises its own error, which the caller retries."""
     if _create_only(store, key, data):
         return "created"
-    try:
-        existing = store.download_bytes(key)
-    except Exception:  # noqa: BLE001 - unreadable is "not ours", and refused
-        existing = None
+    # Something is at `key`. A read that fails here propagates: the caller
+    # retries a store outage, where a refusal would fail the review for good
+    # over a verdict nobody could read.
+    existing = store.download_bytes(key)
     if existing == data:
         return "unchanged"
     raise VerdictAlreadyPublished(
@@ -404,6 +406,9 @@ def read_verdict(store: ObjectStore, key: str) -> Review:
         try:
             present = store.exists(key)
         except Exception:  # noqa: BLE001
+            # The exists check is only a better message: when it fails too, the
+            # object is taken as present, so the read is marked retryable and the
+            # first failure's type is still what the error carries.
             present = True
         error = InputUnavailable(
             f"verdict_unreadable: no {VERDICT_FILENAME} at {key}" if not present

@@ -1216,8 +1216,16 @@ class _LiteralFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             message = record.getMessage()
-        except Exception:  # noqa: BLE001
-            return True
+        except Exception as exc:  # noqa: BLE001
+            # A record that cannot be formatted may still carry the literal in
+            # its raw msg or args, which logging's error path prints as they
+            # are. Whether it does is unknown, so its text is withheld; the
+            # record still passes, and its exc_text is masked below.
+            record.msg = ("a log record that could not be formatted "
+                          f"({type(exc).__name__}); its text is withheld while a "
+                          "git token is in use")
+            record.args = None
+            message = record.msg
         if self._literal in message:
             record.msg = redact(message, extra=(self._literal,)).text
             record.args = None
@@ -1349,6 +1357,8 @@ class _Forge:
         try:
             data = _json.loads(raw.decode("utf-8"))
         except Exception:  # noqa: BLE001
+            # A body that is not JSON has no message to quote: the evidence keeps
+            # the status, and the body is a forge answer that is never logged.
             return ""
         message = data.get("message") if isinstance(data, dict) else None
         if not isinstance(message, str):
@@ -1396,8 +1406,11 @@ class _Forge:
         if status == 200 and not git:
             try:
                 data = _json.loads(bytes(response.body or b"").decode("utf-8"))
-            except Exception:  # noqa: BLE001
-                data = None
+            except ValueError:
+                # A 200 that is not JSON is no answer: read as "no data" it
+                # became "no branch rule", a pass. Unanswered, as a 5xx is;
+                # the body is a forge answer and is never quoted.
+                raise _Unanswered(f"{label}: GitHub's answer (HTTP 200) is not JSON") from None
         message = "" if status == 200 else self._message(bytes(response.body or b""))
         if not git or status == 403:
             _note_reach(self._result, url, status, answer_headers, message)

@@ -1583,7 +1583,8 @@ class LiveGate:
     def _oom_kills(self) -> int | None:
         try:
             value = self.deps.oom_kills()
-        except Exception:  # noqa: BLE001 -- a counter never costs the browser
+        except Exception as exc:  # noqa: BLE001 -- a counter never costs the browser
+            log.info("live gate: the OOM-kill counter did not read (%s)", type(exc).__name__)
             return None
         return value if isinstance(value, int) and not isinstance(value, bool) else None
 
@@ -2383,7 +2384,8 @@ class LiveGate:
             reply = await asyncio.wait_for(
                 self.proxy.call("Target.getTargetInfo", {"targetId": target}), PAGE_INFO_SECONDS)
             info = reply.get("targetInfo") or {}
-        except Exception:  # noqa: BLE001 -- the page closed, or Chromium no longer answers
+        except Exception as exc:  # noqa: BLE001 -- the page closed, or Chromium no longer answers
+            log.info("live gate: the page's address and title did not read (%s)", type(exc).__name__)
             return {}
         return {"url": str(info.get("url", "")), "title": str(info.get("title", ""))}
 

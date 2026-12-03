@@ -391,6 +391,8 @@ def _display_name(reading: Reading, tenant_id: str) -> str | None:
     try:
         tenant = reading.store.get_tenant(tenant_id)
     except Exception:  # noqa: BLE001 - a label, never the item
+        # The item is still shown, under JOIN_UNNAMED; a failed label read is
+        # not worth a log line per notification listed.
         return None
     name = getattr(tenant, "display_name", None) if tenant is not None else None
     return name.strip() if isinstance(name, str) and name.strip() else None

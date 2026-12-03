@@ -446,6 +446,8 @@ class JudgeClient:
                     status, raw = self.transport(self.backend.url, body, headers,
                                                  CALL_TIMEOUT_SECONDS)
                 except Exception:  # a timeout, a refused connection, a reset: retryable  # noqa: BLE001
+                    # Status 0 is the outcome, not a guess: the loop retries it and
+                    # the call then ends "failed" with reason "transport".
                     status, raw = 0, b""
                 if 200 <= status < 300:
                     break

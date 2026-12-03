@@ -423,6 +423,8 @@ class SecretManagerForgeTokens:
         try:
             token = bytes(version.payload.data).decode("utf-8").strip()
         except Exception:  # noqa: BLE001
+            # The payload is the secret itself: one that does not decode is no usable
+            # value and takes the empty-slot refusal below; nothing of it is logged.
             token = ""
         if not token:
             raise NoForgeCredential(
@@ -529,6 +531,9 @@ def _urllib_send(url: str, headers: dict[str, str], timeout: float) -> tuple[int
         try:
             body = answer.read(MAX_RESPONSE_BYTES + 1)
         except Exception:  # noqa: BLE001
+            # The status is the answer and the error body only its detail: a connection
+            # that drops while the body is read leaves none. The body is a forge answer
+            # and is never logged.
             body = b""
         return answer.code, body
 
@@ -606,6 +611,9 @@ def urllib_probe_send(url: str, headers: dict[str, str], timeout: float) -> Prob
         try:
             body = answer.read(MAX_RESPONSE_BYTES + 1)
         except Exception:  # noqa: BLE001
+            # The status is the answer and the error body only its detail: a connection
+            # that drops while the body is read leaves none. The body is a forge answer
+            # and is never logged.
             body = b""
         answer_headers = answer.headers.items() if answer.headers is not None else ()
         return ProbeResponse(
@@ -855,6 +863,8 @@ class GitHubIssues:
         try:
             data = json.loads(raw.decode("utf-8"))
         except Exception:  # noqa: BLE001
+            # An answer that is not JSON becomes None, which the check below refuses
+            # as IssueReadFailed; the body is a forge answer and is never logged.
             data = None
         if not isinstance(data, dict):
             raise IssueReadFailed(f"GitHub's answer for {ref.short} is not an issue")
@@ -898,6 +908,8 @@ class GitHubIssues:
         try:
             data = json.loads(raw.decode("utf-8"))
         except Exception:  # noqa: BLE001
+            # An answer that is not JSON becomes None, which the check below refuses
+            # as IssueReadFailed; the body is a forge answer and is never logged.
             data = None
         read = repository_from(data)
         if read is None or (read.owner.lower(), read.repo.lower()) != (owner.lower(), repo.lower()):
@@ -936,6 +948,8 @@ class GitHubIssues:
         try:
             data = json.loads(raw.decode("utf-8"))
         except Exception:  # noqa: BLE001
+            # An answer that is not JSON becomes None, which the check below refuses
+            # as IssueReadFailed; the body is a forge answer and is never logged.
             data = None
         if not isinstance(data, list):
             raise IssueReadFailed(f"GitHub's answer for {what} is not a list")

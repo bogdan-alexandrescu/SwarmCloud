@@ -1828,9 +1828,13 @@ class CheckpointManager:
         try:
             data = json.loads(self._store.download_bytes(key).decode("utf-8"))
             record = CheckpointRecord.from_dict(data)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             # A manifest is bucket data: one that is not an object, or lacks
             # a field, resolves to nothing rather than failing the attempt.
+            # Said on the log: the attempt then starts from an empty workspace.
+            self._log.warning(
+                "ignoring an unreadable checkpoint manifest", key=key, error=type(exc).__name__
+            )
             return None
         return self._accept(record, key)
 

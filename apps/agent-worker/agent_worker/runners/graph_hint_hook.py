@@ -149,6 +149,7 @@ def _read_state(path):
         with open(path, encoding="utf-8") as handle:
             names = json.load(handle).get("hinted")
     except Exception:  # noqa: BLE001
+        # No readable state means nothing was hinted yet; the worst case is one hint again.
         return []
     return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
 
@@ -191,6 +192,8 @@ def main():
         _write_state(state, [*hinted, name])
         _emit({"additionalContext": HINT.format(name=name)})
     except Exception:  # noqa: BLE001
+        # A CLI hook must exit 0 and its stdout is the agent CLI's protocol, so a failure here leaves the call
+        # as it was; a log line would have nowhere safe to go.
         return 0
     return 0
 

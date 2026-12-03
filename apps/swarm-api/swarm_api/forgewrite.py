@@ -162,6 +162,8 @@ def _answer_message(raw: bytes) -> str:
     try:
         data = json.loads(raw.decode("utf-8")) if raw else None
     except Exception:  # noqa: BLE001
+        # An error body that is not JSON has no message: "" matches no recogniser,
+        # so the caller refuses as for any other answer; the body is never logged.
         return ""
     message = data.get("message") if isinstance(data, dict) else None
     return message if isinstance(message, str) else ""
@@ -282,7 +284,11 @@ def _response_headers(response: Any) -> dict[str, str]:
     raw = getattr(response, "headers", None)
     try:
         return {str(k): str(v) for k, v in raw.items()} if raw is not None else {}
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        # The headers only feed the rate-limit observer; the answer stands.
+        # The type only: a header can echo the request.
+        log.info("forge answer headers unreadable (%s); its rate limit goes unobserved",
+                    type(exc).__name__)
         return {}
 
 
@@ -302,6 +308,9 @@ def _urllib_send(
         try:
             raw = answer.read(MAX_RESPONSE_BYTES + 1)
         except Exception:  # noqa: BLE001
+            # The status is the answer and the error body only its detail: a connection
+            # that drops while the body is read leaves none. The body is a forge answer
+            # and is never logged.
             raw = b""
         return answer.code, raw, _response_headers(answer)
 

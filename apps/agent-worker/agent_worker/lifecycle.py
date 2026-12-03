@@ -2080,7 +2080,7 @@ class Worker(
         destination = ws.work / indexrun_mod.BASE_INDEX_FILE
         try:
             kept = self.store.download_bytes(where.index_key(base_sha))
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 -- no copy is normal for an older version; the path below says
             kept = None
         if (kept is not None and len(kept) <= indexrun_mod.MAX_BASE_INDEX_BYTES
                 and indexrun_mod.content_digest(kept) == base.digest):
@@ -10638,7 +10638,7 @@ class Worker(
             return
         try:
             elapsed = child.elapsed_seconds
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 -- an optional mark asked each poll: no clock, no mark
             return
         if elapsed is None:
             return
@@ -10879,7 +10879,7 @@ class Worker(
             return enforced
         try:
             limit = int(self.cfg.memory_limit_bytes_of(self._memory_class()))
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 -- telemetry read each beat: None is "no limit known"
             return None
         return limit if limit > 0 else None
 

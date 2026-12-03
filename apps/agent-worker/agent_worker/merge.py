@@ -3330,6 +3330,21 @@ def pick_line(row: Mapping[str, Any]) -> str:
             f"{_one_line(row.get('question'), PICK_LINE_QUESTION_MAX)}")
 
 
+def _log_unread(ctx: ActionContext, outcome: str, task_id: str | None,
+                exc: BaseException) -> None:
+    """Say why an upstream task read was taken as "no" (issue 54).
+
+    The merge reads tenant-writable task documents and takes one it cannot
+    read or verify for the safe answer -- not a round, not ended, no timeout.
+    That stays; this puts the failure on the step's log, which it never
+    reached before, by exception type only: a verifier's or a store's text is
+    not the step's to print.
+    """
+    if ctx.log is not None:
+        ctx.log.warning(f"{outcome}: the task could not be read or verified",
+                        task_id=task_id, error=type(exc).__name__)
+
+
 def _pick_round_doc(ctx: ActionContext, entry: Mapping[str, Any], *, root: str,
                     target: str) -> Mapping[str, Any] | None:
     """The task of pick-fix round `entry`, when it is a round of this branch; else None.
@@ -3349,7 +3364,8 @@ def _pick_round_doc(ctx: ActionContext, entry: Mapping[str, Any], *, root: str,
         if workflow is None:
             return None
         ctx.verify_upstream(task_id, doc, of_workflow=workflow)
-    except Exception:  # noqa: BLE001 - unreadable or unsigned: not this branch's round
+    except Exception as exc:  # noqa: BLE001 - unreadable or unsigned: not this branch's round
+        _log_unread(ctx, "a fix round's task is not read as this branch's round", task_id, exc)
         return None
     if doc.get("tenant_id") != ctx.tenant_id:
         return None
@@ -5033,7 +5049,8 @@ def _person_lane(ctx: ActionContext, root: str | None) -> Callable[[str], bool] 
                 if workflow is None or workflow == ctx.workflow_id:
                     return False
                 ctx.verify_upstream(task_id, doc, of_workflow=workflow)
-        except Exception:  # noqa: BLE001 - unread or unsigned: not a lane
+        except Exception as exc:  # noqa: BLE001 - unread or unsigned: not a lane
+            _log_unread(ctx, "a task is not read as a person's lane", task_id, exc)
             return False
         metadata = _mapping(doc.get("metadata"))
         if any(mark in metadata for mark in LANE_WRITER_MARKS):
@@ -5396,7 +5413,8 @@ def _task_state(ctx: ActionContext, task_id: str) -> TaskState | None:
     """A task's state through the tenant-gated read; None when it cannot be read."""
     try:
         return TaskState(_mapping(ctx.fetch_upstream(task_id)).get("state"))
-    except Exception:  # noqa: BLE001 - unreadable is not ended: a live holder keeps its slot
+    except Exception as exc:  # noqa: BLE001 - unreadable is not ended: a live holder keeps its slot
+        _log_unread(ctx, "a merge slot holder's task is not read as ended", task_id, exc)
         return None
 
 
@@ -5750,7 +5768,8 @@ def _fix_round_heads(ctx: ActionContext, own: Mapping[str, Any], opener: Mapping
             if workflow is None:
                 continue
             ctx.verify_upstream(task_id, doc, of_workflow=workflow)
-        except Exception:  # noqa: BLE001, S112 - unreadable or unsigned: not a round's head
+        except Exception as exc:  # noqa: BLE001 - unreadable or unsigned: not a round's head
+            _log_unread(ctx, "a fix round is not read as a round's head", task_id, exc)
             continue
         if doc.get("tenant_id") != ctx.tenant_id:
             continue
@@ -5848,7 +5867,8 @@ def _fixer_head(ctx: ActionContext, task_id: str, doc: Mapping[str, Any], *,
         return None
     try:
         ctx.verify_upstream(task_id, doc, of_workflow=workflow)
-    except Exception:  # noqa: BLE001 - unsigned or edited: not the fixer's head
+    except Exception as exc:  # noqa: BLE001 - unsigned or edited: not the fixer's head
+        _log_unread(ctx, "a fix round's pushed head is not accepted", task_id, exc)
         return None
     return _pushed_head(doc)
 
@@ -5878,7 +5898,9 @@ def _recorded_fix_heads(ctx: ActionContext, opener: Mapping[str, Any], target: s
         return []
     try:
         branch_doc = opener if root == target else _mapping(ctx.fetch_upstream(root))
-    except Exception:  # noqa: BLE001 - an unreadable branch task records no round
+    except Exception as exc:  # noqa: BLE001 - an unreadable branch task records no round
+        # Noted, as an unreadable round task is: the refusal says the read failed.
+        _unread(ctx, unread, f"branch task {root}", exc)
         return []
     if branch_doc.get("tenant_id") != ctx.tenant_id:
         return []
@@ -6120,10 +6142,14 @@ def _red(run: _Run, own: Mapping[str, Any], *, head: str, failed: list[str],
         if running is not None:
             return wait(CI_FIX_RUNNING, f"{message}; CI fix round {number} ({task_id}) {running}",
                         [])
-        refused = _round_refusal(run.ctx, task_id)
+        ended = _ended_round(run.ctx, task_id)
+        if isinstance(ended, str):
+            return wait(CI_FIX_RUNNING, f"{message}; CI fix round {number} ({task_id}) {ended}",
+                        [])
+        refused = _round_refusal(run.ctx, ended)
         if refused is not None:
             return _await_workflow_patch(run, message, task_id, refused, wait)
-        if _round_left_nothing(run.ctx, task_id):
+        if _round_left_nothing(run.ctx, ended):
             parked = _rerun_wait(own, head, failing_ids, wait,
                                  f"{message}; CI fix round {number} ({task_id}) found "
                                  "nothing to change", run_states=run_states,
@@ -6188,19 +6214,35 @@ def _rerun_wait(own: Mapping[str, Any], head: str, failing_ids: set[int] | None,
     return None
 
 
-def _round_left_nothing(ctx: ActionContext, task_id: str) -> bool:
+def _ended_round(ctx: ActionContext, task_id: str) -> dict[str, Any] | str:
+    """The document of a CI-fix round's task that has ended, read ONCE; else why not.
+
+    `_round_refusal` and `_round_left_nothing` decide from it. Each used to
+    read it again and take a failed read for "no" (issue 54): a transient
+    failure there refused the step `checks_failed` after a round that found
+    nothing to change, or whose workflow push was refused -- the misreading
+    `_round_running` already refuses (issue 52). An unreadable round waits
+    instead, naming the failed read, and MERGE_CI_MAX_SECONDS still bounds it.
+    """
+    try:
+        return _mapping(ctx.fetch_upstream(task_id))
+    except Exception as exc:  # noqa: BLE001 - unreadable is no answer: wait, never refuse
+        ctx.log.warning("an ended fix round's task could not be read; waiting for it",
+                        task_id=task_id,
+                        error=ctx.scrub(f"{type(exc).__name__}: {exc}")[:200])
+        return f"could not be read: {type(exc).__name__}; waiting"
+
+
+def _round_left_nothing(ctx: ActionContext, doc: Mapping[str, Any]) -> bool:
     """Whether a CI-fix round's task SUCCEEDED having found nothing to change (archived issue 2684).
 
     Its `result_summary.no_change` is True (`expected_outputs.left_nothing`):
     the round read the failure as a flake, or one outside the branch, and
-    pushed nothing. Only this tenant's task counts; one that cannot be read
-    did not. The round's document is tenant-writable, so a forged one can at
-    most park the step once for the re-run, which MERGE_CI_MAX_SECONDS bounds.
+    pushed nothing. Only this tenant's task counts. `doc` is the round's
+    task as `_ended_round` read it. The round's document is tenant-writable,
+    so a forged one can at most park the step once for the re-run, which
+    MERGE_CI_MAX_SECONDS bounds.
     """
-    try:
-        doc = _mapping(ctx.fetch_upstream(task_id))
-    except Exception:  # noqa: BLE001 - unreadable: nothing to read
-        return False
     if doc.get("tenant_id") != ctx.tenant_id or doc.get("state") != TaskState.SUCCEEDED.value:
         return False
     return left_nothing(doc.get("result_summary")) == NO_CHANGE_SUMMARY_KEY
@@ -6227,17 +6269,14 @@ def _workflow_refusal(doc: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _round_refusal(ctx: ActionContext, task_id: str) -> dict[str, Any] | None:
+def _round_refusal(ctx: ActionContext, doc: Mapping[str, Any]) -> dict[str, Any] | None:
     """`_workflow_refusal` of a CI-fix round's task that ended, when it is this tenant's.
 
-    The round's document is tenant-writable, so a forged refusal can at most
-    park the step for the operator instead of refusing: nothing on the forge
-    changes, and MERGE_CI_MAX_SECONDS still ends the wait.
+    `doc` is the round's task as `_ended_round` read it. The round's document
+    is tenant-writable, so a forged refusal can at most park the step for the
+    operator instead of refusing: nothing on the forge changes, and
+    MERGE_CI_MAX_SECONDS still ends the wait.
     """
-    try:
-        doc = _mapping(ctx.fetch_upstream(task_id))
-    except Exception:  # noqa: BLE001 - unreadable: no refusal to read
-        return None
     if doc.get("tenant_id") != ctx.tenant_id:
         return None
     return _workflow_refusal(doc)
@@ -6407,7 +6446,8 @@ def _ci_wait_age(ctx: ActionContext, head: str) -> float | None:
     """
     try:
         doc = ctx.fetch_upstream(ctx.task_id)
-    except Exception:  # noqa: BLE001 - an unreadable record is no timeout
+    except Exception as exc:  # noqa: BLE001 - an unreadable record is no timeout
+        _log_unread(ctx, "the step's CI wait is not timed", ctx.task_id, exc)
         return None
     wait = _mapping(_mapping(_mapping(doc).get("metadata")).get(MERGE_WAIT_METADATA_KEY))
     recorded = wait.get("head")

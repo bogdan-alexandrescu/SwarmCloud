@@ -295,11 +295,14 @@ class TabKeeper:
                     try:
                         await self._call("Target.closeTarget", {"targetId": page["targetId"]}, None)
                     except Exception:  # noqa: BLE001, S110
+                        # A blank tab that already closed is what closing it asked for.
                         pass
             if active_target is not None:
                 try:
                     await self._call("Target.activateTarget", {"targetId": active_target}, None)
                 except Exception:  # noqa: BLE001, S110
+                    # A tab that will not come to the front is still restored behind another one, which
+                    # is not worth failing the restore.
                     pass
         self._record("browser_tabs_restored", {
             "tabs": len(opened), "dropped": dropped, "storage_origins": written, "storage_skipped": skipped,
@@ -342,5 +345,6 @@ class TabKeeper:
             try:
                 await self._call("Target.detachFromTarget", {"sessionId": session}, None)
             except Exception:  # noqa: BLE001, S110
+                # Detaching a session whose tab already closed has nothing left to detach.
                 pass
         return target, ok

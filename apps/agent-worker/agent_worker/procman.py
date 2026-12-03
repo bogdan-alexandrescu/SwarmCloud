@@ -185,6 +185,9 @@ class StreamCapture:
                         try:
                             self.on_chunk(chunk)
                         except Exception:  # noqa: BLE001
+                            # A tap that fails is detached so the capture goes on; this
+                            # reader thread has no logger, and the tap's owner sees its
+                            # own feed stop.
                             self.on_chunk = None
                     room = head_limit - self.written
                     if room > 0:
@@ -215,6 +218,8 @@ class StreamCapture:
         try:
             source.close()
         except Exception:  # noqa: BLE001, S110
+            # A finally-style close of a pipe already drained to its end: there
+            # is nothing left to lose, and this reader thread has no logger.
             pass
 
     def _close_tail(
@@ -558,6 +563,8 @@ class ChildProcess:
                 if stream is not None and not stream.closed:
                     stream.close()
             except Exception:  # noqa: BLE001, S110
+                # A finally-style close of a pipe whose reader has finished; the
+                # capture is already complete, and a close error changes nothing.
                 pass
 
     def finish(self) -> ChildResult:

@@ -106,6 +106,7 @@ def _read_state(path):
         with open(path, encoding="utf-8") as handle:
             value = json.load(handle).get("fingerprint")
     except Exception:  # noqa: BLE001
+        # No readable state means no earlier run to repeat; the worst case is one note fewer.
         return None
     return value if isinstance(value, str) else None
 
@@ -140,6 +141,8 @@ def main():
             }))
             sys.stdout.flush()
     except Exception:  # noqa: BLE001
+        # A CLI hook must exit 0 and its stdout is the agent CLI's protocol, so a failure here leaves the call
+        # as it was; a log line would have nowhere safe to go.
         return 0
     return 0
 

@@ -33,7 +33,25 @@ SILENT_EXCEPT_RULES = ("BLE001", "S110", "S112")
 # 1051 -> 1052 once (schedules.py), 1052 -> 1055 once, for three sites from the default branch
 # (livegate/__main__.py, swarm_api/routes/runs.py, agent_worker/handoff.py).
 # 1055 -> 1061 once, for six sites from the default branch, each already marked inline.
-SUPPRESSED_SITE_CEILING = 1061
+# 1061 -> 1054, issue 54's review of the worker's publish-side handlers: two
+# merge handlers read once instead (one logged handler in their place), and
+# six `pass`/`continue` bodies now log, so their S110/S112 go.
+# 1054 -> 1052, issue 54's review of the worker's core handlers: the review
+# verdict's re-read lost its handler, and the child-path note now logs.
+# 1052 -> 1051, issue 54's review of the live gate's and the runners' handlers:
+# the Jev launcher's `pass` on the profile's secret names now says why on stderr.
+# 1051 -> 1050, issue 54's review of swarm-api's forge, git-token and route
+# handlers: the git token probe's JSON read of a 200 narrowed to ValueError.
+# 1050 -> 1046, issue 54's review of swarm-api's remaining handlers: the QA
+# front-door guard's verify narrowed to AuthError, the search key's decode to
+# the errors it raises, and two `continue` bodies now log, so their S112 go.
+# 1046 -> 1046, issue 54's review of the installer's and the MCP bridge's
+# handlers: neither has a logger (a CLI and a stdio protocol), so no marker
+# goes; the upgrade plan's previous-release read now says it was not read.
+# 1046 -> 1046, issue 54's review of the small services' handlers (its last
+# step): the scheduler's push decode and the speech GPU reader now log by
+# type, but a logged broad handler keeps its BLE001, so no marker goes.
+SUPPRESSED_SITE_CEILING = 1046
 
 
 def _project() -> dict:
