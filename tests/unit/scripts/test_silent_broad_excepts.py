@@ -1,3 +1,4 @@
+# source-text: contract - the silent-except review is a property of the handlers' source: which broad handlers swallow silently and whether each says why in a comment
 """Every broad handler under apps/ that swallows silently says why (issue 54).
 
 Issue 54's first item selected ruff's BLE001, S110 and S112 and marked every

@@ -58,7 +58,7 @@ def _ended_round(world: MergeWorld, result_summary: dict[str, Any]) -> None:
 NO_CHANGE = {"no_change": True, "git": {}}
 WORKFLOW_REFUSED = {"git": {
     "workflow_refused": {"code": merge.WORKFLOW_SCOPE_MISSING},
-    "workflow_patch": {"uri": "gs://bucket/tenants/t/patch"},
+    "workflow_patch": {"uri": "tenants/t/patch"},
     "workflow_paths": [".github/workflows/ci.yml"],
 }}
 
