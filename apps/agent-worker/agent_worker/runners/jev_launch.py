@@ -121,8 +121,10 @@ def secret_env_names(environ: dict[str, str]) -> str:
 
             found = RUNNER_PROFILES.get(profile)
             names.update(getattr(found, "secrets", ()) or ())
-        except Exception:  # noqa: BLE001, S110 -- the gates' names and the key are still scrubbed
-            pass
+        except Exception as exc:  # noqa: BLE001 -- the gates' names and the key are still scrubbed
+            # stderr, never stdout: stdout is the MCP server's protocol once it execs.
+            sys.stderr.write(f"jev_launch: the profile's secret names did not load ({type(exc).__name__}); "
+                             "the gates' names are still scrubbed\n")
     config = environ.get(GATES_CONFIG_ENV, "")
     if config:
         try:

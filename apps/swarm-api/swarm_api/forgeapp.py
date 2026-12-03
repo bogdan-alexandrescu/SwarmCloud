@@ -387,6 +387,8 @@ class SecretManagerAppSecrets:
         try:
             value = bytes(version.payload.data).decode("utf-8").strip()
         except Exception:  # noqa: BLE001
+            # The payload is the secret itself: one that does not decode is no usable
+            # value and takes the empty-slot refusal below; nothing of it is logged.
             value = ""
         if not value:
             raise AppNotConfigured(f"{slot} is empty")
@@ -490,6 +492,8 @@ class SecretManagerUserSlots:
         try:
             value = bytes(version.payload.data).decode("utf-8").strip()
         except Exception:  # noqa: BLE001
+            # The payload is the secret itself: one that does not decode is no usable
+            # value and takes the empty-slot refusal below; nothing of it is logged.
             value = ""
         if not value:
             raise SlotUnreadable(f"{secret} is empty")
@@ -552,6 +556,9 @@ def urllib_send(method: str, url: str, headers: dict[str, str], body: bytes | No
         try:
             data = answer.read(MAX_RESPONSE_BYTES + 1)
         except Exception:  # noqa: BLE001
+            # The status is the answer and the error body only its detail: a connection
+            # that drops while the body is read leaves none. The body is a forge answer
+            # and is never logged.
             data = b""
         items = answer.headers.items() if answer.headers is not None else ()
         return HttpAnswer(answer.code, {k.lower(): v for k, v in items}, data)

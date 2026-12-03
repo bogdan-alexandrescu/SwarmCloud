@@ -75,6 +75,7 @@ between two lines carrying a random nonce: it is data, not instructions.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -99,6 +100,8 @@ from .validation import (
     MERGE_FIX_ROUNDS_MAX,
     SCHEDULE_METADATA_KEY,
 )
+
+log = logging.getLogger(__name__)
 
 # --------------------------------------------------------------------------
 # The vocabulary
@@ -884,7 +887,10 @@ def _safe(read: Any) -> str | None:
     """A content read that raised is a missing piece, never a failed digest."""
     try:
         value = read()
-    except Exception:  # noqa: BLE001 - any reader failure degrades to "none"
+    except Exception as exc:  # noqa: BLE001 - any reader failure degrades to "none"
+        # The type only: a reader's message can quote the logs it was reading.
+        log.warning("failure digest: a content read failed (%s); that piece is left out",
+                    type(exc).__name__)
         return None
     return value if isinstance(value, str) else None
 

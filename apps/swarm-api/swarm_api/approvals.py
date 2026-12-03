@@ -681,6 +681,8 @@ def merge_tier(schedule: Mapping[str, Any] | None) -> bool:
     try:
         return schedules.risk_tier(entry, schedule["gate"], schedule["params"]) == "R3"
     except Exception:  # noqa: BLE001 -- a malformed schedule is treated as the strictest
+        # True is the stricter answer, not an allow: an R3 approval needs a
+        # second member, so a schedule whose tier cannot be read asks for more.
         return True
 
 

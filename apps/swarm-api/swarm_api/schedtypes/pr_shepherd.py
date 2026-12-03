@@ -489,7 +489,9 @@ def issue_run_for(db: Any, tenant_id: str, pull: OpenPull, repo: str) -> IssueRu
             continue
         try:
             run = IssueRun.from_firestore(data)
-        except Exception:  # noqa: BLE001, S112 -- an unreadable run is no run
+        except Exception as exc:  # noqa: BLE001 -- an unreadable run is no run
+            log.warning("issue run %s for task %s is unreadable (%s); passed over",
+                        snap.id, task_id, type(exc).__name__)
             continue
         if run.issue.repository.lower() != repo.lower():
             continue
@@ -587,6 +589,8 @@ def update_branch(writer: GitHubWriter, ref: IssueRef, number: int, head_sha: st
     try:
         message = str(_mapping(json.loads((raw or b"{}").decode("utf-8"))).get("message") or "")
     except Exception:  # noqa: BLE001 -- an unreadable answer has no message
+        # The status is still classified and returned; only GitHub's message,
+        # which may quote the request, is missing.
         message = ""
     message = neutral_line(message, MAX_MESSAGE_CHARS, literals=(token,))
     return UpdateAnswer(classify_update(int(status), message), int(status), message)

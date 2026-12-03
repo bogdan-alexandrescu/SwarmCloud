@@ -847,6 +847,8 @@ class ResourceSampler:
             self.usage.cpu_source = meter.source
             reading = meter.cumulative()
         except Exception:  # noqa: BLE001
+            # None is this sampler's "could not be read", never 0. It runs every
+            # interval on a thread with no logger, and the sampler must survive.
             reading = None
         if reading is None:
             return
@@ -886,6 +888,8 @@ class ResourceSampler:
         try:
             consumed = self._meter().consumed()
         except Exception:  # noqa: BLE001
+            # None falls back to the sampled CPU total below; the attempt's end
+            # must not fail over one reading, and this class has no logger.
             consumed = None
         if consumed is not None:
             self.usage.cpu_seconds = consumed
@@ -939,6 +943,8 @@ class ResourceSampler:
         try:
             cpu = self._meter().cumulative()
         except Exception:  # noqa: BLE001
+            # A point's cpu is None when it could not be read, never 0, as the
+            # docstring promises; the sampler thread must survive the reading.
             cpu = None
         throttling = cgroup_cpu_throttling()
         memory = self._memory_now()
@@ -1060,6 +1066,9 @@ class ResourceSampler:
                     }
                 )
         except Exception:  # noqa: BLE001
+            # The guard runs on the sampler thread, which must survive it (a
+            # victim that exited before its kill raises here too); this class has
+            # no logger, and a kill that did land is counted and drained above.
             return
 
     def drain_guard_kills(self) -> list[dict[str, Any]]:

@@ -497,7 +497,9 @@ def may_answer(ctx: Any, auth: AuthContext, tenant_id: str) -> bool:
         try:
             if not service_principal(ctx, auth, tenant_id):
                 return False
-        except Exception:  # noqa: BLE001 - a failed read only hides the form
+        except Exception as exc:  # noqa: BLE001 - a failed read only hides the form
+            log.warning("await-input: the service-principal read for tenant=%s failed (%s); "
+                        "the answer form is hidden", tenant_id, type(exc).__name__)
             return False
     tenant = ctx.store.get_tenant(tenant_id)
     if tenant is None:

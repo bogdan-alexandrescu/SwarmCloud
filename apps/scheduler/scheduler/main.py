@@ -185,7 +185,13 @@ def decode_push_envelope(body: dict[str, Any]) -> dict[str, Any]:
     if raw:
         try:
             payload = json.loads(base64.b64decode(raw).decode("utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            # The type only: the routing falls back to the attributes and the
+            # drain runs regardless, but a publisher sending bytes nobody can
+            # decode should be visible in the scheduler's log.
+            log.warning(
+                "push payload undecodable (%s); routing by attributes", type(exc).__name__
+            )
             payload = {}
     return {
         "reason": payload.get("reason") or attributes.get("reason") or "pubsub",

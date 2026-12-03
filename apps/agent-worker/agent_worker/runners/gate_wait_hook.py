@@ -92,6 +92,7 @@ def main():
         # The CLI writes the call to stdin; nothing in it is needed.
         sys.stdin.buffer.read(1 << 20)
     except Exception:  # noqa: BLE001, S110
+        # The call on stdin is not needed; an unreadable one changes nothing.
         pass
     try:
         message = gate_message(sys.argv[1] if len(sys.argv) > 1 else "")
@@ -101,6 +102,8 @@ def main():
         sys.stdout.write(json.dumps(out))
         sys.stdout.flush()
     except Exception:  # noqa: BLE001
+        # A CLI hook must exit 0 and its stdout is the agent CLI's protocol, so a failure here leaves the call
+        # as it was; a log line would have nowhere safe to go.
         return 0
     return 0
 

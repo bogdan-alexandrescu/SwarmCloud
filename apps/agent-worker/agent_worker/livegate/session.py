@@ -301,6 +301,7 @@ class SessionCarry:
         try:
             await self._call("Target.detachFromTarget", {"sessionId": session}, None)
         except Exception:  # noqa: BLE001, S110
+            # Detaching a session whose page already closed has nothing left to detach.
             pass
 
     async def _export_storage(self) -> list[dict[str, Any]]:
@@ -332,6 +333,8 @@ class SessionCarry:
                 if items:
                     out.append({"origin": origin, "localStorage": items})
             except Exception:  # noqa: BLE001
+                # Storage export is best effort and the skip is recorded; the exception text could carry a
+                # stored value, so it is not kept.
                 self._record("browser_session_storage_skipped", {"step": "export"})
             finally:
                 await self._detach(session)
@@ -375,6 +378,8 @@ class SessionCarry:
                     )
                 written += 1
         except Exception:  # noqa: BLE001
+            # Storage import is best effort and the skip is recorded; the exception text could carry a stored
+            # value, so it is not kept.
             self._record("browser_session_storage_skipped", {"step": "import"})
         finally:
             await self._detach(session)

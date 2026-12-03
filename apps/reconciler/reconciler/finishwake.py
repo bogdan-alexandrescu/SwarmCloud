@@ -114,5 +114,9 @@ class PubSubFinishAnnouncer:
                 timeout=PUBLISH_TIMEOUT_SECONDS,
             )
         except Exception:  # noqa: BLE001
+            # A wake is a doorbell: this method promises a bool and never raises,
+            # the repair that calls it logs the False, and a lost wake costs one
+            # safety tick. The text is not kept because a transport error can
+            # name the request.
             return False
         return 200 <= int(getattr(response, "status_code", 0)) < 300

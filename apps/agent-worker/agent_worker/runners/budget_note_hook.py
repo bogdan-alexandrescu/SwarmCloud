@@ -66,6 +66,8 @@ def main():
         }))
         sys.stdout.flush()
     except Exception:  # noqa: BLE001
+        # A CLI hook must exit 0 and its stdout is the agent CLI's protocol, so a failure here leaves the call
+        # as it was; a log line would have nowhere safe to go.
         return 0
     return 0
 

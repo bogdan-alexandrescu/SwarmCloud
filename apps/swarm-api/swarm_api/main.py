@@ -740,6 +740,8 @@ def create_app(ctx: AppContext | None = None, *, forge_app: ForgeApp | None = No
                 status=f"{response.status_code // 100}xx",
             ).inc()
         except Exception:  # pragma: no cover  # noqa: BLE001, S110
+            # A request counter must never fail the request it counts, and a
+            # log line here would fire on every request while metrics are down.
             pass
         return response
 

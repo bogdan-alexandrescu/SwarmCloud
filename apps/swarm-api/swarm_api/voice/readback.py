@@ -209,6 +209,8 @@ def target_name(db: Any, *, tenant_id: str, method: str, route: str,
             snap = _snapshot(db.collection(collection).document(ident).get())
             data = (snap.to_dict() or {}) if snap.exists else {}
         except Exception:  # noqa: BLE001 - a name is a courtesy; the id still names it
+            # The card still names the target by its noun and id, read from
+            # the route, so nothing the caller confirms is lost.
             data = {}
         if data.get("tenant_id") == tenant_id:
             name = next((str(data[f]) for f in _NAME_FIELDS

@@ -15,6 +15,7 @@ process's registry: the waiting-request count and the KV cache's use.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,8 @@ from typing import Callable
 # vLLM's gauge names, old and new: the KV cache gauge was renamed in vLLM 0.10.
 _VLLM_WAITING = ("vllm:num_requests_waiting",)
 _VLLM_KV = ("vllm:kv_cache_usage_perc", "vllm:gpu_cache_usage_perc")
+
+log = logging.getLogger("swarm_speech.telemetry")
 
 
 @dataclass
@@ -98,8 +101,12 @@ def nvml_reader() -> Callable[[], dict[str, float] | None]:
             handle = state["handle"]
             util = pynvml.nvmlDeviceGetUtilizationRates(handle)
             mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
-        except Exception:  # noqa: BLE001 -- no driver, no library: no reading, said once
+        except Exception as exc:  # noqa: BLE001 -- no driver, no library: no reading, said once
+            # Said once, by type: the reader is never retried, so without this
+            # line a GPU machine whose NVML failed would report null forever
+            # with nothing to say why.
             state["broken"] = True
+            log.info("no GPU reading for this process: %s", type(exc).__name__)
             return None
         return {"util_pct": float(util.gpu), "mem_used_mib": mem.used // (1 << 20),
                 "mem_total_mib": mem.total // (1 << 20)}

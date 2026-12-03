@@ -2033,7 +2033,12 @@ class ControlPlane:
         """`cancel_end_cause` of the task as it is now. One read, on a cancel only."""
         try:
             return cancel_end_cause(self.fetch_task())
-        except Exception:  # the cause must never stop the cancel itself  # noqa: BLE001
+        except Exception as exc:  # the cause must never stop the cancel itself  # noqa: BLE001
+            # Unread, a cascade's cancel ends CANCEL_REQUESTED, not CHILD_CASCADE:
+            # said on the log, so the wrong cause can be told from a right one.
+            self._log.warning(
+                "cancel cause unread; ending CANCEL_REQUESTED", error_type=type(exc).__name__
+            )
             return EndCause.CANCEL_REQUESTED
 
     def advance_to_running(self) -> None:

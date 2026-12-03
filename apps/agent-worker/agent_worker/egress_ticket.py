@@ -171,7 +171,9 @@ class BrowserEgress:
         if self.proxied is None:
             try:
                 status = gate.call("status", {})
-            except Exception:  # a gate that cannot answer gives no ticket anywhere  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                # A gate that cannot answer gives no ticket anywhere; asked again next time.
+                self.log.warning("the gate did not answer its egress status", error=type(exc).__name__)
                 return False
             egress = status.get("egress") if isinstance(status, Mapping) else None
             self.proxied = isinstance(egress, Mapping) and egress.get("route") == PROXY

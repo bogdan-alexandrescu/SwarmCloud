@@ -328,9 +328,20 @@ vulnerabilities:
   # go1.27.2. No release fixes gcloud-crc32c, so no pin moves; the plugin is
   # already fixed at its 592.0.0 pin, so the entry now covers gcloud-crc32c
   # only. Re-check Google's index on 2026-12-02.
+  #
+  # Extended one week on 2026-12-03, the day after it expired (owner, the same
+  # rule as 2026-11-01: take every fixed build, extend one week only for what is
+  # still unfixed). The expiry failed tests/unit/scripts/test_release_assemble.py
+  # for every change (assemble.sh refuses an expired acceptance). Measured
+  # ~14:20Z: the newest google-cloud-cli in Google's apt index and in the rapid
+  # channel's components-2.json (revision 20261121205138) is still 594.0.1. Its
+  # .deb matched the index's SHA256, and its gcloud-crc32c (build
+  # 20261016073856, unchanged on every platform in components-2.json) still
+  # reads go1.27.2 from its build info. No release fixes it, so no pin moves.
+  # Re-check Google's index on 2026-12-09.
   - id: CVE-2026-111943
-    statement: "Go stdlib crypto/x509 inside Google-built gcloud-crc32c (go1.27.2, build 20261016073856) from google-cloud-cli 591.0.0; every newer release through 594.0.1 and the -stable images through 594.0.1 still ship it on go1.27.2 (measured 2026-11-25), no Google build of it on a fixed Go yet; extended one week under the owner's rule."
-    expired_at: 2026-12-02
+    statement: "Go stdlib crypto/x509 inside Google-built gcloud-crc32c (go1.27.2, build 20261016073856) from google-cloud-cli 591.0.0; every newer release through 594.0.1 (still the newest, measured 2026-12-03) ships it on go1.27.2, no Google build of it on a fixed Go yet; extended one week under the owner's rule."
+    expired_at: 2026-12-09
 
   # Same class again (owner, 2026-10-28 ~21:00Z UTC): a Go standard library
   # os.Root fix (CVE-2026-56857, CRITICAL, fixed in Go 1.26.9 / 1.27.2): on

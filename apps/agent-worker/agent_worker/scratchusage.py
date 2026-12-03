@@ -457,6 +457,8 @@ class ScratchSampler:
         try:
             self._warn(f"{type(exc).__name__}: {exc}")
         except Exception:  # noqa: BLE001, S110
+            # This is the warning path itself failing: there is nowhere left to
+            # say it, and the scratch watcher's loop must keep running.
             pass
 
 
