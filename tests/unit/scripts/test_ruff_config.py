@@ -45,6 +45,9 @@ SILENT_EXCEPT_RULES = ("BLE001", "S110", "S112")
 # 1050 -> 1046, issue 54's review of swarm-api's remaining handlers: the QA
 # front-door guard's verify narrowed to AuthError, the search key's decode to
 # the errors it raises, and two `continue` bodies now log, so their S112 go.
+# 1046 -> 1046, issue 54's review of the installer's and the MCP bridge's
+# handlers: neither has a logger (a CLI and a stdio protocol), so no marker
+# goes; the upgrade plan's previous-release read now says it was not read.
 SUPPRESSED_SITE_CEILING = 1046
 
 

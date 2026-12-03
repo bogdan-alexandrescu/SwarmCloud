@@ -1540,6 +1540,8 @@ def cmd_workflows(client: SwarmClient, args, out) -> int:
                     layout=layout.current()["layout"],
                 )
         except Exception:  # noqa: BLE001 - nothing may stop a session starting
+            # The hook's stdout is Claude Code's SessionStart protocol and a non-zero
+            # exit is shown as a hook error, so a failure prints nothing and exits 0.
             return EXIT_OK
         if context:
             out.write(

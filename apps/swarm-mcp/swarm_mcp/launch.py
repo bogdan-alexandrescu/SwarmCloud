@@ -590,6 +590,8 @@ def _project(environ: dict[str, str] | None = None) -> tuple[Path, str] | None:
         try:
             return _checkout(), "the repo-local bridge's checkout"
         except Exception:  # noqa: BLE001, S110 - no checkout is no project, never a failed launch
+            # The bridge writes its MCP protocol on stdout and has no log, and the
+            # working-directory rule below still answers, so silence is right.
             pass
     here = checkout.directory()
     try:
