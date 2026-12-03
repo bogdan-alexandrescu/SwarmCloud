@@ -252,11 +252,16 @@ def test_every_silent_handler_outside_the_lists_says_why(census):
     )
 
 
+def slack_entries(unreviewed: tuple[str, ...], census: dict) -> list[str]:
+    """The files in `unreviewed` that hold no silent handler any more."""
+    return [rel for rel in unreviewed if rel not in census]
+
+
 def test_unreviewed_never_goes_slack(census):
     assert list(UNREVIEWED) == sorted(set(UNREVIEWED)), "keep UNREVIEWED sorted, no repeats"
     missing = [rel for rel in UNREVIEWED if not (REPO / rel).is_file()]
     assert not missing, f"UNREVIEWED names files that no longer exist: {missing}"
-    slack = [rel for rel in UNREVIEWED if rel not in census]
+    slack = slack_entries(UNREVIEWED, census)
     assert not slack, (
         f"these files have no silent broad handler left -- remove them from UNREVIEWED: {slack}"
     )
@@ -395,3 +400,13 @@ def test_the_guard_fails_on_an_unexplained_handler_in_a_reviewed_file(tmp_path):
     assert silent_handlers(src) == [(4, False)]
     commented = src.replace("return None", "# g is optional; None means absent.\n        return None")
     assert silent_handlers(commented) == [(4, True)]
+
+
+def test_a_reviewed_file_left_in_unreviewed_is_slack():
+    # A file whose last silent handler was fixed drops out of the census, and
+    # the same check the tree test makes then names it.
+    fixed = "def f():\n    try:\n        g()\n    except ValueError:\n        return None\n"
+    census = {"apps/x/still.py": [(4, False)]}
+    if silent_handlers(fixed):
+        census["apps/x/fixed.py"] = silent_handlers(fixed)
+    assert slack_entries(("apps/x/fixed.py", "apps/x/still.py"), census) == ["apps/x/fixed.py"]
