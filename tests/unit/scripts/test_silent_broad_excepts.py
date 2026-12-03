@@ -49,21 +49,6 @@ HELD = {"apps/agent-worker/agent_worker/prepublish.py": "issue 472"}
 #: Files whose silent handlers have not been reviewed yet. Each review step of
 #: issue 54 removes the files it finished; never add to it.
 UNREVIEWED = (
-    "apps/agent-worker/agent_worker/livegate/__main__.py",
-    "apps/agent-worker/agent_worker/livegate/cdpproxy.py",
-    "apps/agent-worker/agent_worker/livegate/device.py",
-    "apps/agent-worker/agent_worker/livegate/egress.py",
-    "apps/agent-worker/agent_worker/livegate/qatarget.py",
-    "apps/agent-worker/agent_worker/livegate/session.py",
-    "apps/agent-worker/agent_worker/livegate/tabs.py",
-    "apps/agent-worker/agent_worker/runners/budget_note_hook.py",
-    "apps/agent-worker/agent_worker/runners/cliagent.py",
-    "apps/agent-worker/agent_worker/runners/gate_wait_hook.py",
-    "apps/agent-worker/agent_worker/runners/graph_hint_hook.py",
-    "apps/agent-worker/agent_worker/runners/guards_repeat_hook.py",
-    "apps/agent-worker/agent_worker/runners/jev_launch.py",
-    "apps/agent-worker/agent_worker/runners/question_bridge.py",
-    "apps/agent-worker/agent_worker/runners/stdin_hook.py",
     "apps/jev-client/swarm_jev/client.py",
     "apps/quota-broker/quota_broker/oauth.py",
     "apps/reconciler/reconciler/checkpoints.py",

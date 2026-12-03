@@ -38,7 +38,9 @@ SILENT_EXCEPT_RULES = ("BLE001", "S110", "S112")
 # six `pass`/`continue` bodies now log, so their S110/S112 go.
 # 1054 -> 1052, issue 54's review of the worker's core handlers: the review
 # verdict's re-read lost its handler, and the child-path note now logs.
-SUPPRESSED_SITE_CEILING = 1052
+# 1052 -> 1051, issue 54's review of the live gate's and the runners' handlers:
+# the Jev launcher's `pass` on the profile's secret names now says why on stderr.
+SUPPRESSED_SITE_CEILING = 1051
 
 
 def _project() -> dict:
