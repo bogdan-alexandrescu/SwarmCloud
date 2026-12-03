@@ -40,7 +40,9 @@ SILENT_EXCEPT_RULES = ("BLE001", "S110", "S112")
 # verdict's re-read lost its handler, and the child-path note now logs.
 # 1052 -> 1051, issue 54's review of the live gate's and the runners' handlers:
 # the Jev launcher's `pass` on the profile's secret names now says why on stderr.
-SUPPRESSED_SITE_CEILING = 1051
+# 1051 -> 1050, issue 54's review of swarm-api's forge, git-token and route
+# handlers: the git token probe's JSON read of a 200 narrowed to ValueError.
+SUPPRESSED_SITE_CEILING = 1050
 
 
 def _project() -> dict:

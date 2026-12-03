@@ -842,9 +842,16 @@ def list_leases(
             # (the archived pull request 229 review): this row crosses tenants, and `last_error`
             # can be the agent's stderr tail.
             errors[lease.task_id] = masking_for(task).text(task.last_error)[0]
-        except Exception:  # noqa: BLE001
+        except NotFound:
             # A lease whose task is gone is itself a finding -- the reconciler
             # calls it task_missing. Do not let it fail the whole listing.
+            tasks[lease.task_id] = None
+            errors[lease.task_id] = None
+        except Exception as exc:  # noqa: BLE001
+            # A read that failed is not a task that is gone: the row is served
+            # as unread, and the failure is logged so it can be told apart.
+            log.warning("lease listing: task unread tenant=%s task=%s (%s)",
+                        lease.tenant_id, lease.task_id, type(exc).__name__)
             tasks[lease.task_id] = None
             errors[lease.task_id] = None
 

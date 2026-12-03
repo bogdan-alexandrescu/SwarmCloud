@@ -193,6 +193,9 @@ def _service_identity(ctx: AppContext, authorization: str | None,
                 claims = verifier.verify(token)
                 break
             except Exception:  # noqa: BLE001, S112
+                # A token that does not verify is not a service identity: the next is
+                # tried, and the request otherwise goes the ordinary way. A token is a
+                # credential and is never logged.
                 continue
     if not claims or claims.get("email_verified") is not True:
         return None
