@@ -507,7 +507,10 @@ class ChildService:
                 claims = self._verifier.verify(token)
             except AuthError:
                 continue
-            except Exception:  # a verifier fault is a refusal, never a pass  # noqa: BLE001, S112
+            except Exception as exc:  # a verifier fault is a refusal, never a pass  # noqa: BLE001
+                # The type only: a verifier's message can quote the token.
+                log.warning("child call: the worker token verifier failed (%s); token refused",
+                            type(exc).__name__)
                 continue
             if claims.get("email_verified") is not True:
                 continue

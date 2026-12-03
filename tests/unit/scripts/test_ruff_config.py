@@ -42,7 +42,10 @@ SILENT_EXCEPT_RULES = ("BLE001", "S110", "S112")
 # the Jev launcher's `pass` on the profile's secret names now says why on stderr.
 # 1051 -> 1050, issue 54's review of swarm-api's forge, git-token and route
 # handlers: the git token probe's JSON read of a 200 narrowed to ValueError.
-SUPPRESSED_SITE_CEILING = 1050
+# 1050 -> 1046, issue 54's review of swarm-api's remaining handlers: the QA
+# front-door guard's verify narrowed to AuthError, the search key's decode to
+# the errors it raises, and two `continue` bodies now log, so their S112 go.
+SUPPRESSED_SITE_CEILING = 1046
 
 
 def _project() -> dict:

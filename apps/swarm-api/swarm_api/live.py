@@ -1811,7 +1811,9 @@ class LiveService:
         try:
             judgment = JudgmentSettings(self._db, now=self._now, mac=settings_mac(self._settings))
             backend = judgment.read(task.tenant_id)["judgment_backend"]
-        except Exception:  # noqa: BLE001 - a read never fails on this, as dispatch does not
+        except Exception as exc:  # noqa: BLE001 - a read never fails on this, as dispatch does not
+            log.warning("jev settings for tenant=%s could not be read (%s); the default "
+                        "backend is assumed", task.tenant_id, type(exc).__name__)
             backend = DEFAULT_BACKEND
         key = backend == TYPESAFE_BACKEND and task_key_scope(
             self._db, self._store, task.tenant_id, task.submitted_by, TYPESAFE_PROVIDER,

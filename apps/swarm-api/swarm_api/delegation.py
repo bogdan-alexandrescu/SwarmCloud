@@ -257,6 +257,8 @@ def _body(response: Any) -> str:
     try:
         return str(response.text)[:300]
     except Exception:  # pragma: no cover - defensive  # noqa: BLE001
+        # This only fills the message of the DelegationError being raised; the
+        # failure itself is already reported by that error.
         return "<unreadable>"
 
 

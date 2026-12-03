@@ -1186,6 +1186,8 @@ def _tz_database_present() -> bool:
     try:
         return bool(available_timezones())
     except Exception:  # pragma: no cover - depends on the image  # noqa: BLE001
+        # No zone database is an answer `_zone` reports to the caller, so the
+        # missing database is visible without a log line.
         return False
 
 

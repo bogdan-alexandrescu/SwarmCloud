@@ -152,6 +152,8 @@ class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
         try:
             fp.close()
         except Exception:  # pragma: no cover - best effort, the socket is done  # noqa: BLE001, S110
+            # The redirect is refused just below either way; a socket that will
+            # not close cleanly changes nothing a caller or an operator acts on.
             pass
         # Hosts only. Never a header, and never the redirect target's query
         # string, which is somebody else's URL and may itself carry a secret.
@@ -408,6 +410,8 @@ def _token_expiry(token: str) -> float | None:
     try:
         claims = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
     except Exception:  # noqa: BLE001
+        # An unreadable `exp` means "do not cache": the token is still returned
+        # and used, so the only cost is one more metadata-server call.
         return None
     exp = claims.get("exp") if isinstance(claims, dict) else None
     if isinstance(exp, (int, float)) and not isinstance(exp, bool):

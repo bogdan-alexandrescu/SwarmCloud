@@ -207,6 +207,8 @@ class CloudIdentityGroups:
             try:
                 body = response.text[:500]
             except Exception:  # pragma: no cover - defensive  # noqa: BLE001
+                # Only the message is lost: GroupLookupError is raised just
+                # below either way, so the lookup stays a refusal.
                 body = "<unreadable>"
             raise GroupLookupError(f"cloud identity returned {status}: {body}")
         return response.json()

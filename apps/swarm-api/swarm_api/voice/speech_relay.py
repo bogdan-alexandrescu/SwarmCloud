@@ -339,6 +339,8 @@ class SpeechRelay:
         try:
             await self._browser.send(frame if isinstance(frame, str) else json.dumps(frame))
         except Exception:  # noqa: BLE001, S110 -- the browser went; its pump sees it
+            # The browser pump ends the session and records why; a log line per
+            # undelivered frame would repeat that for every frame.
             pass
 
     async def _to_vm(self, data: str | bytes) -> bool:
@@ -349,6 +351,8 @@ class SpeechRelay:
             await vm.send(data)
             return True
         except Exception:  # noqa: BLE001 -- the VM pump sees the drop
+            # False tells the caller the frame was not delivered; the VM pump
+            # ends the session on the same drop and records why.
             return False
 
     def _active(self) -> None:
@@ -491,6 +495,8 @@ class SpeechRelay:
         try:
             await vm.close()
         except Exception:  # noqa: BLE001, S110
+            # A close of a socket being abandoned: whether it closed cleanly
+            # changes nothing, and the session has already recorded its end.
             pass
 
     # -- the pumps
@@ -567,6 +573,8 @@ class SpeechRelay:
         try:
             await self._browser.send(data)
         except Exception:  # noqa: BLE001, S110
+            # An audio frame in the hot loop: the browser pump sees the dropped
+            # socket and ends the session, and a log line per frame would flood.
             pass
 
     async def _from_vm(self, message: dict[str, Any]) -> None:

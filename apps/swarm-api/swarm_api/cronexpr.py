@@ -208,6 +208,8 @@ def _known_zones() -> frozenset[str]:
     try:
         return frozenset(available_timezones())
     except Exception:  # pragma: no cover - depends on the image  # noqa: BLE001
+        # No zone database is an answer `zone` reports to the caller as such
+        # ("this deployment has no zone database"), so nothing is hidden.
         return frozenset()
 
 
