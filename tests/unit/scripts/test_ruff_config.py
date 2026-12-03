@@ -33,7 +33,10 @@ SILENT_EXCEPT_RULES = ("BLE001", "S110", "S112")
 # 1051 -> 1052 once (schedules.py), 1052 -> 1055 once, for three sites from the default branch
 # (livegate/__main__.py, swarm_api/routes/runs.py, agent_worker/handoff.py).
 # 1055 -> 1061 once, for six sites from the default branch, each already marked inline.
-SUPPRESSED_SITE_CEILING = 1061
+# 1061 -> 1054, issue 54's review of the worker's publish-side handlers: two
+# merge handlers read once instead (one logged handler in their place), and
+# six `pass`/`continue` bodies now log, so their S110/S112 go.
+SUPPRESSED_SITE_CEILING = 1054
 
 
 def _project() -> dict:

@@ -783,6 +783,8 @@ class Gate:
         try:
             self._client.close()
         except Exception:  # noqa: BLE001, S110
+            # A close on the way out: the gate is being given up either way,
+            # and a client that cannot close has nothing left to say.
             pass
         self.registered = False
 
@@ -848,6 +850,8 @@ def _probe_cdp(endpoint: str, timeout: float) -> bool:
         with opener.open(request, timeout=timeout) as response:  # noqa: S310 -- the dispatcher's loopback
             body = json.loads(response.read(64 * 1024).decode("utf-8"))
     except Exception:  # noqa: BLE001
+        # A probe: any failure is the answer "not answering", which the
+        # caller retries and logs with its tries; this one has no log.
         return False
     return isinstance(body, dict) and isinstance(body.get("webSocketDebuggerUrl"), str)
 
@@ -1292,6 +1296,8 @@ class HandoffPath:
                     # Looked up per call, so the unit suite's conftest stands in.
                     answered = bool(_probe_cdp(endpoint, CDP_PROBE_SECONDS))
                 except Exception:  # noqa: BLE001
+                    # The probe never raises; a stand-in that does has not
+                    # answered, and the retry below logs that it did not.
                     answered = False
                 if answered:
                     if tries > 1:
@@ -1314,8 +1320,8 @@ class HandoffPath:
             note({"phase": "live_browser", "live_path": self._cdp_missing, "reason": self._cdp_missing,
                   "message": f"live browser unavailable: {self._cdp_missing}; the agent was not "
                              "started, and the attempt is retried"})
-        except Exception:  # a note must never stop the attempt  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # a note must never stop the attempt  # noqa: BLE001
+            self.log.warning("live note not written", error=type(exc).__name__)
 
     def _view_unavailable(self, note: Callable[[dict[str, Any]], Any] | None, code: str) -> None:
         """The human's view did not open; the agent's browser runs. Never raises."""
@@ -1326,8 +1332,8 @@ class HandoffPath:
             note({"phase": "live_view", "live_path": "view_unavailable", "reason": code,
                   "message": f"live view unavailable: {code}{lookup}; the agent's browser runs, "
                              "and the view is retried"})
-        except Exception:  # a note must never stop the attempt  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # a note must never stop the attempt  # noqa: BLE001
+            self.log.warning("live note not written", error=type(exc).__name__)
 
     def _open_first_tunnel(self, gate: Gate, key: Any, api: Any) -> None:
         """`_open_tunnel`, retrying a refusal the relay's name lookup explains (LB-DNS, part of archived issue 1366).
@@ -1437,8 +1443,8 @@ class HandoffPath:
         try:
             note({"phase": "browser_egress", "live_path": "egress_failed_closed",
                   "reason": f"browser egress {cause}: pages do not load, and there is no direct fallback"})
-        except Exception:  # a note must never stop the attempt  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # a note must never stop the attempt  # noqa: BLE001
+            self.log.warning("live note not written", error=type(exc).__name__)
 
     def give_cf_access(self, items: list[dict[str, Any]]) -> str:
         """The attempt's Cloudflare Access tokens to the gate, before the agent
@@ -1485,8 +1491,8 @@ class HandoffPath:
         try:
             note({"phase": "qa_identity", "live_path": "qa_identity_signed_out",
                   "reason": f"qa identity {cause}: the browser is signed out of the console"})
-        except Exception:  # a note must never stop the attempt  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # a note must never stop the attempt  # noqa: BLE001
+            self.log.warning("live note not written", error=type(exc).__name__)
 
     def _qa_target_channel(self) -> tuple[Any, Any, Any, str | None]:
         """(gate, attempt key, swarm-api, why nothing may be asked) for the QA target."""
@@ -1630,8 +1636,8 @@ class HandoffPath:
         if note is not None:
             try:
                 note({"phase": "live_session", "live_path": code, "reason": why})
-            except Exception:  # a note must never stop the attempt  # noqa: BLE001, S110
-                pass
+            except Exception as exc:  # a note must never stop the attempt  # noqa: BLE001
+                self.log.warning("live note not written", error=type(exc).__name__)
 
     def spool(self, work: Path) -> Path:
         return Path(work) / SPOOL_DIR_NAME

@@ -29,6 +29,7 @@ from typing import Any
 import pytest
 
 from agent_worker import merge
+from agent_worker.checkpoint import MANIFEST_NAME, CheckpointManager
 from agent_worker.control import ControlPlane
 from swarm_common.models import EndCause
 
@@ -137,3 +138,41 @@ def test_a_readable_cancel_cause_logs_nothing():
 
     assert ControlPlane.cancel_cause(plane) is EndCause.CANCEL_REQUESTED
     assert log.lines == []
+
+
+def test_an_unreadable_checkpoint_manifest_resolves_to_nothing_and_is_logged(store):
+    log = _Log()
+    manager = CheckpointManager(store=store, tenant_id=TENANT, task_id="task_1",
+                                attempt_id="att_1", generation=1, logger=log)
+    prefix = f"{manager.own_prefix}ckpt_broken"
+    store.upload_bytes(f"{prefix}/{MANIFEST_NAME}", b"not json")
+
+    assert manager.find_by_uri(f"gs://{store.bucket}/{prefix}") is None
+    assert [(level, fields.get("error")) for level, _, fields in log.lines] == [
+        ("warning", "JSONDecodeError")
+    ]
+
+
+def test_an_unreadable_branch_task_is_named_in_the_head_moved_refusal(tmp_path):
+    """The branch task that records this pull request's fix heads (`PR_FIX_HEADS_FIELD`)
+    cannot be read: the head is still `head_moved`, and the summary now says
+    the read failed, as it does for an unreadable round task (archived issue 2373)."""
+    world = MergeWorld(tmp_path)
+    root = "task_root0000000000000000"
+    world.docs[OPENER]["metadata"]["dispatch"]["continues"] = root
+    world.pr["head"]["ref"] = f"swarm/{root}"
+    world.pr["head"]["sha"] = "3" * 40
+    world.serve_checks("3" * 40)
+    ctx = world.context()
+    fetch = ctx.fetch_upstream
+
+    def fetch_failing_root(task_id: str) -> dict[str, Any]:
+        if task_id == root:
+            raise ConnectionError(f"upstream task {task_id} read timed out")
+        return fetch(task_id)
+
+    outcome = merge.run_merge(replace(ctx, fetch_upstream=fetch_failing_root))
+
+    assert outcome.summary["refusal"]["code"] == "head_moved", outcome.summary
+    assert outcome.summary[merge.FIX_RECORDS_UNREAD_KEY] == [
+        f"branch task {root} (upstream task {root} read timed out)"]

@@ -2081,6 +2081,9 @@ class Worker(
         try:
             kept = self.store.download_bytes(where.index_key(base_sha))
         except Exception:  # noqa: BLE001
+            # No copy under repos/ is the normal case for a version promoted
+            # before the copy existed: the staged-input path below is tried,
+            # and its failure is the one `skipped` says.
             kept = None
         if (kept is not None and len(kept) <= indexrun_mod.MAX_BASE_INDEX_BYTES
                 and indexrun_mod.content_digest(kept) == base.digest):
@@ -10639,6 +10642,8 @@ class Worker(
         try:
             elapsed = child.elapsed_seconds
         except Exception:  # noqa: BLE001
+            # An optional mark, asked on every poll until it is written: an
+            # unreadable clock writes nothing, and a log line would repeat each poll.
             return
         if elapsed is None:
             return
@@ -10880,6 +10885,8 @@ class Worker(
         try:
             limit = int(self.cfg.memory_limit_bytes_of(self._memory_class()))
         except Exception:  # noqa: BLE001
+            # A telemetry figure read on every heartbeat: None records "no limit
+            # known", and a log line here would repeat on every beat.
             return None
         return limit if limit > 0 else None
 
