@@ -1764,6 +1764,9 @@ class Reconciler:
         try:
             return resolve_backend(profile).value
         except Exception:  # noqa: BLE001
+            # None already means "unknown profile": every backend stays a
+            # candidate, which only asks for MORE visibility before acting, so
+            # the cautious answer needs no log line on this per-finding path.
             return None
 
     def _everything_visible_for(

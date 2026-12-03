@@ -197,6 +197,9 @@ class EgressServer:
             try:
                 writer.close()
             except Exception:  # noqa: BLE001, S110
+                # Closing a socket the peer may already have dropped: the
+                # connection's outcome was logged above, and nothing is left
+                # to release.
                 pass
 
     async def _refuse(self, writer: asyncio.StreamWriter, refusal: Refusal) -> None:

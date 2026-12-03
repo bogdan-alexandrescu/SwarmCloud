@@ -369,6 +369,9 @@ def manifest_age_seconds(raw: bytes, *, now: datetime) -> float | None:
         data = json.loads(raw.decode("utf-8"))
         stamp = datetime.fromisoformat(str(data["created_at"]).replace("Z", "+00:00"))
     except Exception:  # noqa: BLE001
+        # None is this function's "unreadable" answer, distinct from every age:
+        # the caller keeps the object and logs that the manifest had no usable
+        # created_at, so a log line here would only say it twice.
         return None
     if stamp.tzinfo is None:
         # A manifest without an offset was written by `datetime.now(timezone.utc)`

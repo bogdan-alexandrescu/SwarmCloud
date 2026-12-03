@@ -48,6 +48,9 @@ SILENT_EXCEPT_RULES = ("BLE001", "S110", "S112")
 # 1046 -> 1046, issue 54's review of the installer's and the MCP bridge's
 # handlers: neither has a logger (a CLI and a stdio protocol), so no marker
 # goes; the upgrade plan's previous-release read now says it was not read.
+# 1046 -> 1046, issue 54's review of the small services' handlers (its last
+# step): the scheduler's push decode and the speech GPU reader now log by
+# type, but a logged broad handler keeps its BLE001, so no marker goes.
 SUPPRESSED_SITE_CEILING = 1046
 
 

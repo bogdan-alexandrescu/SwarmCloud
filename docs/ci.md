@@ -5684,8 +5684,39 @@ findings in 309 files -- about 570 markers for rules this repository never
 selected (`ANN001`, `SLF001`, `ARG001` ...), 310 `F811` markers under
 `tests/`, and one inside the frozen `apps/common/swarm_common/` -- churn
 that would conflict with every open lane and edit the frozen contract.
-Never run `ruff check --fix` with `RUF100` for the same reason. Reviewing
-the existing silent handlers is issue 54's second item.
+Never run `ruff check --fix` with `RUF100` for the same reason.
+
+**Every existing silent broad handler was reviewed (issue 54's second item,
+seven steps, 2026-11/12).** A marker only says ruff saw a site; it does not
+say anyone asked whether swallowing there was right. So each of the 189
+handlers under `apps/` that caught bare `except`, `Exception` or
+`BaseException` and neither logged, re-raised nor used what it caught was
+read with its callers and given one verdict. **FIX** where a caller read the
+default (`None`, `False`, `0`, `''`, `{}`, `[]`) as an answer and could not
+tell "failed" from "no": the except was narrowed so the failure reaches a
+caller that already handles it, or the function now returns an outcome the
+caller can tell apart, each with a test that failed on the old handler.
+**LOG** where swallowing is right (cleanup, telemetry, an optional
+enrichment) but nobody would ever have seen the failure: the module's logger
+now records it, by exception type only where the text could carry a
+credential or a forge, OAuth or proxy response. **KEEP** where silence is
+right and a log line would be wrong or impossible (a hook whose stdout is a
+protocol, a best-effort close, a hot loop, a value the caller already reads
+as "could not tell"): the handler now says why in a comment inside it.
+Of the 188 reviewed, 40 no longer swallow silently -- nine of them fixes,
+the rest now log -- and 148 are kept with a written reason; the one left,
+in `apps/agent-worker/agent_worker/prepublish.py`, is held while issue 472's
+lane owns that file. No fix on a fencing, heartbeat, lease, checkpoint, park
+or cancel path started raising (invariants 4, 5 and 8 need those paths to
+finish), and the scheduler's and the reconciler's handlers gained logging
+and comments only. A logged broad handler still carries its `BLE001`
+marker, so the review moved `SUPPRESSED_SITE_CEILING` from 1,061 to 1,046,
+not by 40. **`tests/unit/scripts/test_silent_broad_excepts.py` holds the
+result**: it walks every app's AST itself, because ruff cannot tell a
+reasoned silence from an unexamined one, and fails on any silent broad
+handler outside `HELD` that has no comment inside it beyond a `noqa`
+marker. A new one therefore needs the same decision the review made: narrow
+it, log it, or write down why silence is right.
 
 **`ruff format` is NOT adopted**:
 a repository-wide reformat would conflict with every open lane, so

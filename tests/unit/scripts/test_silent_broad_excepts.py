@@ -48,21 +48,7 @@ HELD = {"apps/agent-worker/agent_worker/prepublish.py": "issue 472"}
 
 #: Files whose silent handlers have not been reviewed yet. Each review step of
 #: issue 54 removes the files it finished; never add to it.
-UNREVIEWED = (
-    "apps/jev-client/swarm_jev/client.py",
-    "apps/quota-broker/quota_broker/oauth.py",
-    "apps/reconciler/reconciler/checkpoints.py",
-    "apps/reconciler/reconciler/finishwake.py",
-    "apps/reconciler/reconciler/repair.py",
-    "apps/scheduler/scheduler/main.py",
-    "apps/swarm-egress/swarm_egress/server.py",
-    "apps/swarm-live/swarm_live/rendezvous.py",
-    "apps/swarm-speech/swarm_speech/boot.py",
-    "apps/swarm-speech/swarm_speech/server.py",
-    "apps/swarm-speech/swarm_speech/telemetry.py",
-    "apps/swarm-typesafe-fwd/swarm_typesafe_fwd/forwarder.py",
-    "apps/swarm-typesafe-fwd/swarm_typesafe_fwd/server.py",
-)
+UNREVIEWED: tuple[str, ...] = ()
 
 
 def _is_broad(node: ast.expr | None) -> bool:
