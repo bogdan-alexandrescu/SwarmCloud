@@ -35,8 +35,11 @@ anchored on the repository root, to
 
 The root is an expression that resolves from `__file__`: Path(__file__) (or
 os.path.abspath/dirname of it), .resolve(), .absolute(), .parent,
-.parents[n]; ".." parts of a joined path are resolved against it (a path
-that climbs above the root is dropped); the depth is worked out from the file's own place, so parents[3]
+.parents[n]; ".." parts of a joined path or a glob pattern are resolved
+against it by ONE helper, resolve_parts, whatever call joins them (a path
+that climbs above the root, or an absolute string, is dropped; Path("../x")
+and os.path.join("..", "x") are relative strings resolved where they are
+joined); the depth is worked out from the file's own place, so parents[3]
 is the root in tests/unit/scripts/ and parents[2] is tests/ there. Paths are
 built with `/`, Path(X, ...), X.joinpath(...), os.path.join(X, ...),
 X.glob/rglob(pattern) and an f-string that starts with X. A name is followed
@@ -93,6 +96,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import posixpath
 import re
 import subprocess
 import sys
@@ -333,21 +337,41 @@ class FileRel(Rel):
     above the repository root (parents beyond the root are None)."""
 
 
-def split(text: str, keep_up: bool = False) -> tuple[tuple[str, ...], bool]:
-    """Parts of a relative path string, and whether it is unusable (absolute,
-    or climbs with .. unless keep_up, which keeps the .. parts for append to
-    resolve against its base)."""
+def wildcard(part: str) -> bool:
+    return any(c in part for c in "*?[")
+
+
+def resolve_parts(base: tuple[str, ...], text: str, pattern: bool = False) -> Rel | None:
+    """THE one place a path string is joined to a known path of the tree:
+    every call shape (/, joinpath, Path(X, ...), os.path.join, an f-string,
+    str + "/...", a joining helper, with_name, glob and rglob) comes through
+    here, so a ".." part is resolved the same way whatever call makes it.
+
+    Each ".." drops the part before it, lexically, as os.path.normpath does;
+    one that climbs above the repository root, or an absolute text (the
+    filesystem's, not the repository's), is no path of the tree: None.
+
+    pattern: text is a glob pattern. A wildcard part names one unknown entry,
+    so a ".." after it drops it ("*/../docs" is docs). A wildcard left in the
+    last part names files of a known directory (docs/*.md); one left earlier
+    leaves the rest unknown: the path is open below its literal prefix.
+    Iterative and linear in the text, so a hostile path cannot loop or
+    recurse."""
     if text.startswith("/"):
-        return (), True
-    parts = []
+        return None
+    resolved = list(base)
     for part in PurePosixPath(text).parts:
         if part == "..":
-            if not keep_up:
-                return (), True
-            parts.append(part)
+            if not resolved:
+                return None  # climbs above the repository root
+            resolved.pop()
         elif part not in (".", ""):
-            parts.append(part)
-    return tuple(parts), False
+            resolved.append(part)
+    if pattern:
+        for index, part in enumerate(resolved[:-1]):
+            if wildcard(part):
+                return Rel(tuple(resolved[:index]), True)
+    return Rel(tuple(resolved))
 
 
 def in_scope(value) -> bool:
@@ -375,18 +399,7 @@ def append(base, extra) -> Rel | None:
     if base.open:
         return Rel(base.parts, True, base.param)
     if isinstance(extra, Str):
-        parts, bad = split(extra.value, keep_up=True)
-        if bad:
-            return None
-        resolved = list(base.parts)
-        for part in parts:
-            if part == "..":
-                if not resolved:
-                    return None  # climbs above the repository root
-                resolved.pop()
-            else:
-                resolved.append(part)
-        return Rel(tuple(resolved))
+        return resolve_parts(base.parts, extra.value)
     if isinstance(extra, Param):
         return Rel(base.parts, True, extra.name)
     return Rel(base.parts, True)
@@ -527,7 +540,9 @@ class Scanner:
         self.busy.add(rel)
         try:
             tree = ast.parse((self.root / rel).read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+        # RecursionError: nesting too deep for CPython to parse; it cannot
+        # compile the file either, so the file runs and reads nothing.
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError, RecursionError):
             tree = None
         env: dict = {}
         if tree is not None:
@@ -543,7 +558,9 @@ class Scanner:
             if not self.may_read(rel, text):
                 return []
             tree = ast.parse(text)
-        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+        # RecursionError: nesting too deep for CPython to parse; it cannot
+        # compile the file either, so the file runs and reads nothing.
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError, RecursionError):
             return []
         scan = FileScan(self, rel, tree, report=True)
         env: dict = {}
@@ -779,20 +796,24 @@ class FileScan:
         self.visit(node, env)
 
     def visit(self, node: ast.AST, env: dict) -> None:
-        if isinstance(node, ast.Lambda):
-            local = dict(env)
-            for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
-                local[arg.arg] = None
-            self.alive.append(local)
-            self.visit(node.body, local)
-            return
-        if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
-            self.comprehension(node, env)
-            return
-        if isinstance(node, PATH_NODES):
-            self.check(node, env)
-        for child in ast.iter_child_nodes(node):
-            self.visit(child, env)
+        # Depth-first, pre-order, with an explicit stack: a long `/` chain
+        # (ROOT / ".." / ".." / ... thousands deep) is no recursion limit.
+        stack = [(node, env)]
+        while stack:
+            node, env = stack.pop()
+            if isinstance(node, ast.Lambda):
+                local = dict(env)
+                for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                    local[arg.arg] = None
+                self.alive.append(local)
+                stack.append((node.body, local))
+                continue
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                self.comprehension(node, env)
+                continue
+            if isinstance(node, PATH_NODES):
+                self.check(node, env)
+            stack.extend((child, env) for child in reversed(list(ast.iter_child_nodes(node))))
 
     def comprehension(self, node, env: dict) -> None:
         local = dict(env)
@@ -885,7 +906,7 @@ class FileScan:
             return None
         if isinstance(node, ast.BinOp):
             if isinstance(node.op, ast.Div):
-                return self.join(self.eval(node.left, env), self.eval(node.right, env))
+                return self.div_chain(node, env)
             if isinstance(node.op, ast.Add):
                 left = self.eval(node.left, env)
                 right = self.eval(node.right, env)
@@ -901,6 +922,21 @@ class FileScan:
         if isinstance(node, ast.Call):
             return self.call(node, env)
         return None
+
+    def div_chain(self, node: ast.BinOp, env: dict):
+        """A / B / C ... evaluated along its left spine without recursion, each
+        step cached, so a chain thousands of parts long neither overflows the
+        stack nor costs more than one pass."""
+        spine = []
+        while (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
+               and (node, id(env)) not in self.cache):
+            spine.append(node)
+            node = node.left
+        value = self.eval(node, env)
+        for step in reversed(spine):
+            value = self.join(value, self.eval(step.right, env))
+            self.cache[(step, id(env))] = value
+        return value
 
     def up(self, value, levels: int):
         if not isinstance(value, Rel) or value.open:
@@ -951,6 +987,10 @@ class FileScan:
                 return None
             value = args[0]
             if isinstance(value, Str):
+                # Path("../../docs") or os.path.join("..", "docs"): a relative
+                # string, resolved where it is joined to a known path.
+                if all(isinstance(a, Str) for a in args):
+                    return Str(posixpath.join(*(a.value for a in args)))
                 return None
             for extra in args[1:]:
                 value = self.join(value, extra)
@@ -970,21 +1010,10 @@ class FileScan:
                 return value
             if method in GLOB_METHODS and len(args) == 1:
                 base = self.eval(node.func.value, env)
-                if isinstance(base, Rel) and isinstance(args[0], Str):
-                    parts, bad = split(args[0].value)
-                    if bad or not parts:
-                        return None
-                    if base.open:
-                        return None
-                    # A wildcard in the last part only names files of a known
-                    # directory (docs/*.json, *.md at the root); one earlier
-                    # leaves the rest unknown.
-                    literal = []
-                    for part in parts[:-1]:
-                        if any(c in part for c in "*?["):
-                            return Rel(base.parts + tuple(literal), True)
-                        literal.append(part)
-                    return Rel(base.parts + parts)
+                if isinstance(base, Rel) and isinstance(args[0], Str) and not base.open:
+                    if not PurePosixPath(args[0].value).parts:
+                        return None  # an empty pattern globs nothing
+                    return resolve_parts(base.parts, args[0].value, pattern=True)
                 return None
             if method == "with_name" and args and isinstance(args[0], Str):
                 value = self.up(self.eval(node.func.value, env), 1)
