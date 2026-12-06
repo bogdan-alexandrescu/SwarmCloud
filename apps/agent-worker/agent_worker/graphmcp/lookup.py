@@ -516,6 +516,21 @@ def _section(graph: Graph, args: argparse.Namespace, write: Callable[[str], Any]
     return EXIT_OK
 
 
+def _dispatch(graph: Graph, args: argparse.Namespace, argv: list[str],
+              write: Callable[[str], Any]) -> int:
+    if args.sub == "section":
+        return _section(graph, args, write)
+    return _listing(graph, args, argv, write)
+
+
+def answer(graph: Graph, argv: list[str], write: Callable[[str], Any]) -> int:
+    """One subcommand over a `Graph` already opened from the step's delivery:
+    the command's own code path, for `lookup_hooks`, which asks several
+    subcommands of one snapshot within its time limit. Raises `Usage` and
+    `Unavailable` where `main` prints them."""
+    return _dispatch(graph, parser().parse_args(argv), list(argv), write)
+
+
 def main(argv: list[str] | None = None, *, delivery_file: Path | str,
          write: Callable[[str], Any] | None = None, transport: Transport | None = None) -> int:
     """Run one subcommand; return its exit code. `delivery_file` is the
@@ -531,9 +546,7 @@ def main(argv: list[str] | None = None, *, delivery_file: Path | str,
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
     try:
         graph = Graph(Path(delivery_file), transport=transport)
-        if args.sub == "section":
-            return _section(graph, args, out)
-        return _listing(graph, args, argv, out)
+        return _dispatch(graph, args, argv, out)
     except Usage as exc:
         sys.stderr.write(f"{COMMAND}: {exc}\n")
         return EXIT_USAGE
@@ -544,4 +557,5 @@ def main(argv: list[str] | None = None, *, delivery_file: Path | str,
 
 __all__ = ["COMMAND", "DELIVERY_NAME", "BIN_DIR_NAME", "DEFAULT_LIMIT", "DEFAULT_CHARS",
            "EXIT_OK", "EXIT_USAGE", "EXIT_AMBIGUOUS", "EXIT_UNKNOWN", "EXIT_UNAVAILABLE",
-           "write_launcher", "remove_launcher", "launch", "main", "header", "format_row"]
+           "Graph", "Unavailable", "Usage", "write_launcher", "remove_launcher", "launch",
+           "main", "answer", "header", "format_row"]

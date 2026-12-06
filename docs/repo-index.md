@@ -1308,6 +1308,74 @@ carry across runner processes like the family counts do. Nothing here creates
 infrastructure demand: the command runs inside the agent's existing
 container, against the snapshot or service the step already has.
 
+#### The answer with the grep or the read: `terse-hooks` (2026-12-06)
+
+**Why.** A command the agent must remember to run is still skipped. Steps
+that had the graph called it in 62 of 903 cases, while text searches were 53
+to 71 percent of build-step tool calls. On 20 symbols, a text search answered
+with about 13,400 tokens and 34 false caller hits; terse index lines answered
+with under 8,000 tokens and none. So the answer has to arrive at the moment of
+the grep or the read, not wait to be asked for.
+
+**What.** `graph_shape: terse-hooks` is its own value of the switch, so the
+experiment has lookups alone (`terse`) and lookups plus hooks as separate
+arms. It is off by default, and a misspelled value is refused like any other.
+With it on, everything `terse` does stays on, and the claude-code runner adds
+two PreToolUse hooks (`runners/graph_lookup_hook.py`, the logic in
+`apps/agent-worker/agent_worker/graphmcp/lookup_hooks.py`):
+
+- **The search hook.** It runs on a Grep call, or a Bash `grep` or `rg`,
+  whose pattern is one identifier-shaped name, by the same rule the grep hint
+  uses. It attaches the definition line, then callers and tests as
+  `file:line` lines. The first line says the answer comes from the code index,
+  at which commit, and whether the index is behind. Then come the command's
+  own `possibly incomplete` and `stale` marks. The last line is the exact
+  `swarm-lookup` command for the rest, with its `--offset`. A regular
+  expression, a phrase, an unknown name or an ambiguous name gets nothing.
+- **The read hook.** It runs on a whole-file read: the Read tool with no
+  offset or limit, or `cat` of exactly one file. When the file has over 400
+  lines and the index covers it, the hook attaches the outline (symbols with
+  line ranges, at most 40 lines) and one line naming `swarm-lookup section
+  FILE NAME`.
+
+Both answers are `lookup.answer` over `lookup.Graph`, the command's own
+parser, handler and formatting, through the same delivery.
+
+**Limits** (named constants in `lookup_hooks.py`, each with its reason):
+
+| Limit | Value |
+|---|---|
+| Time for one answer (`HOOK_SECONDS`); past it, nothing is attached | 2 seconds |
+| One search attachment (`SEARCH_MAX_LINES`, `SEARCH_MAX_CHARS`) | 12 lines, 1,200 characters |
+| Smallest file outlined (`READ_MIN_LINES`) | over 400 lines |
+| Outline length (`OUTLINE_MAX_LINES`) | 40 symbol lines |
+| Attachments per step (`MAX_ATTACHMENTS`); then the hooks stay silent | 20 |
+
+Each name and each file is answered once per step. When the step's own graph
+delivery failed, nothing is attached for the rest of the step. The hook's
+time is the search's time, so the time limit is strict. A large snapshot that
+cannot be opened and asked within 2 seconds attaches nothing, and the
+`skipped_time` count shows it.
+
+**Never blocks or alters the call.** The only output is
+`hookSpecificOutput.additionalContext`. The hooks never write `updatedInput`
+or a permission decision. They exit 0 on every path, and a failure writes
+nothing, so the call runs as asked.
+
+**Isolation (invariant 9).** The hook's one argument is its state file,
+beside the CLI's settings. The delivery it reads is the `graph-lookup.json`
+beside that file, the same one `swarm-lookup` reads. It reads no environment
+variable and runs with `-I`. Nothing in the tool call names a repository: a
+Grep's `path` is ignored, and a read is answered only for a file inside the
+delivery's own checkout.
+
+**Counts.** Each step's counts go under `lookup_hooks`, beside `lookup` in
+the `tool_calls` metric: attachments by hook (`search`, `read`), and
+`skipped_time`, `skipped_cap`, `skipped_unknown`, `skipped_ambiguous` and
+`skipped_unavailable`. A step without the hooks reports `null`. The counts
+carry across runner processes like the lookup counts do. A strict mode that
+refuses a first search or read is not built.
+
 ### 4.3 "What tests should run for this diff"
 
 `POST /v1/repositories/{repo_id}/tests:select` takes changed paths and

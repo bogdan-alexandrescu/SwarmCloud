@@ -30,7 +30,6 @@ from __future__ import annotations
 import copy
 import json
 import os
-import secrets
 import shutil
 import subprocess
 import sys
@@ -46,6 +45,7 @@ from agent_worker import graphstage
 from agent_worker.graphmcp import lookup, lookup_hooks
 from agent_worker.runners import claude_code, graph_hint_hook
 
+from test_agents_use_tools import _servers
 from test_graph_lookup import _run_runner, _served_terse_env, _staged_env
 from test_graphmcp_server import FILES
 
@@ -383,8 +383,7 @@ def test_terse_hooks_keeps_everything_terse_does_and_adds_the_hooks(monkeypatch,
     assert (settings_dir / lookup.BIN_DIR_NAME / lookup.COMMAND).is_file()
     system = seen["args"][seen["args"].index(claude_code.APPEND_SYSTEM_PROMPT_FLAG) + 1]
     assert claude_code.GRAPH_TERSE_SYSTEM_NOTE in system
-    assert graphstage.SERVER_NAME not in json.loads(Path(
-        seen["args"][seen["args"].index("--mcp-config") + 1]).read_text())["mcpServers"]
+    assert graphstage.SERVER_NAME not in _servers(seen)
     hints = _hook_commands(seen, claude_code.GRAPH_HINT_HOOK)
     assert len(hints) == 1 and hints[0].endswith(f" {graph_hint_hook.MODE_TERSE}")
     (command,) = _hook_commands(seen, claude_code.GRAPH_LOOKUP_HOOK)
@@ -448,8 +447,14 @@ def test_the_hook_state_is_reset_when_the_settings_are_written(tmp_path):
     directory = tmp_path / "settings"
     directory.mkdir()
     stale = directory / lookup_hooks.STATE_NAME
-    stale.write_text(json.dumps({"seen": ["search:load_user"], "ticket": secrets.token_hex(8)}))
+    stale.write_text(json.dumps({"seen": ["search:load_user"], "counts": {"search": 3}}))
     claude_code.write_headless_settings(directory, graph_hint=True,
                                         graph_hint_mode=graph_hint_hook.MODE_TERSE,
                                         graph_lookup_hooks=True)
-    assert not stale.exists()
+    # A blank state: no name answered yet, every count 0 (so a step with the
+    # hooks and no qualifying call reports zeros, not None).
+    assert "load_user" not in stale.read_text()
+    assert lookup_hooks.counts(stale) == dict.fromkeys(lookup_hooks.COUNT_KEYS, 0)
+    claude_code.write_headless_settings(directory, graph_hint=True,
+                                        graph_hint_mode=graph_hint_hook.MODE_TERSE)
+    assert not stale.exists() and lookup_hooks.counts(stale) is None

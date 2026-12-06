@@ -323,6 +323,7 @@ from swarm_rollup.agentimage import QA_TOOL_MODULE, VENV_BIN, VENV_PYTHON, runs_
 
 from .. import browser_tools, graphstage, lightpanda, stepservers
 from ..graphmcp import lookup as graph_lookup
+from ..graphmcp import lookup_hooks as graph_hooks
 from ..graphmcp.tools import LOOKUP_OPS
 from . import graph_hint_hook
 from ..budget import NOTE_ENV as BUDGET_NOTE_ENV
@@ -401,6 +402,16 @@ GUARDS_STATE_NAME = "guards-state.json"
 #: the names already hinted, beside the settings file.
 GRAPH_HINT_HOOK = Path(__file__).resolve().parent / "graph_hint_hook.py"
 GRAPH_HINT_STATE_NAME = "graph-hint-state.json"
+#: The PreToolUse hooks of the `terse-hooks` shape: the code index's answer
+#: attached to a grep for an identifier and an outline to a whole-file read of
+#: a large file (`graphmcp.lookup_hooks`, the why is there). Its state, the
+#: names and files already answered and the per-step counts, beside the
+#: settings file (`graph_hooks.STATE_NAME`).
+GRAPH_LOOKUP_HOOK = Path(__file__).resolve().parent / "graph_lookup_hook.py"
+#: The CLI's own backstop on the hook process: the hook drops any answer past
+#: `graph_hooks.HOOK_SECONDS` (2 s) itself; this only covers an
+#: interpreter that hangs before it starts, and fails open.
+GRAPH_LOOKUP_HOOK_TIMEOUT = 5
 #: The repository `.mcp.json` servers a lane does not load (LANE CAPS).
 REPO_MCP_SERVERS_OFF = ("swarmcloud",)
 #: The most characters of one Bash result the CLI keeps (LANE CAPS). A
@@ -573,9 +584,16 @@ APPEND_SYSTEM_PROMPT_FLAG = "--append-system-prompt"
 #:          while text searches were 53-71% of build-step tool calls; agents
 #:          work in the shell, so the graph meets them there. Only a workflow
 #:          that sets the switch gets it.
+#:   terse-hooks  (2026-12-06) everything `terse` does, plus the code
+#:          index's answer attached to a grep for one identifier and an
+#:          outline to a whole-file read of a large indexed file
+#:          (`GRAPH_LOOKUP_HOOK`, `graphmcp.lookup_hooks`): a command the agent
+#:          must remember to run is still skipped. Its own value, so lookups
+#:          alone and lookups plus hooks are separate arms; off by default.
 GRAPH_SHAPE_SKILL = graphstage.SHAPE_SKILL
 GRAPH_SHAPE_TOOLS = graphstage.SHAPE_TOOLS
 GRAPH_SHAPE_TERSE = graphstage.SHAPE_TERSE
+GRAPH_SHAPE_TERSE_HOOKS = graphstage.SHAPE_TERSE_HOOKS
 #: The skill's directory under the CLI's HOME (`work/`, cliagent): the CLI
 #: reads a personal skill from `~/.claude/skills/<name>/SKILL.md`. Never the
 #: checkout, so nothing of it reaches a commit.
@@ -660,9 +678,11 @@ def graph_lookup_line(payload: Mapping[str, Any], work_dir: Path, *,
 
 def graph_shape(environ: Mapping[str, str]) -> str:
     """The step's graph shape from the worker (`graphstage.SHAPE_ENV`):
-    `tools` or `terse` only when it says so, else `skill`, the owner's pick."""
+    `tools`, `terse` or `terse-hooks` only when it says so, else `skill`, the
+    owner's pick."""
     value = (environ.get(graphstage.SHAPE_ENV) or "").strip()
-    return value if value in (GRAPH_SHAPE_TOOLS, GRAPH_SHAPE_TERSE) else GRAPH_SHAPE_SKILL
+    return (value if value in (GRAPH_SHAPE_TOOLS, *graphstage.TERSE_SHAPES)
+            else GRAPH_SHAPE_SKILL)
 
 
 def write_graph_skill(home: Path, *, on: bool) -> Path | None:
@@ -1335,7 +1355,8 @@ def resume_summary(spool: str) -> str | None:
 
 
 def write_headless_settings(directory: Path, *, graph_hint: bool = False,
-                            graph_hint_mode: str | None = None) -> Path:
+                            graph_hint_mode: str | None = None,
+                            graph_lookup_hooks: bool = False) -> Path:
     """Write the CLI's `--settings` file and its hook into `directory`; return the file.
 
     On a live-browser attempt -- the one kind the lifecycle sets SWARM_HANDOFF
@@ -1349,6 +1370,12 @@ def write_headless_settings(directory: Path, *, graph_hint: bool = False,
     registers `graph_hint_hook.py` before a search and a subagent's launch:
     the grep nudge and the subagent line (SKILL-ON-DEMAND); `graph_hint_mode`
     (`graph_hint_hook.MODE_TERSE` in the `terse` shape) is its second argument.
+
+    With `graph_lookup_hooks` (the `terse-hooks` shape, beside the terse hint),
+    it registers `graph_lookup_hook.py` before Bash, Grep and Read: the code
+    index's answer attached to a search or a large file's read, never a
+    block. Its state is reset here, a blank one written when it is on, so a
+    step's counts and once-per-name rule start from nothing.
     """
     if directory.is_symlink():
         directory.unlink()
@@ -1446,6 +1473,26 @@ def write_headless_settings(directory: Path, *, graph_hint: bool = False,
                                f"{shlex.quote(str(hint_state))}"
                                + (f" {shlex.quote(graph_hint_mode)}" if graph_hint_mode else ""),
                     "timeout": 10,
+                }
+            ],
+        })
+    lookup_state = directory / graph_hooks.STATE_NAME
+    for stale in (lookup_state, lookup_state.with_name(f".{lookup_state.name}.lock")):
+        if stale.is_symlink() or stale.exists():
+            stale.unlink()
+    if graph_lookup_hooks:
+        graph_hooks.write_state(lookup_state)
+        # Attaches, never blocks: additionalContext only, exit 0, fails open,
+        # and drops any answer slower than its own limit (lookup_hooks.py).
+        settings["hooks"]["PreToolUse"].append({
+            "matcher": "Bash|Grep|Read",
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": f"{shlex.quote(sys.executable)} -I "
+                               f"{shlex.quote(str(GRAPH_LOOKUP_HOOK))} "
+                               f"{shlex.quote(str(lookup_state))}",
+                    "timeout": GRAPH_LOOKUP_HOOK_TIMEOUT,
                 }
             ],
         })
@@ -2000,6 +2047,11 @@ LOOKUP_CALLS_KEY = "lookup"
 #: The ceiling state key the attempt's earlier runner processes' lookup
 #: counts are carried under, as `ceiling.EARLIER_TOOL_CALLS_KEY` for families.
 EARLIER_LOOKUP_CALLS_KEY = "earlier_lookup_calls"
+#: The `terse-hooks` shape's attachments by hook and its skips by reason
+#: (`graph_hooks.COUNT_KEYS`), beside `LOOKUP_CALLS_KEY`; None when the
+#: step had no hooks. Carried across runner processes as the lookups are.
+LOOKUP_HOOKS_KEY = "lookup_hooks"
+EARLIER_LOOKUP_HOOKS_KEY = "earlier_lookup_hooks"
 _SHELL_SEPARATORS = re.compile(r"&&|\|\||[;|&\n()]")
 
 
@@ -2041,7 +2093,8 @@ def tool_use(stream: Path, *, complete: bool = True) -> dict[str, Any]:
             LOOKUP_CALLS_KEY: lookup_calls(events) if events is not None else None}
 
 
-def attempt_tool_use(stream: Path, state: Path | None, *, complete: bool = True) -> dict[str, Any]:
+def attempt_tool_use(stream: Path, state: Path | None, *, complete: bool = True,
+                     hook_state: Path | None = None) -> dict[str, Any]:
     """`tool_use` over every session of the attempt (COST-ACROSS-SESSIONS):
     this runner process's capture holds the sessions it ran, and the counts of
     the attempt's earlier runner processes come from its ceiling state
@@ -2053,7 +2106,24 @@ def attempt_tool_use(stream: Path, state: Path | None, *, complete: bool = True)
     lookups = _carry_lookup_calls(state, mine[LOOKUP_CALLS_KEY])
     if lookups is not None:
         mine = {**mine, LOOKUP_CALLS_KEY: lookups}
+    mine = {**mine, LOOKUP_HOOKS_KEY: _carry_lookup_hooks(
+        state, graph_hooks.counts(hook_state) if hook_state is not None else None)}
     return {**mine, "families": total} if total is not None else mine
+
+
+def _carry_lookup_hooks(path: Path | None, counts: Mapping[str, int] | None) -> dict[str, int] | None:
+    """This runner process's hook counts (its settings reset them) plus the
+    earlier ones', written back (`EARLIER_LOOKUP_HOOKS_KEY`); None when the
+    step had no lookup hooks."""
+    if counts is None:
+        return None
+    state = ceiling.read_state(path) or {}
+    earlier = ceiling.family_counts(state.get(EARLIER_LOOKUP_HOOKS_KEY)) or {}
+    keys = graph_hooks.COUNT_KEYS
+    total = {key: earlier.get(key, 0) + int(counts.get(key, 0)) for key in keys}
+    if path is not None:
+        ceiling.write_state(path, {**state, EARLIER_LOOKUP_HOOKS_KEY: total})
+    return total
 
 
 def _carry_lookup_calls(path: Path | None, calls: Mapping[str, int] | None) -> dict[str, int] | None:
@@ -2181,12 +2251,18 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
     graph_on = bool(os.environ.get(graphstage.SNAPSHOT_ENV, "").strip()
                     or graphstage.served_env(os.environ))
     shape = graph_shape(os.environ)
+    # `terse-hooks` is `terse` with the lookup hooks: from here on its every
+    # other word (notes, hint, launcher, no graph server) is `terse`'s.
+    lookup_hooks_on = graph_on and shape == GRAPH_SHAPE_TERSE_HOOKS
+    if shape == GRAPH_SHAPE_TERSE_HOOKS:
+        shape = GRAPH_SHAPE_TERSE
     write_graph_skill(Path(ctx.work_dir), on=graph_on and shape == GRAPH_SHAPE_SKILL)
     terse = graph_on and shape == GRAPH_SHAPE_TERSE
     settings = write_headless_settings(
         Path(ctx.work_dir) / SETTINGS_DIR_NAME,
         graph_hint=graph_on and shape in (GRAPH_SHAPE_SKILL, GRAPH_SHAPE_TERSE),
-        graph_hint_mode=graph_hint_hook.MODE_TERSE if terse else None)
+        graph_hint_mode=graph_hint_hook.MODE_TERSE if terse else None,
+        graph_lookup_hooks=lookup_hooks_on)
     extra += ["--settings", str(settings)]
     # The question bridge spike's flags, only while its switch is on: print
     # mode offers the question tool only with a permission prompt tool.
@@ -2523,7 +2599,8 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
             result["metrics"] = {**(metrics if isinstance(metrics, dict) else {}),
                                  TOOL_CALLS_METRIC: attempt_tool_use(
                                      agent_stream, ceiling_state_file(),
-                                     complete=not result.get("stdout_truncated"))}
+                                     complete=not result.get("stdout_truncated"),
+                                     hook_state=settings.parent / graph_hooks.STATE_NAME)}
         if live_endpoint and isinstance(result, dict):
             # QA-KIT: what the model was given of its screenshots, read off the
             # stream, so a report can say what it saw. `complete` is false when
@@ -2540,13 +2617,15 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
         if supervisor is not None:
             supervisor.stop()
         if not calls_carried and cli_started is not None:
-            _carry_unreported_calls(agent_stream, cli_started)
+            _carry_unreported_calls(agent_stream, cli_started,
+                                    settings.parent / graph_hooks.STATE_NAME)
         # The worker's key file, whether or not jev was registered: the agent
         # is done, so nothing reads it again (`jev_launch.py`).
         _remove_jev_key_file()
 
 
-def _carry_unreported_calls(stream: Path, cli_started: float) -> None:
+def _carry_unreported_calls(stream: Path, cli_started: float,
+                            hook_state: Path | None = None) -> None:
     """A runner that ended without a result -- a swap, a park, a failure --
     still carries its sessions' tool calls to the next runner of the attempt,
     which reports them. Only a capture this runner wrote: one older than its
@@ -2556,7 +2635,7 @@ def _carry_unreported_calls(stream: Path, cli_started: float) -> None:
             return
     except OSError:
         return
-    attempt_tool_use(stream, ceiling_state_file())
+    attempt_tool_use(stream, ceiling_state_file(), hook_state=hook_state)
 
 
 def _jev_backend_key() -> tuple[str, bool]:
