@@ -17,31 +17,32 @@
 //
 // Stubbed fetch only; no network, no credentials. Holders is replaced by a
 // probe screen that shows the route's view and writes it through App's
-// onView, the way any screen holding `useRouteParam` does; it is registered
-// on each fresh module graph so it reads the context App provides.
+// onView, the way any screen holding `useRouteParam` does.
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useContext } from 'react'
+import { useContext, type Context } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { RouteParamsValue } from '../routeParam'
 import { serve, visible } from './repofixture'
 
-function mockHolders() {
-  vi.doMock('../Holders', async () => {
-    const rp = await import('../routeParam')
-    function HoldersScreen() {
-      const ctx = useContext(rp.RouteParamsContext)
-      return (
-        <div>
-          <p data-testid="probe-view">{`view=${ctx?.view ?? 'none'}`}</p>
-          <button type="button" onClick={() => ctx?.onView('pool=pushed', { push: true })}>push view</button>
-          <button type="button" onClick={() => ctx?.onView('pool=replaced', { push: false })}>replace view</button>
-        </div>
-      )
-    }
-    return { HoldersScreen }
-  })
-}
+// The context App provides, set after each fresh import of App's module graph.
+// The factory itself imports nothing: an `await import` inside it, run while
+// App's graph was still loading, could wait on a module that waited on it.
+const probe = vi.hoisted(() => ({ ctx: null as Context<RouteParamsValue | null> | null }))
+
+vi.mock('../Holders', () => ({
+  HoldersScreen: function HoldersScreen() {
+    const ctx = useContext(probe.ctx!)
+    return (
+      <div>
+        <p data-testid="probe-view">{`view=${ctx?.view ?? 'none'}`}</p>
+        <button type="button" onClick={() => ctx?.onView('pool=pushed', { push: true })}>push view</button>
+        <button type="button" onClick={() => ctx?.onView('pool=replaced', { push: false })}>replace view</button>
+      </div>
+    )
+  },
+}))
 
 const { ErrorBoundary } = await import('../ErrorBoundary')
 
@@ -71,9 +72,8 @@ async function mountApp(path: string, extra: (m: string, url: string) => { statu
   })
   vi.stubEnv('VITE_LIVE', '1')
   vi.resetModules()
-  // Registered afresh on each fresh module graph, so the probe reads the same context App provides.
-  mockHolders()
   const mod = await import('../App')
+  probe.ctx = (await import('../routeParam')).RouteParamsContext
   window.history.replaceState(null, '', path)
   render(
     <ErrorBoundary>
