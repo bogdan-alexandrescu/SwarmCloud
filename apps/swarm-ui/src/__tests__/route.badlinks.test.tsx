@@ -17,28 +17,31 @@
 //
 // Stubbed fetch only; no network, no credentials. Holders is replaced by a
 // probe screen that shows the route's view and writes it through App's
-// onView, the way any screen holding `useRouteParam` does.
+// onView, the way any screen holding `useRouteParam` does; it is registered
+// on each fresh module graph so it reads the context App provides.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useContext } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { serve, visible } from './repofixture'
 
-vi.mock('../Holders', async () => {
-  const rp = await import('../routeParam')
-  function HoldersScreen() {
-    const ctx = useContext(rp.RouteParamsContext)
-    return (
-      <div>
-        <p data-testid="probe-view">{`view=${ctx?.view ?? 'none'}`}</p>
-        <button type="button" onClick={() => ctx?.onView('pool=pushed', { push: true })}>push view</button>
-        <button type="button" onClick={() => ctx?.onView('pool=replaced', { push: false })}>replace view</button>
-      </div>
-    )
-  }
-  return { HoldersScreen }
-})
+function mockHolders() {
+  vi.doMock('../Holders', async () => {
+    const rp = await import('../routeParam')
+    function HoldersScreen() {
+      const ctx = useContext(rp.RouteParamsContext)
+      return (
+        <div>
+          <p data-testid="probe-view">{`view=${ctx?.view ?? 'none'}`}</p>
+          <button type="button" onClick={() => ctx?.onView('pool=pushed', { push: true })}>push view</button>
+          <button type="button" onClick={() => ctx?.onView('pool=replaced', { push: false })}>replace view</button>
+        </div>
+      )
+    }
+    return { HoldersScreen }
+  })
+}
 
 const { ErrorBoundary } = await import('../ErrorBoundary')
 
@@ -68,6 +71,8 @@ async function mountApp(path: string, extra: (m: string, url: string) => { statu
   })
   vi.stubEnv('VITE_LIVE', '1')
   vi.resetModules()
+  // Registered afresh on each fresh module graph, so the probe reads the same context App provides.
+  mockHolders()
   const mod = await import('../App')
   window.history.replaceState(null, '', path)
   render(
@@ -87,7 +92,6 @@ function notices(): string[] {
 }
 
 afterEach(() => {
-  cleanup()
   vi.unstubAllEnvs()
   localStorage.clear()
   sessionStorage.clear()
@@ -162,20 +166,22 @@ describe('the notice\'s life', () => {
   it('goes when it is dismissed', async () => {
     await mountApp('/runs/%E0')
     await waitFor(() => expect(notices()).toEqual(['Run in this link not found.']))
-    const status = document.querySelector('[role="status"]')!
-    fireEvent.click(status.parentElement!.querySelector('[aria-label="Dismiss"]')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     await waitFor(() => expect(notices()).toEqual([]))
   })
 })
 
 describe('onView', () => {
   it('with push adds one history entry, and Back restores the previous view', async () => {
+    // An earlier case's Back left a forward entry, which a push would drop
+    // rather than add to: one push first puts the bar at the end of history.
+    window.history.pushState(null, '', '/')
     await mountApp('/capacity/holders?pool=x')
     await screen.findByText('view=pool=x')
     const before = window.history.length
     fireEvent.click(screen.getByRole('button', { name: 'push view' }))
     await screen.findByText('view=pool=pushed')
-    expect(window.history.length).toBe(before + 1)
+    expect(window.history).toHaveLength(before + 1)
     expect(window.location.search).toBe('?pool=pushed')
     await act(async () => {
       window.history.back()
@@ -192,7 +198,7 @@ describe('onView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'replace view' }))
     await screen.findByText('view=pool=replaced')
     await waitFor(() => expect(window.location.search).toBe('?pool=replaced'))
-    expect(window.history.length).toBe(before)
+    expect(window.history).toHaveLength(before)
   })
 })
 
@@ -205,7 +211,7 @@ describe('sign-in and one-time link keys stay outside the helper', () => {
     const calls = await mountApp(`/admin/setup/github-app/callback?code=${code}&state=${state}`, (m, url) =>
       m === 'POST' && url === '/v1/admin/setup/github-app/conversion' ? { status: 200, body: { id: 4242, slug: 'swarmcloud-example' } } : null,
     )
-    await waitFor(() => expect(screen.getByText('GitHub App created')).toBeTruthy())
+    expect(await screen.findByText('GitHub App created')).toBeTruthy()
     expect(calls.filter((c) => c.url === '/v1/admin/setup/github-app/conversion')[0]?.body).toEqual({ code, state })
     expect(window.location.pathname).toBe('/admin/setup/github-app/callback')
     expect(window.location.search).toBe('')

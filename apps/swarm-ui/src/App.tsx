@@ -47,6 +47,8 @@ import { fmtLatency } from './panes'
 import { Icon, SkyShell, type SpineSection } from './Spine'
 import { NotificationBell } from './Notifications'
 import { routedClick, Segmented, ToneMark } from './components'
+import { LinkNotice, RouteParamsProvider } from './routeParam'
+import { REGISTRY, decodeSegment, routeKeys, splitQuery, type LinkNoticeData } from './routeParams'
 import { Mark } from './primitives'
 import { helpPageOf } from './helpPage'
 import { SetupCard } from './Onboarding'
@@ -1097,6 +1099,24 @@ export interface Route {
    * The bar is still written back without the segment.
    */
   detailNamed?: boolean
+  /**
+   * What the link named that this route could not honour (issue 520): an id
+   * that would not decode ('Agent in this link not found.'), a page a legacy
+   * hash named that has none, or query keys the route does not carry
+   * ('Ignored x=y'). Not part of `canonical` or `readsKey`: shown once, above
+   * the screen, and gone with the next navigation or a dismiss.
+   */
+  notice?: LinkNoticeData | null
+}
+
+/** A link's id this console could not read: the list it would have opened says so. */
+function notFound(thing: string): LinkNoticeData {
+  return { kind: 'not-found', thing }
+}
+
+/** A route opened from a path: the path's own notice (a malformed id there) wins over the address's. */
+function withPathNotice(r: Route, notice: LinkNoticeData | undefined): Route {
+  return notice === undefined ? r : { ...r, notice }
 }
 
 /** What `SectionQuestion` reads off a section: its name and its question. */
@@ -1157,10 +1177,17 @@ export function fromLocation(): Route {
   if (isHomePath(pathname)) return HOME_ROUTE
   const p = pathToAddress(pathname, search, hash)
   if (p === null) return { ...fromAddress(''), missing: pathname }
-  const r = fromAddress(p.address)
-  // The list an agent was opened from, with its state and toggles when the
-  // path's query names them (G2-22), so a reload closes to the same list.
-  return p.agentTab === null || r.taskId === null ? r : { ...r, list: p.list ?? { tab: p.agentTab, state: null } }
+  return withAgentList(withPathNotice(fromAddress(p.address), p.notice), p.agentTab, p.list)
+}
+
+/**
+ * The list an agent was opened from, with its state and toggles when the
+ * path's query names them (G2-22), so a reload closes to the same list. An
+ * agent whose id would not decode opens that list, with its notice.
+ */
+function withAgentList(r: Route, agentTab: AgentTab | null, list: AgentList | undefined): Route {
+  if (agentTab === null || (r.taskId === null && r.notice == null)) return r
+  return { ...r, list: list ?? { tab: agentTab, state: null } }
 }
 
 /** Admin › Setup (DAYONE-SETUP-UI-3) and its GitHub App callback page: `/admin/setup/github-app/callback`. */
@@ -1267,13 +1294,13 @@ export function fromAddress(full: string): Route {
     // encoded segment. Read before the pane, so `artifacts` is still the pane.
     let artifact: string | null = null
     if (rest.length >= 3 && rest[rest.length - 2] === 'artifacts') {
-      artifact = decodeSegment(rest[rest.length - 1]!)
+      artifact = segmentAsWritten(rest[rest.length - 1]!)
       rest = rest.slice(0, -1)
     }
     // ONE FILE OF THE CHANGES TAB: `<id>/changes/<path>`, the same way.
     let file: string | null = null
     if (artifact === null && rest.length >= 3 && rest[rest.length - 2] === 'changes') {
-      file = decodeSegment(rest[rest.length - 1]!)
+      file = segmentAsWritten(rest[rest.length - 1]!)
       rest = rest.slice(0, -1)
     }
     const last = rest[rest.length - 1]
@@ -1283,11 +1310,14 @@ export function fromAddress(full: string): Route {
     // way in, so the remaining segments are rejoined rather than assumed to
     // be one.
     const id = (pane !== null ? rest.slice(0, -1) : rest).join('/')
-    if (id) {
+    const taskId = id ? decodeSegment(id) : null
+    // An id that will not decode (`%E0`) opens the Agents list, saying so.
+    if (id && taskId === null) return { sectionId: WORK, tab: 'running', ...blank, notice: notFound('Agent') }
+    if (taskId) {
       return {
         sectionId: WORK,
         tab: 'running',
-        taskId: decodeURIComponent(id),
+        taskId,
         taskPane: pane ?? 'detail',
         ...(pane === 'browser' && new URLSearchParams(query).get('theater') === '1' ? { theater: true } : {}),
         ...(pane === 'detail' ? { detailNamed: true } : {}),
@@ -1317,7 +1347,7 @@ export function fromAddress(full: string): Route {
   if (head === ADMIN_SECTION && tail[0] === WORKSPACES_TAB) {
     const tab = workspaceTabOf(query)
     if (tail.length >= 2 && tail.slice(1).join('/') !== '') {
-      return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(decodeSegment(tail.slice(1).join('/')), tab) }
+      return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(segmentAsWritten(tail.slice(1).join('/')), tab) }
     }
     if (tail.length === 1 && new URLSearchParams(query).get('tab') === tab) {
       return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(null, tab) }
@@ -1329,7 +1359,7 @@ export function fromAddress(full: string): Route {
   // `config/plugins/<install_id>`, each riding in `view` on its tab.
   if ((head === ADMIN_SECTION || head === CONFIG) && tail[0] === PLUGINS_TAB && tail.length === 2 && tail[1] !== '') {
     const add = head === ADMIN_SECTION && tail[1] === PLUGIN_ADD
-    return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: add ? `part=${PLUGIN_ADD}` : new URLSearchParams({ plugin: decodeSegment(tail[1]!) }).toString() }
+    return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: add ? `part=${PLUGIN_ADD}` : new URLSearchParams({ plugin: segmentAsWritten(tail[1]!) }).toString() }
   }
 
   const section = sectionOf(head)
@@ -1343,8 +1373,9 @@ export function fromAddress(full: string): Route {
     // named. The console's own links name Plans directly.
     if (section.id === CAPACITY && (tail[0] === LLM_PROVIDERS_TAB || wanted === 'accounts')) {
       const page = tail[0] === LLM_PROVIDERS_TAB ? llmSubPage(tail[1]) : 'plans'
-      const kept = page === 'plans' ? keptQuery(keptKeys(CAPACITY, LLM_PROVIDERS_TAB), query) : ''
-      return { sectionId: CAPACITY, tab: LLM_PROVIDERS_TAB, ...blank, page, ...(kept !== '' ? { view: kept } : {}) }
+      // A key Plans does not carry is dropped with a notice, never silently (issue 520).
+      const { kept, ignored } = page === 'plans' ? splitQuery(`${CAPACITY}/${LLM_PROVIDERS_TAB}`, query) : { kept: '', ignored: [] }
+      return { sectionId: CAPACITY, tab: LLM_PROVIDERS_TAB, ...blank, page, ...(kept !== '' ? { view: kept } : {}), ...ignoredNotice(ignored) }
     }
     if (section.id === WORK && wanted === 'timeline/outcomes') {
       return { sectionId: WORK, tab: 'timeline', ...blank, page: 'outcomes', ...(query !== '' ? { view: query } : {}) }
@@ -1366,18 +1397,25 @@ export function fromAddress(full: string): Route {
     // Holders filtered by its pool, and Provider quota to the pool's row.
     // Holders' tenant chip and Accounts' chosen account ride the same way
     // (QA G5-23): `?tenant=` and `?account=`, so either can be linked to.
+    // The keys are the registry's (routeParams.ts); a key the route does not
+    // carry is dropped from the bar WITH a notice, 'Ignored x=y' (issue 520).
     if (tab && keptKeys(section.id, tab.id).length > 0) {
-      const kept = keptQuery(keptKeys(section.id, tab.id), query)
-      if (kept !== '') return { sectionId: section.id, tab: tab.id, ...blank, view: kept }
+      const { kept, ignored } = splitQuery(`${section.id}/${tab.id}`, query)
+      const notice = ignoredNotice(ignored)
+      if (kept !== '' || notice.notice !== undefined) return { sectionId: section.id, tab: tab.id, ...blank, ...(kept !== '' ? { view: kept } : {}), ...notice }
     }
     if (tab) return { sectionId: section.id, tab: tab.id, ...blank }
-    // A Work tail that matches no tab is a task id from the old nav.
+    // A Work tail that matches no tab is a task id from the old nav; one that
+    // will not decode opens the Agents list, saying so.
     if (section.id === WORK && wanted) {
-      return { sectionId: WORK, tab: 'running', taskId: decodeURIComponent(wanted), taskPane: 'detail' }
+      const taskId = decodeSegment(wanted)
+      if (taskId === null) return { sectionId: WORK, tab: 'running', ...blank, notice: notFound('Agent') }
+      return { sectionId: WORK, tab: 'running', taskId, taskPane: 'detail' }
     }
     // An unrecognised tail falls back to the section's first pane rather than
-    // rendering nothing: a mistyped hash must not produce a blank screen.
-    return { sectionId: section.id, tab: firstTab(section), ...blank }
+    // rendering nothing: a mistyped hash must not produce a blank screen. It
+    // says the page the link named is not one (issue 520).
+    return { sectionId: section.id, tab: firstTab(section), ...blank, ...(wanted !== '' ? { notice: notFound('Page') } : {}) }
   }
 
   const legacy = LEGACY[head]
@@ -1388,7 +1426,6 @@ export function fromAddress(full: string): Route {
 }
 
 const ADMIN_SECTION = 'admin'
-const LIMITS_TAB = 'limits'
 /** Admin › Workspaces: the list, and each workspace's own page under it. */
 const WORKSPACES_TAB = 'workspaces'
 const WORKSPACES_TAB_ADDRESS = `${ADMIN_SECTION}/${WORKSPACES_TAB}`
@@ -1421,49 +1458,22 @@ const AUTOMATE = 'automate'
 const VOICE = 'voice'
 
 /**
- * The query keys a pane's address carries, and no other: the `?pool=` a link
- * named on Pool limits, Pools and Holders (archived issue 125, archived issue 128, archived issue 134), Holders' tenant
- * chip and Accounts' chosen account (QA G5-23).
+ * The query keys a pane's address carries, and no other, from the one
+ * registry (routeParams.ts `ROUTE_PARAMS`): the `?pool=` a link named on Pool
+ * limits, Pools and Holders (archived issue 125, archived issue 128, archived
+ * issue 134), Holders' tenant chip, LLM providers' account and view, one
+ * schedule or inbox item, and the rest. [] for a route whose whole query rides
+ * in `view` (an OPEN route, read by its own branch of `fromAddress`) and for a
+ * route that carries none.
  */
 function keptKeys(sectionId: string, tab: string): readonly string[] {
-  if (sectionId === ADMIN_SECTION && tab === LIMITS_TAB) return ['pool']
-  // One schedule rides on the list's address (`/automate/schedules/<id>`,
-  // paths.ts), with its tab and its editor (AUT-11).
-  // `scope=all` is the admin's All tenants view (SCHED-ONE-PAGE), linkable.
-  // `proposes` narrows the list to the sources that propose (`?proposes=1`).
-  // `type` is New schedule's preselected type (a starter card's Use opens
-  // `/automate/schedules/new?type=<name>`); without it the form opens bare.
-  if (sectionId === AUTOMATE && tab === 'schedules') return ['schedule', 'tab', 'edit', 'scope', 'type', 'proposes']
-  // One inbox item rides on the page's address (`/automate/approvals/<id>`, paths.ts),
-  // and the inbox's kind filter beside it (AUT-15).
-  // And the Pipeline board it was opened from, with the board's filters
-  // (`from=pipeline&source=&state=&waits=`, plans-pipeline §2.1).
-  if (sectionId === AUTOMATE && tab === 'approvals') return ['approval', 'kind', 'from', 'source', 'state', 'waits']
-  // The Pipeline board's filters ride on its address (plans-pipeline §2.1).
-  if (sectionId === AUTOMATE && tab === 'pipeline') return ['source', 'state', 'waits']
-  // GitHub access' Choose repositories tab (GA-MOVE-VIEWS): the page reads
-  // `view` off the bar. People and roles' Members' GitHub was the other; it is
-  // a fold of the workspace page's People tab now.
-  if (sectionId === CONFIG && tab === 'github') return ['view']
-  if (sectionId !== CAPACITY) return []
-  if (tab === 'pools') return ['pool']
-  if (tab === 'holders') return ['pool', 'tenant']
-  // And its Table / Timeline view (archived issue 2222, ACCOUNTS-TIMELINE): linkable.
-  if (tab === LLM_PROVIDERS_TAB) return ['account', 'view']
-  // And API reads' failures-only filter (QA1 capacity-10): `?failed=1`.
-  if (tab === API_READS_TAB) return [API_FAILED_KEY]
-  return []
+  const key = `${sectionId}/${tab}`
+  return REGISTRY.isOpen(key) ? [] : routeKeys(key)
 }
 
-/** `query` cut to `keys`, in that order: `pool=tenant%3Aeng&tenant=eng`. */
-function keptQuery(keys: readonly string[], query: string): string {
-  const from = new URLSearchParams(query)
-  const out = new URLSearchParams()
-  for (const k of keys) {
-    const v = from.get(k)
-    if (v) out.set(k, v)
-  }
-  return out.toString()
+/** The pairs a link carried that its route does not, as the route's notice (none: nothing). */
+function ignoredNotice(ignored: Array<[string, string]>): { notice?: LinkNoticeData } {
+  return ignored.length === 0 ? {} : { notice: { kind: 'ignored', pairs: ignored } }
 }
 
 /** The one spelling of a route. What the address bar is rewritten to. */
@@ -1547,13 +1557,9 @@ function readsKey(r: Route): string {
   return canonical({ ...r, list: null, view: null, artifact: null, file: null })
 }
 
-/** One address segment, decoded; a malformed escape is kept as written rather than thrown. */
-function decodeSegment(seg: string): string {
-  try {
-    return decodeURIComponent(seg)
-  } catch {
-    return seg
-  }
+/** One address segment, decoded; a malformed escape is kept as written rather than thrown (an artifact, a file, a workspace, a plugin). */
+function segmentAsWritten(seg: string): string {
+  return decodeSegment(seg) ?? seg
 }
 
 export function App() {
@@ -1656,7 +1662,7 @@ export function App() {
       if (to.startsWith('/')) {
         const u = new URL(to, window.location.origin)
         const p = pathToAddress(u.pathname, u.search, u.hash)
-        r = isHomePath(u.pathname) ? HOME_ROUTE : p === null ? { ...fromAddress(''), missing: u.pathname } : fromAddress(p.address)
+        r = isHomePath(u.pathname) ? HOME_ROUTE : p === null ? { ...fromAddress(''), missing: u.pathname } : withPathNotice(fromAddress(p.address), p.notice)
         if (p !== null && p.agentTab !== null) r = { ...r, list: p.list ?? { tab: p.agentTab, state: null } }
       } else {
         r = fromAddress(to.replace(/^#/, ''))
@@ -1777,8 +1783,28 @@ export function App() {
 
   // THE TIMELINE'S AND THE WORKFLOWS LIST'S FILTERS ARE A ROUTE CHANGE TOO
   // (archived issue 185), written the same way.
-  const onView = useCallback((view: string) => {
-    setAt((r) => ({ ...r, view: view === '' ? null : view }))
+  // WITH `push` (a tab, a sub-tab or an opened item: routeParam.tsx), the
+  // view is a navigation: its path is pushed exactly as `go` pushes, so Back
+  // returns to the previous view through the popstate handler. Without it the
+  // route changes in place and the normalise effect replaces the bar.
+  const atNow = useRef(at)
+  atNow.current = at
+  const onView = useCallback((view: string, opts?: { push?: boolean }) => {
+    if (opts?.push !== true) {
+      setAt((r) => ({ ...r, view: view === '' ? null : view }))
+      return
+    }
+    const next: Route = { ...atNow.current, view: view === '' ? null : view, notice: null }
+    const path = pathFor(next)
+    if (here() !== path) window.history.pushState(null, '', path)
+    atNow.current = next
+    setAt(next)
+  }, [pathFor])
+  const onRouteView = useCallback((view: string, opts: { push: boolean }) => onView(view, opts), [onView])
+
+  // THE LINK'S NOTICE IS DISMISSED IN PLACE (issue 520): no navigation, no history.
+  const dismissNotice = useCallback(() => {
+    setAt((r) => (r.notice == null ? r : { ...r, notice: null }))
   }, [])
 
   // API READS' FILTER RIDES ON ITS ADDRESS (QA1 capacity-10, archived issue 2596):
@@ -2010,7 +2036,14 @@ export function App() {
                 <RoutedPage.Provider value={true}>
                   <FrameAge.Provider value={at.taskId === null}>
                   {at.missing ? <NotFound path={at.missing} go={go} /> : (() => {
+                    // THE ROUTE'S QUERY, ITS WRITER AND ITS LINK NOTICE, for any
+                    // screen's `useRouteParam` (issue 520). The one LinkNotice
+                    // sits above the screen, inside the shell.
                     const body = (
+                      <RouteParamsProvider
+                        value={{ routeKey: `${section.id}/${at.tab}`, view: at.view ?? '', onView: onRouteView, notice: at.notice ?? null, onDismissNotice: dismissNotice }}
+                      >
+                      <LinkNotice />
                       <ChunkBoundary resetKey={pathFor(at)}>
                       <Suspense fallback={<ScreenLoading />}>
                       <SectionBody
@@ -2031,6 +2064,7 @@ export function App() {
                       />
                       </Suspense>
                       </ChunkBoundary>
+                      </RouteParamsProvider>
                     )
                     return section.id === CONFIG ? <ConfigPage go={go}>{body}</ConfigPage> : body
                   })()}

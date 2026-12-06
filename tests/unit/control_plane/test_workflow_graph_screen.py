@@ -456,7 +456,9 @@ def test_the_hash_the_node_builds_is_one_the_router_resolves():
     assert "head === WORK" in router and "tail[0] === 'task'" in router, (
         f"App.tsx no longer resolves `{_work_id()}/task/<id>`, so every node link is dead"
     )
-    assert "taskId: decodeURIComponent(id)" in router, (
+    # The id is decoded by routeParams' `decodeSegment` (issue 520): one that
+    # will not decode opens the Agents list with a notice instead of throwing.
+    assert "decodeSegment(id)" in router and "taskId," in router, (
         "the resolved route carries no task id, so the drawer would open on nothing"
     )
     # And the route with a taskId is what mounts the run panel: App renders the
