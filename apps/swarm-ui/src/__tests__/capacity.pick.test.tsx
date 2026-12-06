@@ -36,6 +36,7 @@ import type { HoldersBoard, RuntimeTopology } from '../api'
 import type { Result } from '../fetch'
 import type { Capacity, LeasePage, LeaseRow, Pool, QuotaState, RunnerProfile } from '../types'
 import { POOLS_POLL_MS } from '../capacityPoll'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadCapacity: vi.fn(),
@@ -432,11 +433,14 @@ describe('Holders leads with the table, its filter, and drift per pool under it 
     api.loadHolders.mockResolvedValue(
       ok(holders([lease(1, ['global']), lease(2, ['global'], { tenant_id: 'research' })], [pool('global', 2, 10)])),
     )
-    render(<HoldersScreen />)
+    render(
+      <RouteHarness path="/capacity/holders">
+        <HoldersScreen />
+      </RouteHarness>,
+    )
     const table = (await screen.findByText('Every holder', undefined, WAIT)).closest('section')!
     fireEvent.click(screen.getByRole('button', { name: 'research' }))
-    // Through the address since QA G5-23 (`?tenant=`), which a browser
-    // announces with a `hashchange` after the click, not inside it.
+    // Through the route since QA G5-23 (`?tenant=`, issue 520).
     await waitFor(() => expect(table.querySelectorAll('tbody tr')).toHaveLength(1), WAIT)
   })
 })

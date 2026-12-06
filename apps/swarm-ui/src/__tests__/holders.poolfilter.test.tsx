@@ -1,6 +1,6 @@
 // HOLDERS, FILTERED TO ONE POOL BY THE LINK THAT NAMED IT (archived issue 125).
 //
-// A Pools row links its name to `#capacity/holders?pool=<name>`. Holders
+// A Pools row links its name to `/capacity/holders?pool=<name>`. Holders
 // reads the pool off the address and draws only the leases that name it,
 // says which pool it is narrowed to, and offers the way back to every pool.
 //
@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HoldersBoard } from '../api'
 import type { Result } from '../fetch'
 import type { LeasePage, LeaseRow } from '../types'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({ loadHolders: vi.fn() }))
 vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), ...api }))
@@ -84,9 +85,8 @@ function drawn(): string[] {
 
 describe('Holders narrows to the pool a link named (#125)', () => {
   it('draws only the leases that name the pool, and says which pool', async () => {
-    window.history.replaceState(null, '', `/capacity/holders?pool=${encodeURIComponent('runner:codex')}`)
     api.loadHolders.mockResolvedValue(ok(board()))
-    render(<HoldersScreen />)
+    render(<RouteHarness path={`/capacity/holders?pool=${encodeURIComponent('runner:codex')}`}><HoldersScreen /></RouteHarness>)
     await screen.findByText('Every holder', undefined, WAIT)
     await waitFor(() => expect(drawn()).toEqual(['task-0000000001', 'task-0000000003']), WAIT)
     const chip = document.querySelector('.hold-pool')
@@ -97,9 +97,8 @@ describe('Holders narrows to the pool a link named (#125)', () => {
   })
 
   it('offers every pool again, and draws them all', async () => {
-    window.history.replaceState(null, '', `/capacity/holders?pool=${encodeURIComponent('runner:codex')}`)
     api.loadHolders.mockResolvedValue(ok(board()))
-    render(<HoldersScreen />)
+    render(<RouteHarness path={`/capacity/holders?pool=${encodeURIComponent('runner:codex')}`}><HoldersScreen /></RouteHarness>)
     await screen.findByText('Every holder', undefined, WAIT)
     fireEvent.click(screen.getByRole('button', { name: 'All pools' }))
     await waitFor(() => expect(drawn()).toHaveLength(3), WAIT)
