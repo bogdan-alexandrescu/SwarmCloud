@@ -1,7 +1,7 @@
 # Repository knowledge for agents: what graphify would add, and the plan
 
-Status: **evaluation and plan, nothing built; the last section holds the
-questions that are the owner's.** Written 2026-12-06 against `main` at
+Status: **evaluation and plan, nothing built; the last section records the
+owner's decisions of 2026-12-06 and the one question still open.** Written 2026-12-06 against `main` at
 `059b5ad`; the claims about this platform in the sections on what agents get
 today, the evaluation and the plan were checked against the code on 2026-12-06
 (archived issue none: this is a design note). The third-party tool was first
@@ -220,7 +220,7 @@ Each step ends in a measurement and stops if its bar is missed.
 **Measure the tool (done).** The tool was built with no model on this
 repository at a pinned commit and release; the results are in "Measured on this
 repository". It was a measurement only, with no product change, and it is why
-the recommended plan no longer runs the tool in the index job.
+the plan, as decided on 2026-12-06, does not run the tool in the index job.
 
 **Terse lookups over the platform's own index.** A small command in the agent
 image, backed by the staged snapshot or the service: definition, callers,
@@ -253,14 +253,14 @@ Its design is to be written before it is built. Nothing of graphify runs in the
 index job or in an agent's container.
 
 **The overview.** A map of at most 1,500 tokens per repository and one page
-per community, generated in the index job from the graph (no model for the
-structure; the existing index agent may write the one-line purposes),
+per community, generated in the index job from the graph with no language
+model (the structure from the graph, each purpose the author's own lead line),
 referenced from the context pack by pointer.
 
 **The experiment, under the agent quality program's rules.** Arms set by the
 per-workflow switch on every step: today's skill; terse lookups; terse lookups
-with hooks; those plus the document layer and the overview; and stock graphify
-as its authors ship it, as the outside baseline. At least three runs an arm on
+with hooks; those plus the document layer and the overview. Stock graphify is
+not an arm, since the owner decided that nothing of it is installed. At least three runs an arm on
 tasks with a hidden suite. Bars set before the run: cost per accepted task at
 most 0.85 of today's arm, accepted-task rate no lower, graph answers used in at
 least half of implement steps. Tokens are provider-reported.
@@ -293,13 +293,22 @@ settings by itself: every step ships behind a switch that is off.
 * **A saving that is not one.** Mitigation: the experiment's bars and provider
   usage.
 
-## For the owner
+## Decisions of the owner, and what is still open
 
-* **Whether to adopt the tool as a dependency at all.** Recommended: no, take
-  the ideas only. The alternatives are running it in the index job for shell and
-  YAML symbols only, at the measured cost (400 s and about 5.9 GiB per build),
-  or allowing it a language model for documents.
-* **Whether documents may ever be sent to a language model for semantic
-  extraction.** Recommended: never by default.
+**Decided on 2026-12-06.**
+
+* **The tool is not adopted as a dependency.** Ideas only: nothing of the tool
+  is installed. The platform keeps building the tool's two good ideas over its
+  own, more accurate index, which are terse file-and-line lookups and hooks
+  that answer at a search or a file read, together with a document layer in its
+  own indexer. The two alternatives were declined: running the tool as an
+  extractor in the index job, and running it with a language model.
+* **Documents are never sent to a language model.** This answers the document
+  layer's question whether a workspace may ever opt in to model-written
+  summaries of document sections: never. The index job stays free of any
+  language model; agents get the author's own lead and the section text.
+
+**Still open, not yet asked.**
+
 * **Whether a strict hook** (the first read or search of a session refused) may
   run as one arm of the experiment.
