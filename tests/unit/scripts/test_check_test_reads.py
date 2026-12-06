@@ -587,3 +587,130 @@ def test_a_hostile_path_through_every_call_shape_neither_crashes_nor_loops(tmp_p
     assert not worker.is_alive(), "the scanner did not finish: it loops on a hostile path"
     assert "code" in outcome, "the scanner crashed on a hostile path"
     assert outcome["code"] == 0, capsys.readouterr().out
+
+
+# PART 1 of the last review: what is visible in the file is resolved, what is
+# half visible fails closed. Each source marks the line it must (# READ) or
+# must not report; HERE is tests/unit/scripts/, three levels below the root.
+CONST_HEAD = ("import os\nimport tempfile\nfrom pathlib import Path\n\n"
+              "HERE = Path(__file__).parent\nUP = '../../..'\n")
+
+
+def _marked(source: str) -> list[int]:
+    return [n for n, line in enumerate(source.splitlines(), 1) if line.endswith("# READ")]
+
+
+def _reported(tmp_path, capsys, source: str) -> tuple[int, list[int], str]:
+    code, out = _scan(tmp_path, capsys, {WHERE: source})
+    lines = sorted({int(line.split(":")[1]) for line in out.splitlines() if line.startswith(WHERE + ":")})
+    return code, lines, out
+
+
+@pytest.mark.parametrize("body", [
+    # The review's probe: a placeholder after the first one is a constant.
+    "def test_x():\n    open(f'{HERE}/{UP}/docs/ci.md').read()  # READ\n",
+    # The tail of the f-string is a module-level string constant.
+    "TAIL = '../../../docs/ci.md'\n\n\ndef test_x():\n    open(f'{HERE}/{TAIL}').read()  # READ\n",
+    # A constant built by an f-string of constants.
+    "TAIL = f'{UP}/docs/ci.md'\n\n\ndef test_x():\n    (HERE / TAIL).read_text()  # READ\n",
+    # A constant built by a Path join of constants.
+    "TAIL = Path(UP) / 'docs' / 'ci.md'\n\n\ndef test_x():\n    (HERE / TAIL).read_text()  # READ\n",
+    "TAIL = os.path.join(UP, 'docs', 'ci.md')\n\n\ndef test_x():\n    open(os.path.join(HERE, TAIL)).read()  # READ\n",
+    # A constant joined into a constant by '+'.
+    "TAIL = UP + '/docs/ci.md'\n\n\ndef test_x():\n    (HERE / TAIL).read_text()  # READ\n",
+    # '+' concatenation with a constant in the middle.
+    "def test_x():\n    open(str(HERE) + '/' + UP + '/docs/ci.md').read()  # READ\n",
+    "def test_x():\n    open(str(HERE) + '/' + UP + '/' + 'CLAUDE.md').read()  # READ\n",
+    # Three placeholders, every one a constant.
+    "DOCS = 'docs'\n\n\ndef test_x():\n    open(f'{HERE}/{UP}/{DOCS}/ci.md').read()  # READ\n",
+    # A placeholder of a Path constant.
+    "ROOTED = Path(UP) / '.github'\n\n\ndef test_x():\n    open(f'{HERE}/{ROOTED}/workflows/ci.yml').read()  # READ\n",
+])
+def test_a_module_constant_is_resolved_in_every_shape(tmp_path, capsys, body):
+    source = CONST_HEAD + "\n\n" + body
+    code, lines, out = _reported(tmp_path, capsys, source)
+    assert code == 1, out
+    assert lines == _marked(source), out
+
+
+@pytest.mark.parametrize("body", [
+    # Two placeholders that stay inside the tree.
+    "SUB = 'fixtures'\nNAME = 'x.json'\n\n\ndef test_x():\n    open(f'{HERE}/{SUB}/{NAME}').read()\n",
+    "def test_x():\n    open(f'{HERE}/{UP}/tests/docs/ci.md').read()\n",
+    "def test_x():\n    open(str(HERE) + '/' + UP + '/tests/x.md').read()\n",
+    # A constant whose last value stays inside the tree.
+    "DOC = '../../../docs/ci.md'\nDOC = 'fixtures/x.md'\n\n\ndef test_x():\n    (HERE / DOC).read_text()\n",
+])
+def test_constants_that_stay_inside_the_tree_are_no_read(tmp_path, capsys, body):
+    code, lines, out = _reported(tmp_path, capsys, CONST_HEAD + "\n\n" + body)
+    assert code == 0, out
+
+
+def test_a_constant_defined_after_its_use_in_a_function_is_resolved(tmp_path, capsys):
+    # The function runs after the module is imported: it sees TAIL.
+    source = (CONST_HEAD + "\n\ndef test_x():\n    (HERE / TAIL).read_text()  # READ\n"
+              "\n\ndef test_y():\n    open(f'{HERE}/{TAIL}').read()  # READ\n"
+              "\n\nTAIL = '../../../docs/ci.md'\n")
+    code, lines, out = _reported(tmp_path, capsys, source)
+    assert code == 1, out
+    assert lines == _marked(source), out
+
+
+def test_a_helper_defined_after_its_caller_is_followed(tmp_path, capsys):
+    source = (CONST_HEAD + "\n\ndef test_x():\n    _read('../../../docs/ci.md')  # READ\n"
+              "\n\ndef _read(rel):\n    return (HERE / rel).read_text()\n")
+    code, lines, out = _reported(tmp_path, capsys, source)
+    assert code == 1, out
+    assert lines == _marked(source), out
+
+
+def test_a_reassigned_constant(tmp_path, capsys):
+    # Module-level code sees the value current at its line; a function body
+    # sees the last module-level value, the one it holds when pytest calls it.
+    source = (CONST_HEAD + "DOC = 'fixtures/x.md'\n"
+              "print((HERE / DOC).read_text())\n"
+              "\n\ndef test_x():\n    (HERE / DOC).read_text()  # READ\n"
+              "\n\nDOC = '../../../docs/ci.md'\n"
+              "print((HERE / DOC).read_text())  # READ\n")
+    code, lines, out = _reported(tmp_path, capsys, source)
+    assert code == 1, out
+    assert lines == _marked(source), out
+
+
+@pytest.mark.parametrize("body", [
+    # A placeholder that is no constant, the visible text naming docs/.
+    "UNKNOWN = os.environ['UP']\n\n\ndef test_x():\n    open(f'{HERE}/{UNKNOWN}/docs/ci.md').read()  # READ\n",
+    # ... or climbing with '..'.
+    "def test_x(name):\n    (HERE / name / '../../../../x.txt').read_text()  # READ\n",
+    "def test_x():\n    (Path(os.environ['X']) / '../../docs/ci.md').read_text()  # READ\n",
+    "def test_x():\n    open(os.path.join(os.environ['X'], 'Makefile')).read()  # READ\n",
+    "def test_x():\n    open(os.environ['X'] + '/.github/workflows/ci.yml').read()  # READ\n",
+    "def test_x():\n    open(f'{os.environ[\"X\"]}/CLAUDE.md').read()  # READ\n",
+    "def test_x():\n    list(Path(os.environ['X']).glob('docs/*.md'))  # READ\n",
+    # Carried through a name to the read.
+    "def test_x():\n    doc = Path(os.environ['X']) / 'docs' / 'ci.md'\n    doc.read_text()  # READ\n",
+])
+def test_a_half_visible_read_outside_the_tree_is_reported(tmp_path, capsys, body):
+    source = CONST_HEAD + "\n\n" + body
+    code, lines, out = _reported(tmp_path, capsys, source)
+    assert code == 1, out
+    assert lines == _marked(source), out
+
+
+@pytest.mark.parametrize("body", [
+    # Unresolved, but its visible text shows neither '..' nor a guarded root.
+    "def test_x():\n    (HERE / os.environ['X'] / 'data.json').read_text()\n",
+    "def test_x():\n    open(f'{HERE}/{os.environ[\"X\"]}/x.txt').read()\n",
+    # tmp_path joins and fixture paths.
+    "def test_x(tmp_path):\n    (tmp_path / 'docs' / 'x.md').write_text('x')\n"
+    "    (tmp_path / '..' / 'docs' / 'x.md').read_text()\n",
+    "def test_x(tmp_path_factory):\n    d = tmp_path_factory.mktemp('r')\n    (d / 'docs' / 'x.md').read_text()\n",
+    "def test_x(repo):\n    (repo / 'docs' / 'ci.md').read_text()\n",
+    "def test_x():\n    with tempfile.TemporaryDirectory() as d:\n        (Path(d) / 'docs' / 'x.md').read_text()\n",
+    "def test_x():\n    d = tempfile.mkdtemp()\n    open(os.path.join(d, 'Makefile')).read()\n",
+    # Half visible, but written, not read.
+    "def test_x():\n    (Path(os.environ['X']) / 'docs' / 'x.md').write_text('x')\n",
+])
+def test_an_unresolved_path_that_shows_nothing_outside_the_tree_is_no_read(tmp_path, capsys, body):
+    code, lines, out = _reported(tmp_path, capsys, CONST_HEAD + "\n\n" + body)
+    assert code == 0, out
