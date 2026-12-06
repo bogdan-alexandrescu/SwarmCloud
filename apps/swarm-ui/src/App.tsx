@@ -48,7 +48,7 @@ import { Icon, SkyShell, type SpineSection } from './Spine'
 import { NotificationBell } from './Notifications'
 import { routedClick, Segmented, ToneMark } from './components'
 import { LinkNotice, RouteParamsProvider } from './routeParam'
-import { REGISTRY, decodeSegment, routeKeys, splitQuery, type LinkNoticeData } from './routeParams'
+import { REGISTRY, decodeSegment, readParam, routeKeys, splitQuery, type LinkNoticeData } from './routeParams'
 import { Mark } from './primitives'
 import { helpPageOf } from './helpPage'
 import { SetupCard } from './Onboarding'
@@ -1319,7 +1319,7 @@ export function fromAddress(full: string): Route {
         tab: 'running',
         taskId,
         taskPane: pane ?? 'detail',
-        ...(pane === 'browser' && new URLSearchParams(query).get('theater') === '1' ? { theater: true } : {}),
+        ...(pane === 'browser' && readParam('work/running', query, 'theater') ? { theater: true } : {}),
         ...(pane === 'detail' ? { detailNamed: true } : {}),
         ...(artifact !== null && artifact !== '' ? { artifact } : {}),
         ...(file !== null && file !== '' ? { file } : {}),
@@ -1349,7 +1349,7 @@ export function fromAddress(full: string): Route {
     if (tail.length >= 2 && tail.slice(1).join('/') !== '') {
       return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(segmentAsWritten(tail.slice(1).join('/')), tab) }
     }
-    if (tail.length === 1 && new URLSearchParams(query).get('tab') === tab) {
+    if (tail.length === 1 && readParam('admin/workspaces', query, 'tab') === tab) {
       return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(null, tab) }
     }
   }
@@ -1438,9 +1438,7 @@ function workspacePageView(tenantId: string | null, tab: WorkspaceTab): string {
 /** A workspace page's tenant and tab off its route's `view`; null for the list. */
 export function workspacePageOf(r: Pick<Route, 'sectionId' | 'tab' | 'view'>): { tenant: string | null; tab: WorkspaceTab } | null {
   if (r.sectionId !== ADMIN_SECTION || r.tab !== WORKSPACES_TAB || !r.view) return null
-  const v = new URLSearchParams(r.view)
-  const tenant = v.get('workspace')
-  return { tenant: tenant === null || tenant === '' ? null : tenant, tab: workspaceTabOf(r.view) }
+  return { tenant: readParam('admin/workspaces', r.view, 'workspace'), tab: workspaceTabOf(r.view) }
 }
 /** Admin › Plugins and Config › Plugins: the catalogues, Add plugin and each plugin's page under them. */
 const PLUGINS_TAB = 'plugins'
@@ -1449,10 +1447,9 @@ const PLUGIN_ADD = 'add'
 /** A plugin catalogue's page off its route's `view`: Add plugin (Admin's), one plugin, or null for the catalogue. */
 export function pluginPageOf(r: Pick<Route, 'sectionId' | 'tab' | 'view'>): { kind: 'add' } | { kind: 'plugin'; installId: string } | null {
   if ((r.sectionId !== ADMIN_SECTION && r.sectionId !== CONFIG) || r.tab !== PLUGINS_TAB || !r.view) return null
-  const v = new URLSearchParams(r.view)
-  if (r.sectionId === ADMIN_SECTION && v.get('part') === PLUGIN_ADD) return { kind: 'add' }
-  const id = v.get('plugin')
-  return id === null || id === '' ? null : { kind: 'plugin', installId: id }
+  if (r.sectionId === ADMIN_SECTION && readParam('admin/plugins', r.view, 'part') === PLUGIN_ADD) return { kind: 'add' }
+  const id = readParam(r.sectionId === ADMIN_SECTION ? 'admin/plugins' : 'config/plugins', r.view, 'plugin')
+  return id === null ? null : { kind: 'plugin', installId: id }
 }
 const AUTOMATE = 'automate'
 const VOICE = 'voice'
@@ -1812,7 +1809,7 @@ export function App() {
   // survives a reload. One value, read by the panel's pair and the page's own
   // toggle alike, and written by either -- in place, like a list filter.
   const apiFailuresOnly = at.sectionId === CAPACITY && at.tab === API_READS_TAB && at.taskId === null
-    && new URLSearchParams(at.view ?? '').get(API_FAILED_KEY) === '1'
+    && readParam('capacity/api-reads', at.view, API_FAILED_KEY)
   const setApiFailuresOnly = useCallback((failuresOnly: boolean) => {
     setAt((r) => (r.sectionId === CAPACITY && r.tab === API_READS_TAB && r.taskId === null
       ? { ...r, view: failuresOnly ? `${API_FAILED_KEY}=1` : null }
@@ -1896,11 +1893,11 @@ export function App() {
   // Schedules" named the open sheet by its id though the list under it had
   // read its name.
   const scheduleNamed = useScheduleName(
-    !at.missing && at.sectionId === AUTOMATE && at.tab === 'schedules' ? new URLSearchParams(at.view ?? '').get('schedule') : null,
+    !at.missing && at.sectionId === AUTOMATE && at.tab === 'schedules' ? readParam('automate/schedules', at.view, 'schedule') : null,
   )
   // An approval by its summary, as its sheet heads it: "apr_1 · Approvals" named it by its id.
   const approvalNamed = useApprovalName(
-    !at.missing && at.sectionId === AUTOMATE && at.tab === 'approvals' ? new URLSearchParams(at.view ?? '').get('approval') : null,
+    !at.missing && at.sectionId === AUTOMATE && at.tab === 'approvals' ? readParam('automate/approvals', at.view, 'approval') : null,
   )
   const titled = agentNamed ?? workflowNamed ?? scheduleNamed ?? approvalNamed ?? object
   useEffect(() => {
@@ -2387,7 +2384,7 @@ export function documentTitleOf(title: string, object: string | null): string {
 export function openObjectOf(at: Route): string | null {
   if (at.taskId !== null) return at.taskId
   if (at.sectionId === WORK && (at.tab === 'workflows' || at.tab === 'runs') && at.view) {
-    const id = new URLSearchParams(at.view).get(at.tab === 'workflows' ? 'wf' : 'run')
+    const id = at.tab === 'workflows' ? readParam('work/workflows', at.view, 'wf') : readParam('work/runs', at.view, 'run')
     if (id !== null && id !== '') return id
   }
   return null
@@ -2429,13 +2426,12 @@ export function documentObjectOf(at: Route): string | null {
     return HELP_GROUPS.find((g) => g.id === at.tab)?.title ?? null
   }
   if (!at.view) return null
-  const q = new URLSearchParams(at.view)
-  if (at.sectionId === CONFIG && at.tab === 'repositories') return q.get('repo') || null
+  if (at.sectionId === CONFIG && at.tab === 'repositories') return readParam('config/repositories', at.view, 'repo')
   if (at.sectionId === AUTOMATE && at.tab === 'schedules') {
-    const id = q.get('schedule')
-    return id === NEW_SCHEDULE ? 'New schedule' : id || null
+    const id = readParam('automate/schedules', at.view, 'schedule')
+    return id === NEW_SCHEDULE ? 'New schedule' : id
   }
-  if (at.sectionId === AUTOMATE && at.tab === 'approvals') return q.get('approval') || null
+  if (at.sectionId === AUTOMATE && at.tab === 'approvals') return readParam('automate/approvals', at.view, 'approval')
   return null
 }
 
@@ -2752,7 +2748,7 @@ function SectionBody({
   if (`${sectionId}/${tab}` === 'work/timeline' && page === 'outcomes') return <ActivityScreen view={view} onView={onView} />
   // One QA dispatch's run page (`/qa-runs/<group_id>`, QAENV-UI-RUNPAGE), under
   // Config › Repositories › QA targets: its address is that tab's `qarun=<id>`.
-  const qarun = `${sectionId}/${tab}` === 'config/repositories' && view !== null ? new URLSearchParams(view).get('qarun') : null
+  const qarun = `${sectionId}/${tab}` === 'config/repositories' && view !== null ? readParam('config/repositories', view, 'qarun') : null
   if (qarun !== null && qarun !== '') return <QaRunGroupScreen groupId={qarun} go={go} />
   // A plugin step's interview (`/runs?interview=<task>`) and a planner run's
   // proposal (`/runs?proposal=<run>`), full pages on the Runs tab's query.

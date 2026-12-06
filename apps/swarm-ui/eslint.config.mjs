@@ -130,6 +130,32 @@ const configs = defineConfig(
     },
   },
   {
+    // WHAT YOU ARE LOOKING AT LIVES IN THE URL (issue 520, epic 529): a
+    // screen reads its route's `view` through the one registry
+    // (routeParams.ts `readParam` / `readParams`, routeParam.tsx
+    // `useRouteParam`), so every key a route carries is declared with its
+    // parser and fallback in ROUTE_PARAMS. A hand parse of the view is
+    // refused everywhere else; paths.ts keeps its own address grammar.
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    ignores: ['src/__tests__/**', 'src/routeParams.ts', 'src/routeParam.tsx', 'src/paths.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          "[arguments.0.name='view']",
+          "[arguments.0.property.name='view']",
+          "[arguments.0.expression.name='view']",
+          "[arguments.0.expression.property.name='view']",
+          "[arguments.0.left.name='view']",
+          "[arguments.0.left.property.name='view']",
+        ].map((arg) => ({
+          selector: `NewExpression[callee.name='URLSearchParams']${arg}`,
+          message: "Read a route's view through routeParams.ts (readParam / readParams) or useRouteParam, with its key declared in ROUTE_PARAMS.",
+        })),
+      ],
+    },
+  },
+  {
     files: TEST_FILES,
     extends: [testingLibrary.configs['flat/react']],
   },

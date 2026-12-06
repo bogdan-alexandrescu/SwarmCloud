@@ -108,10 +108,10 @@ export const ROUTE_PARAMS = {
     params: {
       schedule: text('push'),
       tab: text('push'),
-      edit: text('push'),
-      scope: text('replace'),
+      edit: flag('push'),
+      scope: oneOf<'mine' | 'all'>(['mine', 'all'], 'mine', 'replace'),
       type: text('push'),
-      proposes: text('replace'),
+      proposes: flag('replace'),
     },
   },
   // One inbox item, the kind filter, and the Pipeline board it was opened from with that board's filters.
@@ -170,6 +170,9 @@ export const ROUTE_PARAMS = {
       state: text('replace', { sharesReservedName: true }),
       stepstate: text('replace'),
       sort: text('replace'),
+      // The Changes tab's step filter and opened file (WorkflowChanges.tsx).
+      step: text('replace'),
+      file: text('push'),
     },
   },
   'work/runs': {
@@ -179,6 +182,12 @@ export const ROUTE_PARAMS = {
       tab: text('push'),
       q: text('replace'),
       state: text('replace', { sharesReservedName: true }),
+      // A run's Changes tab: its step filter and opened file.
+      step: text('replace'),
+      file: text('push'),
+      // The plugin interview's two full pages (interviewPaths.ts).
+      interview: text('push'),
+      proposal: text('push'),
     },
   },
   'config/repositories': {
@@ -191,6 +200,8 @@ export const ROUTE_PARAMS = {
       pr: text('push'),
       q: text('replace'),
       page: text('replace'),
+      // One QA dispatch's run page (`/qa-runs/<group_id>`).
+      qarun: text('push'),
     },
   },
   'config/secrets': {
@@ -213,6 +224,8 @@ export const ROUTE_PARAMS = {
   'admin/workspaces': { open: true, params: { workspace: text('push'), tab: text('push') } },
   'admin/plugins': { open: true, params: { part: text('push'), plugin: text('push') } },
   'config/plugins': { open: true, params: { plugin: text('push') } },
+  // An agent's Browser pane opened in the theater (`?theater=1`, read on arrival only).
+  'work/running': { open: true, params: { theater: flag('push') } },
 } as const satisfies Record<string, RouteSpec>
 
 /** The shared components' keys, by prefix; registered as each area issue moves its state here. */
@@ -396,6 +409,17 @@ export function readParams<K extends RouteKey>(routeKey: K, view: string | null 
   const out: Record<string, unknown> = {}
   for (const name of routeKeys(routeKey)) out[name] = readParam(routeKey, view, name)
   return out as RouteValues<K>
+}
+
+/**
+ * One registered key's raw string off a view: '' kept as given, null for
+ * absent. For a screen that hands the value on as written (Repositories'
+ * pass-through keys). Throws for a key the route does not register.
+ */
+export function readRaw(routeKey: string, view: string | null | undefined, name: string): string | null {
+  refuseOnRoute(routeKey, name)
+  if (REGISTRY.spec(routeKey, name) === null) throw new Error(`route params: ${routeKey} registers no '${name}'`)
+  return rawOf(view, name)
 }
 
 export function writeRaw(view: string | null | undefined, name: string, value: string | null, fallback?: string | null): string {
