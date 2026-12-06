@@ -21,7 +21,7 @@ import type { Account, AccountsPage, LeasePage, LeaseRow } from '../types'
 import { RouteHarness, fakeHistory } from './routeharness'
 import { serve } from './repofixture'
 
-const api = vi.hoisted(() => ({ loadHolders: vi.fn(), loadAccountsBoard: vi.fn() }))
+const api = vi.hoisted(() => ({ loadHolders: vi.fn(), loadAccountsBoard: vi.fn(), loadCapacity: vi.fn(), loadLeases: vi.fn() }))
 vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), ...api }))
 
 const { HoldersScreen } = await import('../Holders')
@@ -36,6 +36,8 @@ afterEach(() => {
   vi.unstubAllEnvs()
   api.loadHolders.mockReset()
   api.loadAccountsBoard.mockReset()
+  api.loadCapacity.mockReset()
+  api.loadLeases.mockReset()
   localStorage.clear()
   sessionStorage.clear()
   window.history.replaceState(null, '', '/')
@@ -127,7 +129,7 @@ describe('Holders reads and writes its route', () => {
     )
     await screen.findByText('Every holder', undefined, WAIT)
     await waitFor(() => expect(drawn()).toHaveLength(3), WAIT)
-    fireEvent.click(screen.getByRole('radio', { name: 'research' }))
+    fireEvent.click(screen.getByRole('button', { name: 'research' }))
     await waitFor(() => expect(drawn()).toEqual(['task-0000000003']), WAIT)
     expect(h.entries[h.index]).toBe('/capacity/holders?pool=x&tenant=research')
     expect(window.location.pathname + window.location.search + window.location.hash).toBe('/')
@@ -236,9 +238,15 @@ describe('mounted in App', () => {
       if (url.includes('/v1/capacity')) return { status: 200, body: capacity() }
       return null
     })
+    // The mocked module was built without VITE_LIVE, so its reads would be
+    // fixtures: the reads these screens make are the real ones, read live
+    // from a fresh graph, so they go to `serve`.
+    vi.stubEnv('VITE_LIVE', '1')
+    vi.resetModules()
     const real = await vi.importActual<typeof import('../api')>('../api')
     api.loadHolders.mockImplementation(real.loadHolders)
-    vi.stubEnv('VITE_LIVE', '1')
+    api.loadCapacity.mockImplementation(real.loadCapacity)
+    api.loadLeases.mockImplementation(real.loadLeases)
     window.history.replaceState(null, '', path)
     const mod = await import('../App')
     render(
