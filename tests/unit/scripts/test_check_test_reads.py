@@ -22,6 +22,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -464,3 +465,106 @@ def test_dot_dot_above_the_root_is_no_read(tmp_path, capsys):
               "    open(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', 'docs', 'ci.md')).read()\n")
     code, out = _scan(tmp_path, capsys, {WHERE: source})
     assert code == 0, out
+
+
+# Every call shape that turns a path-like argument into a path of the tree,
+# each fed a relative path with '..' parts. {f} is a file, {d} a directory,
+# {fargs} the file's parts as separate string arguments, {fchain} the file's
+# parts as a / chain. Every shape resolves '..' through the one helper
+# (resolve_parts), so each must agree on where the path lands.
+DOT_DOT_HEAD = ("import os\nfrom pathlib import Path\n\nHERE = Path(__file__).parent\n\n\n"
+                "def _read(rel):\n    return (HERE / rel).read_text()\n\n\ndef test_x():\n")
+DOT_DOT_LINE = 12
+DOT_DOT_SHAPES = {
+    "open": "open(os.path.join(HERE, '{f}')).read()",
+    "read_text": "(HERE / '{f}').read_text()",
+    "read_bytes": "(HERE / '{f}').read_bytes()",
+    "glob": "list(HERE.glob('{d}/*.md'))",
+    "glob_file": "list(HERE.glob('{f}'))",
+    "rglob": "list(HERE.rglob('{d}/*.md'))",
+    "glob_wildcard_dir_then_up": "list(HERE.glob('*/../{d}/*.md'))",
+    "iterdir": "list((HERE / '{d}').iterdir())",
+    "listdir": "os.listdir(os.path.join(HERE, '{d}'))",
+    "os_walk": "list(os.walk(os.path.join(HERE, '{d}')))",
+    "os_scandir": "list(os.scandir(HERE / '{d}'))",
+    "joinpath": "HERE.joinpath('{f}').read_text()",
+    "joinpath_parts": "HERE.joinpath({fargs}).read_text()",
+    "slash_chain": "(HERE / {fchain}).read_text()",
+    "slash_path_arg": "(HERE / Path('{f}')).read_text()",
+    "joinpath_path_arg": "HERE.joinpath(Path('{f}')).read_text()",
+    "path_ctor": "Path(HERE, '{f}').read_text()",
+    "os_path_join": "open(os.path.join(os.path.dirname(__file__), {fargs})).read()",
+    "os_path_join_str_first": "open(os.path.join(HERE, os.path.join({fargs}))).read()",
+    "parents_n": "list((HERE / '{d}' / 'sub' / 'x.txt').parents[1].iterdir())",
+    "parents_of_file": "(Path(__file__).parents[0] / '{f}').read_text()",
+    "parent_after_up": "list((HERE / '{d}' / 'sub').parent.iterdir())",
+    "resolve": "(HERE / '{f}').resolve().read_text()",
+    "resolve_then_join": "(HERE.resolve() / '{f}').read_text()",
+    "abspath_normpath": "open(os.path.normpath(os.path.abspath(os.path.join(HERE, '{f}')))).read()",
+    "fstring": "open(f'{{HERE}}/{f}').read()",
+    "str_plus": "open(str(HERE) + '/{f}').read()",
+    "helper": "_read('{f}')",
+}
+
+
+def _dot_dot_source(shape: str, file: str) -> str:
+    parts = file.split("/")
+    directory = file.rsplit("/", 1)[0]
+    body = DOT_DOT_SHAPES[shape].format(
+        f=file, d=directory,
+        fargs=", ".join(repr(p) for p in parts),
+        fchain=" / ".join(repr(p) for p in parts))
+    return DOT_DOT_HEAD + "    " + body + "\n"
+
+
+@pytest.mark.parametrize("shape", sorted(DOT_DOT_SHAPES))
+def test_every_call_shape_resolves_dot_dot_out_of_the_tree(tmp_path, capsys, shape):
+    # tests/unit/scripts/ + ../../../ is the repository root: docs/ci.md is prose.
+    code, out = _scan(tmp_path, capsys, {WHERE: _dot_dot_source(shape, "../../../docs/ci.md")})
+    assert code == 1, out
+    assert f"{WHERE}:{DOT_DOT_LINE}:" in out
+
+
+@pytest.mark.parametrize("shape", sorted(DOT_DOT_SHAPES))
+def test_every_call_shape_resolves_dot_dot_inside_the_tree(tmp_path, capsys, shape):
+    # tests/unit/scripts/ + ../../ is tests/: tests/docs/ci.md is the test tree's own.
+    code, out = _scan(tmp_path, capsys, {WHERE: _dot_dot_source(shape, "../../docs/ci.md")})
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("shape", sorted(DOT_DOT_SHAPES))
+def test_every_call_shape_resolves_a_long_detour_out_of_the_tree(tmp_path, capsys, shape):
+    # Down and back up a thousand times, then out: still the root's docs/.
+    code, out = _scan(tmp_path, capsys, {WHERE: _dot_dot_source(shape, "a/../" * 1000 + "../../../docs/ci.md")})
+    assert code == 1, out
+
+
+@pytest.mark.parametrize("hostile", [
+    "../" * 5000 + "docs/ci.md",       # climbs far above the root
+    "/docs/ci.md",                      # absolute: the filesystem's, not the repository's
+    "//../../docs/ci.md",
+    "/" + "../" * 50 + "docs/ci.md",
+    "../../../../docs/ci.md",           # one above the root
+    "." + "/." * 2000 + "/../../../../docs/ci.md",
+])
+def test_a_hostile_path_through_every_call_shape_neither_crashes_nor_loops(tmp_path, capsys, hostile):
+    # Every shape in one file, scanned under a time limit.
+    bodies = []
+    for shape in sorted(DOT_DOT_SHAPES):
+        body = _dot_dot_source(shape, hostile)[len(DOT_DOT_HEAD):]
+        bodies.append(f"def test_{shape}():\n{body}\n")
+    root = _tree(tmp_path, {WHERE: DOT_DOT_HEAD.rsplit("def test_x", 1)[0] + "\n".join(bodies)})
+    outcome: dict = {}
+
+    def run():
+        try:
+            outcome["code"] = ctr.main(["--root", str(root)])
+        except BaseException as exc:  # a crash is the failure this test is for
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout=120)
+    assert not worker.is_alive(), "the scanner did not finish: it loops on a hostile path"
+    assert "error" not in outcome, repr(outcome.get("error"))
+    assert outcome["code"] == 0, capsys.readouterr().out
