@@ -140,9 +140,22 @@ vulnerabilities:
   # id in it and in no other pinned binary. No pin fixes it, so 2026-11-28 ->
   # 2026-12-05, statement unchanged in substance. Re-check on or before
   # 2026-12-03 the same way.
+  # Extended one week on 2026-12-06, measured AFTER the entry had expired on
+  # 2026-12-05 (the image scan refused the runtime images on it; owner rule of
+  # 2026-11-25: re-measure, pin every fixed build, extend one week only what is
+  # still unfixed). Measured ~07:00Z, each newest release downloaded into a scratch folder, checksum-matched against its vendor's
+  # index and read from its embedded build info (what `go version -m` prints),
+  # never executed; trivy 0.76.2 (DB of 2026-12-06 06:56Z) over the same files.
+  # kubectl 1.37.3, the newest release (dl.k8s.io stable.txt and
+  # stable-1.37.txt; GitHub's latest is the same), is go1.26.11 with
+  # golang.org/x/net v0.57.0, and trivy reports this id in it. The pin moves
+  # from 1.37.2 to 1.37.3 for CVE-2026-97054 (below), not for this id. No
+  # kubectl release links x/net 0.60.0, so 2026-12-05 -> 2026-12-12, seven
+  # days after its own previous expiry, narrowed to kubectl, the only binary
+  # still carrying it.
   - id: CVE-2026-78669
-    statement: "golang.org/x/net http2 DoS inside vendor-built kubectl (1.37.2, pinned and the newest release, links x/net v0.57.0; measured 2026-11-25); no kubectl release links x/net 0.60.0 yet. The GKE plugin is fixed at 592.0.0."
-    expired_at: 2026-12-05
+    statement: "golang.org/x/net http2 DoS inside vendor-built kubectl only (1.37.3, pinned and the newest release, links x/net v0.57.0; measured 2026-12-06); no kubectl release links x/net 0.60.0 yet."
+    expired_at: 2026-12-12
   # Same class, added the same night (owner, 2026-10-10): the next release after
   # PR 992 was refused on this id alone, in the same vendor binaries and images,
   # fixed by the same Go 1.26.9 / 1.27.2. Same bound: a crafted TLS peer can at
@@ -209,9 +222,22 @@ vulnerabilities:
   # 0.76.2 (DB of 2026-11-25 01:10Z) reports this id in exactly those two
   # binaries. No pin fixes it, so 2026-11-28 -> 2026-12-05, narrowed to the
   # versions measured. Re-check on or before 2026-12-03 the same way.
+  # Extended one week on 2026-12-06, measured AFTER the entry had expired on
+  # 2026-12-05 (owner rule of 2026-11-25: re-measure, pin every fixed build,
+  # extend one week only what is still unfixed). Measured ~07:00Z, each newest
+  # release downloaded into a scratch folder, checksum-matched against its vendor's
+  # index and read from its embedded build info (what `go version -m` prints),
+  # never executed; trivy 0.76.2 (DB of 2026-12-06 06:56Z) over the same files.
+  # kubectl 1.37.3 (newest, now pinned for CVE-2026-97054) is go1.26.11 with
+  # x/net v0.57.0; Google's newest gke-gcloud-auth-plugin is still 594.0.1
+  # (apt index; rapid channel components-2.json revision 20261121205138, plugin
+  # build 20261030071842), go1.27.3 with x/net v0.61.0. trivy reports this id
+  # in exactly those two binaries. Neither links the fixed 0.62.0, so
+  # 2026-12-05 -> 2026-12-12, seven days after its own previous expiry,
+  # narrowed to the versions measured.
   - id: CVE-2026-78661
-    statement: "golang.org/x/net/html DoS inside vendor-built kubectl (1.37.2, pinned and newest: x/net v0.57.0) and gke-gcloud-auth-plugin (592.0.0 pinned, 594.0.1 newest: x/net v0.61.0), measured 2026-11-25; no vendor build links the fixed 0.62.0 yet."
-    expired_at: 2026-12-05
+    statement: "golang.org/x/net/html DoS inside vendor-built kubectl (1.37.3, pinned and newest: x/net v0.57.0) and gke-gcloud-auth-plugin (592.0.0 pinned, 594.0.1 newest: x/net v0.61.0), measured 2026-12-06; no vendor build of either links the fixed 0.62.0 yet."
+    expired_at: 2026-12-12
   # Same class again (owner, 2026-10-17): golang.org/x/text's precis Nickname
   # profile can panic on an out-of-bounds slice. It is in two vendor-built
   # binaries: kubectl (agent-runtime-base, -nocodex, -browser, -indexer and
@@ -328,9 +354,23 @@ vulnerabilities:
   # go1.27.2. No release fixes gcloud-crc32c, so no pin moves; the plugin is
   # already fixed at its 592.0.0 pin, so the entry now covers gcloud-crc32c
   # only. Re-check Google's index on 2026-12-02.
+  #
+  # Extended one week on 2026-12-06, measured AFTER the entry had expired on
+  # 2026-12-02 (the image scan refused the runtime images on it; owner rule of
+  # 2026-11-25: re-measure, pin every fixed build, extend one week only what is
+  # still unfixed). Measured ~07:00Z: the newest google-cloud-cli in Google's
+  # apt index and in the rapid channel's components-2.json (revision
+  # 20261121205138) is still 594.0.1, gcloud-crc32c build 20261016073856. Its
+  # .deb's SHA256 matched the index; its gcloud-crc32c, read from its embedded
+  # build info (what `go version -m` prints, never executed), is go1.27.2, and
+  # trivy 0.76.2 (DB of 2026-12-06 06:56Z) reports this id in it. The newest
+  # workspace-apply base tag, google-cloud-cli:594.0.1-stable (amd64 layer,
+  # digest-verified), ships the byte-identical gcloud-crc32c (same SHA256).
+  # No Google build is on a fixed Go, so no pin moves: 2026-12-02 ->
+  # 2026-12-09, seven days after its own previous expiry, gcloud-crc32c only.
   - id: CVE-2026-111943
-    statement: "Go stdlib crypto/x509 inside Google-built gcloud-crc32c (go1.27.2, build 20261016073856) from google-cloud-cli 591.0.0; every newer release through 594.0.1 and the -stable images through 594.0.1 still ship it on go1.27.2 (measured 2026-11-25), no Google build of it on a fixed Go yet; extended one week under the owner's rule."
-    expired_at: 2026-12-02
+    statement: "Go stdlib crypto/x509 inside Google-built gcloud-crc32c only (go1.27.2, build 20261016073856) from google-cloud-cli 591.0.0; the newest release, 594.0.1, and the newest -stable image, 594.0.1-stable, still ship it on go1.27.2 (measured 2026-12-06), no Google build of it on a fixed Go yet; extended one week under the owner's rule."
+    expired_at: 2026-12-09
 
   # Same class again (owner, 2026-10-28 ~21:00Z UTC): a Go standard library
   # os.Root fix (CVE-2026-56857, CRITICAL, fixed in Go 1.26.9 / 1.27.2): on
@@ -444,12 +484,30 @@ vulnerabilities:
   # reports this id in each of the five and now rates it MEDIUM. None is
   # fixed, so every path stays and 2026-11-27 -> 2026-12-04. Re-check on or
   # before 2026-12-02 the same way.
+  # PINNED AND EXTENDED on 2026-12-06, measured AFTER the entry had expired on
+  # 2026-12-04 (owner rule of 2026-11-25: re-measure, pin every fixed build,
+  # extend one week only what is still unfixed). Measured ~07:00Z, each newest
+  # release downloaded into a scratch folder, checksum-matched against its vendor's
+  # index and read from its embedded build info (what `go version -m` prints),
+  # never executed; trivy 0.76.2 (DB of 2026-12-06 06:56Z) over the same files.
+  #   binary                   pinned          its Go     newest release    its Go
+  #   gcloud-crc32c            gcloud 591.0.0  go1.27.2   594.0.1           go1.27.2   NOT fixed
+  #   gke-gcloud-auth-plugin   592.0.0         go1.27.3   594.0.1           go1.27.3   NOT fixed
+  #   kubectl                  1.37.2          go1.26.10  1.37.3            go1.26.11  fixed, pinned
+  #   terraform                1.17.1          go1.26.10  1.17.3            go1.26.11  fixed, pinned
+  #   trivy                    0.76.2          go1.27.3   0.77.0            go1.27.4   fixed, pinned
+  # (newest: Google's apt index and components-2.json revision 20261121205138,
+  # dl.k8s.io stable.txt, checkpoint-api.hashicorp.com, GitHub's latest trivy
+  # release). kubectl, terraform and trivy move to the fixed builds in
+  # images/agent-runtime-base/Dockerfile (kubectl in workspace-apply too) and
+  # docs/versions.md, and their paths are dropped; trivy finds no HIGH or
+  # CRITICAL in terraform 1.17.3 or trivy 0.77.0, and in kubectl 1.37.3 only
+  # the ids accepted above and below. trivy still reports this id (MEDIUM) in
+  # the two Google binaries, so 2026-12-04 -> 2026-12-11, seven days after its
+  # own previous expiry, for those two paths only.
   - id: CVE-2026-97054
     paths:
       - usr/lib/google-cloud-sdk/bin/gcloud-crc32c
       - usr/lib/google-cloud-sdk/bin/gke-gcloud-auth-plugin
-      - usr/local/bin/kubectl
-      - usr/local/bin/terraform
-      - usr/local/bin/trivy
-    statement: "Go net/http MaxBytesReader on HTTP/1 servers, inside vendor-built gcloud-crc32c, gke-gcloud-auth-plugin, kubectl, terraform and trivy, whose newest releases (google-cloud-cli 594.0.1, kubectl 1.37.2, terraform 1.17.2, trivy 0.76.2; measured 2026-11-25) are still below Go 1.26.11 / 1.27.4; these are client tools that run no HTTP/1 server in our containers. The Go toolchain, gopls, terraform-ls, gh and docker are fixed by bumps, not accepted."
-    expired_at: 2026-12-04
+    statement: "Go net/http MaxBytesReader on HTTP/1 servers, inside Google-built gcloud-crc32c (go1.27.2) and gke-gcloud-auth-plugin (go1.27.3) only, whose newest release, google-cloud-cli 594.0.1 (measured 2026-12-06), is still below Go 1.26.11 / 1.27.4; these are client tools that run no HTTP/1 server in our containers. kubectl 1.37.3, terraform 1.17.3, trivy 0.77.0, the Go toolchain, gopls, terraform-ls, gh and docker are fixed by bumps, not accepted."
+    expired_at: 2026-12-11
