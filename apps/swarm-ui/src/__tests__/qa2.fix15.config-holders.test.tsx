@@ -37,6 +37,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HoldersBoard } from '../api'
 import type { Result } from '../fetch'
 import type { LeasePage, LeaseRow, OnboardingDoc, Pool } from '../types'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({ loadHolders: vi.fn(), loadTask: vi.fn() }))
 vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), ...api }))
@@ -186,10 +187,9 @@ function board(): HoldersBoard {
 
 describe('cap2-08: the pool filter names the pool, and the head says it is filtered', () => {
   it('draws the pool by its name and the head by the pool, never `every tenant`', async () => {
-    window.history.replaceState(null, '', `/capacity/holders?pool=${encodeURIComponent(RAW)}`)
     api.loadHolders.mockResolvedValue(ok(board()))
     api.loadTask.mockResolvedValue({ status: 'loading', since: Date.now() })
-    const { container } = render(<HoldersScreen />)
+    const { container } = render(<RouteHarness path={`/capacity/holders?pool=${encodeURIComponent(RAW)}`}><HoldersScreen /></RouteHarness>)
     await screen.findByText('Every holder', undefined, WAIT)
     const chip = await waitFor(() => {
       const el = container.querySelector('.hold-pool')
@@ -206,11 +206,10 @@ describe('cap2-08: the pool filter names the pool, and the head says it is filte
 
   it('a pool no loaded lease holds: the head reads 0 for that pool, never `every tenant`', async () => {
     const other = 'provider:openai:tenant:u-owner'
-    window.history.replaceState(null, '', `/capacity/holders?pool=${encodeURIComponent(other)}`)
     const b = board()
     api.loadHolders.mockResolvedValue(ok({ ...b, pools: [...(b.pools ?? []), { name: other, active: 0 }] as unknown as Pool[] }))
     api.loadTask.mockResolvedValue({ status: 'loading', since: Date.now() })
-    const { container } = render(<HoldersScreen />)
+    const { container } = render(<RouteHarness path={`/capacity/holders?pool=${encodeURIComponent(other)}`}><HoldersScreen /></RouteHarness>)
     await screen.findByText('Every holder', undefined, WAIT)
     const empty = await waitFor(() => {
       const el = container.querySelector('.hold-all tbody tr.hold-empty')

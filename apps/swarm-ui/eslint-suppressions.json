@@ -3051,9 +3051,6 @@
     "sonarjs/no-nested-conditional": {
       "count": 1
     },
-    "sonarjs/prefer-specific-assertions": {
-      "count": 1
-    },
     "testing-library/no-node-access": {
       "count": 51
     },

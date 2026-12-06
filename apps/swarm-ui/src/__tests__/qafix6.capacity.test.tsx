@@ -23,6 +23,7 @@ import type { Result } from '../fetch'
 import type { Account, AccountsPage, Capacity, Pool, Runtime } from '../types'
 import { declarations, flatRules, type CascadeEnv } from './cssgate'
 import { build, painted } from './marks'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadCapacity: vi.fn(),
@@ -103,9 +104,8 @@ function accountsBoard(accounts: Account[]): AccountsBoard {
 
 describe('a. 6:capacity-009: each Model classes checkbox sits beside its own label', () => {
   it('wraps each input and its words in one label, 6-8 px apart, with a wider gap between pairs', async () => {
-    window.history.replaceState(null, '', '/capacity/accounts?account=eng%3Aprimary')
     api.loadAccountsBoard.mockResolvedValue(ok(accountsBoard([account()])))
-    render(<AccountsScreen />)
+    render(<RouteHarness path="/capacity/accounts?account=eng%3Aprimary"><AccountsScreen /></RouteHarness>)
     const pane = await screen.findByRole('region', { name: 'Account primary' }, WAIT)
     const set = pane.querySelector('fieldset.acct-classes')!
     expect(set, 'no Model classes editor drawn').not.toBeNull()
