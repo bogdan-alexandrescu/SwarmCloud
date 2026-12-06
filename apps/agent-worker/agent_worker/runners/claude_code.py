@@ -322,6 +322,9 @@ from swarm_common.models import (
 from swarm_rollup.agentimage import QA_TOOL_MODULE, VENV_BIN, VENV_PYTHON, runs_qa_tool
 
 from .. import browser_tools, graphstage, lightpanda, stepservers
+from ..graphmcp import lookup as graph_lookup
+from ..graphmcp.tools import LOOKUP_OPS
+from . import graph_hint_hook
 from ..budget import NOTE_ENV as BUDGET_NOTE_ENV
 from ..scratchusage import SCRATCH_NOTE_ENV
 from ..cachedirs import image_browsers_path, scratch_note
@@ -561,8 +564,18 @@ APPEND_SYSTEM_PROMPT_FLAG = "--append-system-prompt"
 #:          skill's line on to every subagent prompt (`graph_hint_hook.py`).
 #:   tools  batch two exactly: the ten tools loaded (`ALWAYS_LOAD`),
 #:          `GRAPH_FIRST_NOTE` and `GRAPH_SYSTEM_NOTE`, for the comparison.
+#:   terse  (2026-12-06) no skill and no swarm-graph server, so no schema:
+#:          the shell command `swarm-lookup` (`graphmcp.lookup`) on the
+#:          agent's PATH, over the same handlers and the same delivery (the
+#:          staged snapshot, or the service with this step's ticket), named in
+#:          `GRAPH_TERSE_SYSTEM_NOTE`; the hint hook names the command. WHY:
+#:          measured here, steps with the graph called it in 62 of 903 cases
+#:          while text searches were 53-71% of build-step tool calls; agents
+#:          work in the shell, so the graph meets them there. Only a workflow
+#:          that sets the switch gets it.
 GRAPH_SHAPE_SKILL = graphstage.SHAPE_SKILL
 GRAPH_SHAPE_TOOLS = graphstage.SHAPE_TOOLS
+GRAPH_SHAPE_TERSE = graphstage.SHAPE_TERSE
 #: The skill's directory under the CLI's HOME (`work/`, cliagent): the CLI
 #: reads a personal skill from `~/.claude/skills/<name>/SKILL.md`. Never the
 #: checkout, so nothing of it reaches a commit.
@@ -620,6 +633,17 @@ EXPLORATION_SKILL_CLAUSE = (
 )
 #: The lookup line's tool in the `skill` shape (`graph_lookup_line`).
 GRAPH_LOOKUP_SKILL = f"invoke the `{GRAPH_SKILL_NAME}` skill"
+#: The `terse` shape's one system line: the command, and when it pays.
+GRAPH_TERSE_SYSTEM_NOTE = (
+    f"Code graph: the shell command `{graph_lookup.COMMAND}` answers from this "
+    f"repository's code graph (`{graph_lookup.COMMAND} --help`); run `"
+    f"{graph_lookup.COMMAND} callers NAME` or `def NAME` before grepping for an "
+    f"identifier, and `{graph_lookup.COMMAND} outline FILE` or `section FILE NAME` "
+    "before opening a large file."
+)
+#: The exploration line's clause and the lookup line's tool in that shape.
+EXPLORATION_TERSE_CLAUSE = f"run `{graph_lookup.COMMAND}` before a `grep -rn` for a symbol"
+GRAPH_LOOKUP_TERSE = f"run `{graph_lookup.COMMAND}`"
 
 
 def graph_lookup_line(payload: Mapping[str, Any], work_dir: Path, *,
@@ -629,15 +653,16 @@ def graph_lookup_line(payload: Mapping[str, Any], work_dir: Path, *,
     in this shape's words, or None. Called only for a step with the graph."""
     from .. import contextpack  # lazy, as `run_cli_agent` imports it
 
-    tool = GRAPH_LOOKUP_SKILL if shape == GRAPH_SHAPE_SKILL else contextpack.GRAPH_LOOKUP_TOOL
+    tool = {GRAPH_SHAPE_SKILL: GRAPH_LOOKUP_SKILL,
+            GRAPH_SHAPE_TERSE: GRAPH_LOOKUP_TERSE}.get(shape, contextpack.GRAPH_LOOKUP_TOOL)
     return contextpack.lookup_line(payload, work_dir, tool=tool)
 
 
 def graph_shape(environ: Mapping[str, str]) -> str:
     """The step's graph shape from the worker (`graphstage.SHAPE_ENV`):
-    `tools` only when it says so, else `skill`, the owner's pick."""
+    `tools` or `terse` only when it says so, else `skill`, the owner's pick."""
     value = (environ.get(graphstage.SHAPE_ENV) or "").strip()
-    return GRAPH_SHAPE_TOOLS if value == GRAPH_SHAPE_TOOLS else GRAPH_SHAPE_SKILL
+    return value if value in (GRAPH_SHAPE_TOOLS, GRAPH_SHAPE_TERSE) else GRAPH_SHAPE_SKILL
 
 
 def write_graph_skill(home: Path, *, on: bool) -> Path | None:
@@ -670,7 +695,8 @@ def system_note(*, graph: bool, jev: bool, shape: str = GRAPH_SHAPE_TOOLS) -> st
     """The system-prompt block for the switched-on tools, or None with both off.
     The graph's block is its `shape`'s: the moments for the loaded tools, the
     one line for the skill."""
-    graph_note = GRAPH_SKILL_SYSTEM_NOTE if shape == GRAPH_SHAPE_SKILL else GRAPH_SYSTEM_NOTE
+    graph_note = {GRAPH_SHAPE_SKILL: GRAPH_SKILL_SYSTEM_NOTE,
+                  GRAPH_SHAPE_TERSE: GRAPH_TERSE_SYSTEM_NOTE}.get(shape, GRAPH_SYSTEM_NOTE)
     blocks = [note for on, note in ((graph, graph_note), (jev, JEV_SYSTEM_NOTE)) if on]
     return "\n\n".join(blocks) or None
 
@@ -1195,8 +1221,9 @@ def exploration_note(*, graph: bool, children: str,
     """The one exploration line, naming only what this attempt has, or None."""
     clauses = []
     if graph:
-        clauses.append(EXPLORATION_SKILL_CLAUSE if shape == GRAPH_SHAPE_SKILL
-                       else EXPLORATION_GRAPH_CLAUSE)
+        clauses.append({GRAPH_SHAPE_SKILL: EXPLORATION_SKILL_CLAUSE,
+                        GRAPH_SHAPE_TERSE: EXPLORATION_TERSE_CLAUSE}.get(
+                            shape, EXPLORATION_GRAPH_CLAUSE))
     if children:
         clauses.append(EXPLORATION_CHILDREN_CLAUSE)
     if not clauses:
@@ -1307,7 +1334,8 @@ def resume_summary(spool: str) -> str | None:
     return text or None
 
 
-def write_headless_settings(directory: Path, *, graph_hint: bool = False) -> Path:
+def write_headless_settings(directory: Path, *, graph_hint: bool = False,
+                            graph_hint_mode: str | None = None) -> Path:
     """Write the CLI's `--settings` file and its hook into `directory`; return the file.
 
     On a live-browser attempt -- the one kind the lifecycle sets SWARM_HANDOFF
@@ -1319,7 +1347,8 @@ def write_headless_settings(directory: Path, *, graph_hint: bool = False) -> Pat
 
     With `graph_hint` (a step whose graph takes the `skill` shape), it also
     registers `graph_hint_hook.py` before a search and a subagent's launch:
-    the grep nudge and the subagent line (SKILL-ON-DEMAND).
+    the grep nudge and the subagent line (SKILL-ON-DEMAND); `graph_hint_mode`
+    (`graph_hint_hook.MODE_TERSE` in the `terse` shape) is its second argument.
     """
     if directory.is_symlink():
         directory.unlink()
@@ -1414,7 +1443,8 @@ def write_headless_settings(directory: Path, *, graph_hint: bool = False) -> Pat
                 {
                     "type": "command",
                     "command": f"{shlex.quote(sys.executable)} -I {shlex.quote(str(GRAPH_HINT_HOOK))} "
-                               f"{shlex.quote(str(hint_state))}",
+                               f"{shlex.quote(str(hint_state))}"
+                               + (f" {shlex.quote(graph_hint_mode)}" if graph_hint_mode else ""),
                     "timeout": 10,
                 }
             ],
@@ -1567,7 +1597,7 @@ def relay_servers(environ: Any = None) -> tuple[str, list[RelayServer]]:
         if (not isinstance(name, str) or not REGISTERED_MCP_SERVER_NAME.fullmatch(name)
                 or name in RESERVED_MCP_SERVER_NAMES
                 or name.startswith(RESERVED_MCP_SERVER_PREFIX)
-                or match is None or match.group("name") != name
+                or not isinstance(url, str) or match is None or match.group("name") != name
                 or any(s.name == name for s in servers)):
             raise RunnerFailure("mcp_relay_unreadable: a server is not the relay's")
         description = item.get("description")
@@ -1955,7 +1985,7 @@ def tool_family(name: str) -> str:
 def tool_calls_by_family(events: Any) -> dict[str, int]:
     """How many `tool_use` blocks the CLI's stream-json carries per family.
     Counts only, never a name's input."""
-    counts = dict.fromkeys(TOOL_FAMILIES, 0)
+    counts: dict[str, int] = dict.fromkeys(TOOL_FAMILIES, 0)
     for event in events if isinstance(events, list) else []:
         for block in _blocks(event):
             if block.get("type") == "tool_use":
@@ -1963,14 +1993,52 @@ def tool_calls_by_family(events: Any) -> dict[str, int]:
     return counts
 
 
+#: The `terse` shape's command calls, by subcommand, beside the families in
+#: `TOOL_CALLS_METRIC` (a Bash call, so also one `built_in` call): whether
+#: an agent given `swarm-lookup` ran it, and which questions it asked.
+LOOKUP_CALLS_KEY = "lookup"
+#: The ceiling state key the attempt's earlier runner processes' lookup
+#: counts are carried under, as `ceiling.EARLIER_TOOL_CALLS_KEY` for families.
+EARLIER_LOOKUP_CALLS_KEY = "earlier_lookup_calls"
+_SHELL_SEPARATORS = re.compile(r"&&|\|\||[;|&\n()]")
+
+
+def lookup_calls(events: Any) -> dict[str, int]:
+    """How many times a Bash call ran `swarm-lookup <subcommand>`, per
+    subcommand (`tools.LOOKUP_OPS`). Only a word in command position counts
+    (`grep swarm-lookup` does not), and only a known subcommand."""
+    counts: dict[str, int] = dict.fromkeys(LOOKUP_OPS, 0)
+    for event in events if isinstance(events, list) else []:
+        for block in _blocks(event):
+            if block.get("type") != "tool_use" or block.get("name") != BASH_TOOL:
+                continue
+            tool_input = block.get("input")
+            text = tool_input.get("command") if isinstance(tool_input, dict) else None
+            if not isinstance(text, str) or graph_lookup.COMMAND not in text:
+                continue
+            for part in _SHELL_SEPARATORS.split(text):
+                try:
+                    words = shlex.split(part)
+                except ValueError:
+                    words = part.split()
+                while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+                    words = words[1:]
+                if (len(words) >= 2 and words[0].rsplit("/", 1)[-1] == graph_lookup.COMMAND
+                        and words[1] in counts):
+                    counts[words[1]] += 1
+    return counts
+
+
 def tool_use(stream: Path, *, complete: bool = True) -> dict[str, Any]:
     """The session's calls per family, as the runner reports them
     (`TOOL_CALLS_METRIC`). `families` is None when the stream could not be
     read -- not a session with no calls -- and a lower bound when `complete`
-    is false (the capture was cut)."""
+    is false (the capture was cut). `LOOKUP_CALLS_KEY` counts the terse
+    shape's command by subcommand, None likewise."""
     events = _stream_events(stream)
     return {"read": events is not None, "complete": complete,
-            "families": tool_calls_by_family(events) if events is not None else None}
+            "families": tool_calls_by_family(events) if events is not None else None,
+            LOOKUP_CALLS_KEY: lookup_calls(events) if events is not None else None}
 
 
 def attempt_tool_use(stream: Path, state: Path | None, *, complete: bool = True) -> dict[str, Any]:
@@ -1982,7 +2050,23 @@ def attempt_tool_use(stream: Path, state: Path | None, *, complete: bool = True)
     runner restarted inside the attempt reported its own sessions alone."""
     mine = tool_use(stream, complete=complete)
     total = ceiling.carry_tool_calls(state, mine["families"])
+    lookups = _carry_lookup_calls(state, mine[LOOKUP_CALLS_KEY])
+    if lookups is not None:
+        mine = {**mine, LOOKUP_CALLS_KEY: lookups}
     return {**mine, "families": total} if total is not None else mine
+
+
+def _carry_lookup_calls(path: Path | None, calls: Mapping[str, int] | None) -> dict[str, int] | None:
+    """This runner process's lookup calls plus the earlier ones', written
+    back (`EARLIER_LOOKUP_CALLS_KEY`); None when the capture was unreadable."""
+    state = ceiling.read_state(path) or {}
+    earlier = ceiling.family_counts(state.get(EARLIER_LOOKUP_CALLS_KEY)) or {}
+    if calls is None:
+        return None
+    total = {op: earlier.get(op, 0) + int(calls.get(op, 0)) for op in LOOKUP_OPS}
+    if path is not None:
+        ceiling.write_state(path, {**state, EARLIER_LOOKUP_CALLS_KEY: total})
+    return total
 
 
 def produced_images(directory: Path) -> int:
@@ -2098,8 +2182,11 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
                     or graphstage.served_env(os.environ))
     shape = graph_shape(os.environ)
     write_graph_skill(Path(ctx.work_dir), on=graph_on and shape == GRAPH_SHAPE_SKILL)
-    settings = write_headless_settings(Path(ctx.work_dir) / SETTINGS_DIR_NAME,
-                                       graph_hint=graph_on and shape == GRAPH_SHAPE_SKILL)
+    terse = graph_on and shape == GRAPH_SHAPE_TERSE
+    settings = write_headless_settings(
+        Path(ctx.work_dir) / SETTINGS_DIR_NAME,
+        graph_hint=graph_on and shape in (GRAPH_SHAPE_SKILL, GRAPH_SHAPE_TERSE),
+        graph_hint_mode=graph_hint_hook.MODE_TERSE if terse else None)
     extra += ["--settings", str(settings)]
     # The question bridge spike's flags, only while its switch is on: print
     # mode offers the question tool only with a permission prompt tool.
@@ -2146,6 +2233,22 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
     graph_served = graphstage.served_env(os.environ)
     if (graph_snapshot or graph_served) and os.environ.get(graphstage.CONTEXT_ENV, "").strip():
         env[graphstage.CONTEXT_ENV] = os.environ[graphstage.CONTEXT_ENV].strip()
+    # The `terse` shape: `swarm-lookup` over THIS step's delivery, written by
+    # the runner beside the settings file (never the checkout) and read only
+    # from there; the command takes no path, URL or repository from the agent.
+    # Any other shape removes what an earlier attempt left (`work/` travels).
+    lookup_bin: str | None = None
+    if terse and (graph_snapshot or graph_served):
+        workdir = str(ctx.repo_dir) if ctx.repo_dir else None
+        if graph_served:
+            pin, ticket_file, url = graph_served
+            delivery = {"pin": pin, "ticket_file": ticket_file, "url": url, "workdir": workdir}
+        else:
+            delivery = {"snapshot": graph_snapshot, "workdir": workdir}
+        lookup_bin = str(graph_lookup.write_launcher(
+            Path(ctx.work_dir) / SETTINGS_DIR_NAME, delivery).parent)
+    else:
+        graph_lookup.remove_launcher(Path(ctx.work_dir) / SETTINGS_DIR_NAME)
     live_endpoint = ""
     jev = False
     jev_key_file = ""
@@ -2336,6 +2439,9 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
         if STATE_MCP_SERVER_NAME not in handed:
             state_spool = ""
     # ONE `--mcp-config` for every server this attempt has (module docstring).
+    # The `terse` shape registers no swarm-graph server: no schema, no skill.
+    if lookup_bin:
+        graph_snapshot, graph_served = "", None
     if (live_endpoint or git_spool or search_spool or state_spool or graph_snapshot
             or graph_served or relay[1] or lightpanda_env or judge_config):
         mcp = write_mcp_config(
@@ -2367,8 +2473,12 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
         env[PLUGIN_ENV_DIR_ENV] = env_dir
     # When each switched-on tool helps, at the system prompt's weight and in
     # every session of the attempt (AGENTS-USE-TOOLS-WHEN; `system_note`).
-    moments = system_note(graph=bool(graph_snapshot or graph_served), jev=bool(judge_config),
+    moments = system_note(graph=bool(graph_snapshot or graph_served or lookup_bin),
+                          jev=bool(judge_config),
                           shape=shape)
+    if lookup_bin:
+        # After the browser image's own prefix, which replaces `spec` above.
+        spec = dataclasses.replace(spec, path_prefix=(*spec.path_prefix, lookup_bin))
     # Then the standing paragraphs, in the SAME flag: a second one would
     # replace the first. `run_cli_agent` appends the publishing paragraph and
     # the ceiling's handoff note to this value (`SPEC.system_prompt_flag`).
