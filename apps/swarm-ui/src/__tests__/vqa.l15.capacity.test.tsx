@@ -247,7 +247,7 @@ describe('V012: a stacked capacity field is ONE grid item', () => {
   it('wraps every multi-part value in an element, so no text node is auto-placed into a keyless row', async () => {
     atPhone()
     await renderPools()
-    await waitFor(() => expect(document.querySelector('.cap-open a[href^="#admin/limits"]')).not.toBeNull(), WAIT)
+    await waitFor(() => expect(document.querySelector('.cap-open a[href^="/admin/limits"]')).not.toBeNull(), WAIT)
     const cells = [...document.querySelectorAll('.cap-pools.is-stacked td[data-label]')]
     for (const td of cells) {
       if (td.children.length === 0) continue

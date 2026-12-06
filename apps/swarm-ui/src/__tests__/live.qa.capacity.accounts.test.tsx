@@ -24,6 +24,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Result } from '../fetch'
 import type { AccountsBoard } from '../api'
 import type { Account, AccountsPage, Tenant } from '../types'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -40,11 +41,16 @@ const { AccountsScreen, givenAt, stateNeedsReason, unknownTenants } = await impo
 
 const WAIT = { timeout: 5000 } as const
 
+/** The route the screen is mounted at (issue 520: the harness, not the address bar). */
+let at = '/capacity/llm-providers/plans'
+
+
 // THE CONFIRMATION, NOT THE SHEET UNDER IT: the desktop account sheet is a
 // dialog itself (visual QA pass 1 capacity-07), so the page holds two.
 const CONFIRM = { name: (_: string, el: Element) => el.classList.contains('c-dlg') }
 
 afterEach(() => {
+  at = '/capacity/llm-providers/plans'
   // Unmount first: a dialog is portalled to <body>, and clearing <body> under
   // a mounted portal leaves React nothing to remove.
   cleanup()
@@ -88,7 +94,11 @@ function board(accounts: Account[], tenants: Tenant[] | null = [{ tenant_id: 'en
 
 async function mount(accounts: Account[], tenants?: Tenant[] | null): Promise<void> {
   api.loadAccountsBoard.mockResolvedValue(ok(tenants === undefined ? board(accounts) : board(accounts, tenants)))
-  render(<AccountsScreen />)
+  render(
+    <RouteHarness path={at}>
+      <AccountsScreen  />
+    </RouteHarness>,
+  )
   await screen.findAllByText(accounts[0]!.account_id, undefined, WAIT)
 }
 
@@ -236,7 +246,7 @@ describe('CAP-11: the add form can be closed, and focus follows it', () => {
 
 describe('CAP-12: a link to an account this read does not hold says so', () => {
   it('names the missing id', async () => {
-    window.history.replaceState(null, '', `/capacity/accounts?account=${encodeURIComponent('eng:nope')}`)
+    at = `/capacity/llm-providers/plans?account=${encodeURIComponent('eng:nope')}`
     await mount([account({})])
     const note = await waitFor(() => {
       const n = document.querySelector('.acct-missing')
@@ -247,7 +257,7 @@ describe('CAP-12: a link to an account this read does not hold says so', () => {
   })
 
   it('says nothing when the link names an account that is there', async () => {
-    window.history.replaceState(null, '', `/capacity/accounts?account=${encodeURIComponent('eng:alice-personal')}`)
+    at = `/capacity/llm-providers/plans?account=${encodeURIComponent('eng:alice-personal')}`
     await mount([account({})])
     expect(document.querySelector('.acct-missing')).toBeNull()
   })

@@ -87,7 +87,8 @@ import { displayNameOf, isReach, nameTenants } from './Spine'
 import { inVoiceItPool, poolsOf } from './AccountsTable'
 import { DEFAULT_MAX_AGENTS, blocksOf, inTime, isWindowBlock, type PoolAccount } from './accountsPool'
 import { MAX_AGENTS_LIMIT } from './AccountSheet'
-import { ACCOUNTS_POLL_MS, capacityPoll, paneHref, useLinkedParam } from './capacityPoll'
+import { ACCOUNTS_POLL_MS, capacityPoll } from './capacityPoll'
+import { useRouteParam } from './routeParam'
 import { Button } from './components'
 import type { ApiError, Result } from './fetch'
 import type { TopicId } from './help'
@@ -130,14 +131,6 @@ export function byVendor(plans: readonly Plan[]): { provider: string; rows: Plan
 
 function maxOf(a: Plan): number {
   return typeof a.max_agents === 'number' ? a.max_agents : DEFAULT_MAX_AGENTS
-}
-
-/** The address with `?account=` set or cleared, followed the way the router follows a pane link. */
-function goAccount(id: string | null): void {
-  const hash = paneHref(PLANS_ADDRESS, { account: id })
-  const oldURL = window.location.href
-  window.history.pushState(window.history.state, '', hash)
-  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: window.location.href }))
 }
 
 /**
@@ -1747,7 +1740,9 @@ function SignInAgain({ a, reread, at }: { a: Plan; reread: () => Promise<void>; 
 const PLAN_TOPICS: readonly TopicId[] = ['binding-window', 'refresh-token-required', 'advisory-vs-lease']
 
 function Plans({ board, reread }: { board: AccountsBoard; reread: () => Promise<void> }) {
-  const linked = useLinkedParam('account')
+  // `?account=` set or cleared through the route helper (issue 520): pushed,
+  // so Back closes the sheet an opening drew.
+  const [linked, goAccount] = useRouteParam<string | null>('account', { fallback: null, history: 'push' })
   const [sheet, setSheet] = useState<Sheet | null>(null)
   const [rowError, setRowError] = useState<{ id: string; error: ApiError } | null>(null)
   // A press of a card's Sign in again draws Manage afresh, so its section takes focus again.

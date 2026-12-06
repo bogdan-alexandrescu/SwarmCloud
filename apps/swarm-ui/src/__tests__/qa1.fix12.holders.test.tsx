@@ -26,6 +26,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HoldersBoard } from '../api'
 import type { Result } from '../fetch'
 import type { LeasePage, LeaseRow, Pool, Task } from '../types'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({ loadHolders: vi.fn(), loadTask: vi.fn() }))
 vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), ...api }))
@@ -182,11 +183,10 @@ describe('capacity-16: drifted pools first, agreeing ones folded, one name per p
 
 describe('capacity-17: the head names the tenant filter', () => {
   it('reads the filtered tenant, with its own counts, under ?tenant=', async () => {
-    window.history.replaceState(null, '', '/capacity/holders?tenant=u-owner')
     const leases = [lease(1, ['global']), lease(2, ['global']), lease(3, ['global'], 'eng')]
     api.loadHolders.mockResolvedValue(ok(board(leases)))
     api.loadTask.mockResolvedValue({ status: 'loading', since: Date.now() })
-    const { container } = render(<HoldersScreen />)
+    const { container } = render(<RouteHarness path="/capacity/holders?tenant=u-owner"><HoldersScreen /></RouteHarness>)
     await screen.findByText('Every holder', undefined, WAIT)
     const head = visible(container)
     expect(head, 'the head still claims every tenant under a filter').not.toContain('every tenant')
