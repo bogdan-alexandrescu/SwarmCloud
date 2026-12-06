@@ -1356,7 +1356,8 @@ def resume_summary(spool: str) -> str | None:
 
 def write_headless_settings(directory: Path, *, graph_hint: bool = False,
                             graph_hint_mode: str | None = None,
-                            graph_lookup_hooks: bool = False) -> Path:
+                            graph_lookup_hooks: bool = False,
+                            earlier_attachments: int = 0) -> Path:
     """Write the CLI's `--settings` file and its hook into `directory`; return the file.
 
     On a live-browser attempt -- the one kind the lifecycle sets SWARM_HANDOFF
@@ -1375,7 +1376,9 @@ def write_headless_settings(directory: Path, *, graph_hint: bool = False,
     it registers `graph_lookup_hook.py` before Bash, Grep and Read: the code
     index's answer attached to a search or a large file's read, never a
     block. Its state is reset here, a blank one written when it is on, so a
-    step's counts and once-per-name rule start from nothing.
+    runner process's counts and once-per-name rule start from nothing;
+    `earlier_attachments` (the attempt's earlier runner processes', from the
+    ceiling state) still count against the per-step cap.
     """
     if directory.is_symlink():
         directory.unlink()
@@ -1481,7 +1484,7 @@ def write_headless_settings(directory: Path, *, graph_hint: bool = False,
         if stale.is_symlink() or stale.exists():
             stale.unlink()
     if graph_lookup_hooks:
-        graph_hooks.write_state(lookup_state)
+        graph_hooks.write_state(lookup_state, earlier=earlier_attachments)
         # Attaches, never blocks: additionalContext only, exit 0, fails open,
         # and drops any answer slower than its own limit (lookup_hooks.py).
         settings["hooks"]["PreToolUse"].append({
@@ -2111,6 +2114,14 @@ def attempt_tool_use(stream: Path, state: Path | None, *, complete: bool = True,
     return {**mine, "families": total} if total is not None else mine
 
 
+def earlier_hook_attachments(path: Path | None) -> int:
+    """The attachments the attempt's earlier runner processes made (their
+    carried `EARLIER_LOOKUP_HOOKS_KEY`), so the per-step cap spans them."""
+    earlier = ceiling.family_counts((ceiling.read_state(path) or {}).get(
+        EARLIER_LOOKUP_HOOKS_KEY)) or {}
+    return earlier.get(graph_hooks.HOOK_SEARCH, 0) + earlier.get(graph_hooks.HOOK_READ, 0)
+
+
 def _carry_lookup_hooks(path: Path | None, counts: Mapping[str, int] | None) -> dict[str, int] | None:
     """This runner process's hook counts (its settings reset them) plus the
     earlier ones', written back (`EARLIER_LOOKUP_HOOKS_KEY`); None when the
@@ -2262,7 +2273,8 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
         Path(ctx.work_dir) / SETTINGS_DIR_NAME,
         graph_hint=graph_on and shape in (GRAPH_SHAPE_SKILL, GRAPH_SHAPE_TERSE),
         graph_hint_mode=graph_hint_hook.MODE_TERSE if terse else None,
-        graph_lookup_hooks=lookup_hooks_on)
+        graph_lookup_hooks=lookup_hooks_on,
+        earlier_attachments=earlier_hook_attachments(ceiling_state_file()) if lookup_hooks_on else 0)
     extra += ["--settings", str(settings)]
     # The question bridge spike's flags, only while its switch is on: print
     # mode offers the question tool only with a permission prompt tool.

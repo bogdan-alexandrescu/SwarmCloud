@@ -258,6 +258,24 @@ def test_at_most_twenty_attachments_a_step_then_silent(state):
     assert counts[SEARCH] == 20 and counts["skipped_cap"] == 2
 
 
+def test_the_cap_spans_the_attempts_earlier_runner_processes(tmp_path, state):
+    # An earlier runner process of the attempt attached 19 and carried them.
+    ceiling = tmp_path / "ceiling.json"
+    earlier = dict.fromkeys(lookup_hooks.COUNT_KEYS, 0)
+    lookup_hooks.write_state(state)
+    first = json.loads(state.read_text())
+    first["counts"] = {**earlier, SEARCH: 12, READ: 7}
+    state.write_text(json.dumps(first))
+    claude_code.attempt_tool_use(tmp_path / "absent.jsonl", ceiling, hook_state=state)
+    assert claude_code.earlier_hook_attachments(ceiling) == 19
+    # This runner process's settings: a fresh state that still counts them.
+    claude_code.write_headless_settings(state.parent, graph_lookup_hooks=True,
+                                        earlier_attachments=19)
+    assert lookup_hooks.respond(state, _grep("load_user")) is not None
+    assert lookup_hooks.respond(state, _grep("shared_helper")) is None
+    assert lookup_hooks.counts(state)["skipped_cap"] == 1
+
+
 def test_nothing_is_attached_when_the_steps_delivery_failed(tmp_path, checkout):
     directory = tmp_path / "settings"
     directory.mkdir()

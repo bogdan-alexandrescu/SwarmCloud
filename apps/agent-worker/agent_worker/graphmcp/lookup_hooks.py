@@ -149,8 +149,10 @@ def _line_count(path: Path) -> int:
 
 # --- the state: once per name and file, the cap, the counts ---------------------
 
-def _blank() -> dict[str, Any]:
-    return {"seen": [], "pending": 0, "unavailable": False,
+def _blank(earlier: int = 0) -> dict[str, Any]:
+    """A step's first state. `earlier`: the attachments the attempt's earlier
+    runner processes made, so the cap holds across a runner restart."""
+    return {"seen": [], "pending": 0, "unavailable": False, "earlier": max(int(earlier), 0),
             "counts": dict.fromkeys(COUNT_KEYS, 0)}
 
 
@@ -168,6 +170,8 @@ def _load(state_path: Path) -> dict[str, Any]:
         if isinstance(raw.get("pending"), int) and raw["pending"] > 0:
             state["pending"] = raw["pending"]
         state["unavailable"] = raw.get("unavailable") is True
+        if isinstance(raw.get("earlier"), int) and raw["earlier"] > 0:
+            state["earlier"] = raw["earlier"]
         counts = raw.get("counts")
         if isinstance(counts, dict):
             for key in COUNT_KEYS:
@@ -177,16 +181,18 @@ def _load(state_path: Path) -> dict[str, Any]:
     return state
 
 
-def write_state(state_path: Path | str, state: Mapping[str, Any] | None = None) -> Path:
-    """Write the state (a blank one by default) by rename, never through a
-    link; the runner calls this with none to reset a step's hooks."""
+def write_state(state_path: Path | str, state: Mapping[str, Any] | None = None, *,
+                earlier: int = 0) -> Path:
+    """Write the state (a blank one by default, counting `earlier`
+    attachments against the cap) by rename, never through a link; the runner
+    calls this to reset a step's hooks."""
     path = Path(state_path)
     tmp = path.with_name(f".{path.name}.tmp")
     if tmp.is_symlink() or tmp.exists():
         tmp.unlink()
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(dict(state) if state is not None else _blank(), handle)
+        json.dump(dict(state) if state is not None else _blank(earlier), handle)
     os.replace(tmp, path)
     return path
 
@@ -224,7 +230,8 @@ def _reserve(state_path: Path, key: str) -> str | None:
             return "skipped_unavailable"
         if key in state["seen"]:
             return "seen"
-        attached = state["counts"][HOOK_SEARCH] + state["counts"][HOOK_READ]
+        attached = (state["earlier"] + state["counts"][HOOK_SEARCH]
+                    + state["counts"][HOOK_READ])
         if attached + state["pending"] >= MAX_ATTACHMENTS:
             state["counts"]["skipped_cap"] += 1
             return "skipped_cap"

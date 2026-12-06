@@ -1351,7 +1351,10 @@ parser, handler and formatting, through the same delivery.
 | Outline length (`OUTLINE_MAX_LINES`) | 40 symbol lines |
 | Attachments per step (`MAX_ATTACHMENTS`); then the hooks stay silent | 20 |
 
-Each name and each file is answered once per step. When the step's own graph
+Each name and each file is answered once per step. The cap also counts the
+attachments of the attempt's earlier runner processes, carried in the ceiling
+state; the once-per-name memory starts afresh in a restarted runner process.
+When the step's own graph
 delivery failed, nothing is attached for the rest of the step. The hook's
 time is the search's time, so the time limit is strict. A large snapshot that
 cannot be opened and asked within 2 seconds attaches nothing, and the
