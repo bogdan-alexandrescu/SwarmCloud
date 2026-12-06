@@ -5091,27 +5091,63 @@ only the named `SECURITY_GUARDS` above excepted; its whole-tree test sits in
 test reading docs, the selector no longer follows a doc that cites a changed
 path to the tests that name it.
 
-In a Python test it resolves what the file itself shows: module-level names
-bound to string, `Path` or f-string constants (and joins of them), in every
-placeholder of an f-string and every operand of a `+` chain, with a function
-body seeing each module name's last value. Where a read path is only half
-visible (a part it cannot evaluate, followed by a `..` that climbs above that
-part or by `docs`, `.github`, `Makefile` or a `*.md`), it fails closed and
-reports it; a path that shows neither, or that is built from `tmp_path`, a
-fixture or a temporary directory, is not reported.
+In a Python test it resolves what the file itself shows: a root built from
+`__file__`; module-level names bound to string, `Path` or f-string constants
+(and joins of them), in every placeholder of an f-string and every operand of
+a `+` chain, with a function body seeing each module name's last value; a
+starred argument whose value is a tuple or list constant
+(`ROOT.joinpath(*PARTS)`); a helper that joins its parameter onto a path or
+whose body reads, written as a `def` or as a lambda bound to a name
+(`read = lambda rel: (ROOT / rel).read_text()`); and a `for` loop,
+comprehension or `parametrize` over at most 64 constants, read once per
+constant, the loop's passes in order so that a name its body rebinds carries
+on (`p = ROOT; for part in ("docs", "ci.md"): p = p / part; p.read_text()`).
+Where a read path is only half visible (a base or a part it cannot evaluate,
+followed by a `..` that climbs above that part or by `docs`, `.github`,
+`Makefile` or a `*.md`), it reports it where it is read; a path that shows
+neither, or that is built from `tmp_path`, a fixture or a temporary directory,
+is not reported.
+
+The working directory is such a base: `Path.cwd()`, `os.getcwd()`, and a
+relative string read where it stands (`open("../docs/ci.md")`,
+`Path("../../docs/ci.md").read_text()`, `os.path.join` of only strings, a
+string constant, `glob.glob` or `Path("..").glob` of one). A relative string
+is reported only when it climbs with `..` and then names a guarded root right
+below the climb, so `open("docs/x.md")` after `monkeypatch.chdir(tmp_path)`
+stays quiet. A file that never names `__file__` (nor imports a helper under
+`tests/` that does) is parsed only when it also shows a cwd call or a quoted
+`..` part, and in it the working directory is the only unresolved base
+followed.
 
 **What it does not see.** The guard catches *accidental* reads written by our
 own lanes; review catches deliberate ones. A clean run means no read it can
 see, not no read at all. It does not see:
 
 * paths computed across functions or modules (a root handed in by a fixture
-  or a parameter, a helper in another module that builds the path);
-* values from the environment or a subprocess (`git rev-parse`, `Path.cwd()`,
-  `grep`, `git show`), unless the text after them shows a `..` or a guarded
-  root;
+  or a parameter, a helper in another module that builds the path, a helper
+  module outside `tests/`, a path held in a container and read later);
+* values from the environment or a subprocess (`git rev-parse`,
+  `os.environ`, `grep`, `git show`), unless the text after them shows a `..`
+  or a guarded root, and in a file that never names `__file__` not even then,
+  unless the value is the working directory (`Path.cwd()`, `os.getcwd()`);
+* a relative path read from the working directory that does not climb with
+  `..` to a guarded root (`docs/x.md` opened after `os.chdir` to the root),
+  and, in a file that never names `__file__`, the working directory reached
+  through any other name (an alias of `Path.cwd`, `os.environ["PWD"]`,
+  `os.path.abspath(".")`);
+* a loop, comprehension or `parametrize` over more than 64 constants or over
+  anything that is not a tuple or list constant (read once, its variable
+  unknown, and unknown after the loop); a `while` loop (its body read once);
+  a starred argument that is no such constant; a lambda not bound straight to
+  one name (passed inline, held in a container);
 * dynamic attribute access (`getattr`, `self.root`) and paths built by
   string methods, `str.join` or `%`-format;
-* `importlib` resources (`importlib.resources.files`, `pkgutil.get_data`).
+* `importlib` resources (`importlib.resources.files`, `pkgutil.get_data`);
+* a name rebound by `global` inside a function, or bound under a branch the
+  file takes differently at run time (the last binding in the text wins);
+* a file whose text (and its helpers') names no guarded root and no `..`
+  part, or one that never names `__file__` and shows no cwd call and no
+  quoted `..` part: it is not parsed.
 
 ## A pull request runs the unit tests its change reaches
 

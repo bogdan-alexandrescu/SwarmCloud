@@ -45,7 +45,9 @@ is the root in tests/unit/scripts/ and parents[2] is tests/ there. Paths are
 built with `/`, Path(X, ...), X.joinpath(...), os.path.join(X, ...),
 X.glob/rglob(pattern), an f-string that starts with X and a '+' chain (str(X)
 + "/" + ...); every placeholder of the f-string and every operand of the
-chain is evaluated, so a constant among them is text like the literal parts.
+chain is evaluated, so a constant among them is text like the literal parts,
+and a starred argument whose value is a tuple or list constant is its items
+(PARTS = ("docs", "ci.md"); ROOT.joinpath(*PARTS)).
 A name is followed
 through simple assignments at module, class and function level (DOCS = ROOT /
 "docs"; DOCS / "ci.md"), through a string constant (CI = "docs/ci.md"; ROOT /
@@ -57,11 +59,15 @@ beside the file or in a directory above it, or by its dotted path), and
 through a function that takes a relative path and joins it to a path (def
 read(rel): return (ROOT / rel).read_text(); read("docs/ci.md"), or one that
 hands its parameter on to such a function), and through a call of a function
-whose own body reads (def changes_job(): ... APPLICATION.read_text()). A
-loop, comprehension or @pytest.mark.parametrize over a tuple or list of
-constants is read once per constant; `.name` and `.stem` of a known path are
-its strings, and a path used only for its name (DOC.name in a message) reads
-nothing.
+whose own body reads (def changes_job(): ... APPLICATION.read_text()); a
+lambda bound to a name (read = lambda rel: (ROOT / rel).read_text()) is read
+like the def it stands for. A loop, comprehension or @pytest.mark.parametrize
+over a tuple or list of at most MAX_ITEMS constants is read once per constant;
+a for loop's passes run in order in the enclosing scope, so a name its body
+rebinds carries into the next pass and past the loop (p = ROOT; for part in
+("docs", "ci.md"): p = p / part; p.read_text()). `.name` and `.stem` of a
+known path are its strings, and a path used only for its name (DOC.name in
+a message) reads nothing.
 
 MODULE NAMES AS A FUNCTION SEES THEM. A function body runs when pytest calls
 it, after the module is imported, so it sees each module-level name's LAST
@@ -71,7 +77,7 @@ is read a second time when that differs from what the first pass saw).
 Module-level code sees the value current at its own line; a module-level use
 before the assignment is a NameError at import and reads nothing.
 
-HALF VISIBLE FAILS CLOSED. A path that cannot be fully resolved (a placeholder,
+A HALF-VISIBLE READ IS REPORTED. A path that cannot be fully resolved (a placeholder,
 a name or a base it cannot evaluate) is reported where it is READ (read_text,
 read_bytes, .open, iterdir, glob, rglob, open(), os.listdir/scandir/walk,
 glob.glob, shutil.copy*) when the text visible after the unresolved part
@@ -80,6 +86,18 @@ Makefile, a *.md): f"{HERE}/{UNKNOWN}/docs/ci.md" is reported. It is not
 reported when it shows neither, nor when it is built from a function's
 parameter (tmp_path, a fixture, tmp_path_factory.mktemp(...), a helper called
 with one) or a tempfile directory, nor when it is written rather than read.
+
+THE WORKING DIRECTORY is such an unresolved base: Path.cwd() and os.getcwd()
+(CWD_CALLS), and a relative string read where it stands (open("../docs/x.md"),
+Path("../../docs/ci.md").read_text(), os.path.join of only strings, a string
+constant, glob.glob or Path("..").glob of one). A relative string is reported
+only when its text climbs with '..' and then names a guarded root right below
+the climb: one that does not climb (open("docs/x.md") after
+monkeypatch.chdir(tmp_path)) is the test's own directory's, and is quiet. A
+file that never names __file__ (nor imports a helper under tests/ that does)
+is parsed too when it shows a cwd call or a quoted '..' part (CWD_TOKENS); in
+it the working directory is the only unresolved base followed, so an object's
+attribute or an environment value there reads nothing.
 
 The finding is reported where the path is used, not where a name is assigned
 it: `CI = ROOT / "docs/ci.md"` alone reads nothing, `CI.read_text()` does.
@@ -93,18 +111,31 @@ see, not no read at all. It does not see:
     module whose body builds the path, a helper module outside tests/, a path
     held in a container (dict, list) and read later;
   * a value from the environment or a subprocess, unless the text after it
-    shows '..' or a guarded root as above: a root from `git rev-parse
-    --show-toplevel` or Path.cwd(), a relative "docs/x.md" opened from the
-    working directory, a subprocess (`grep`, `git show`) that reads the file;
+    shows '..' or a guarded root as above, and in a file that never names
+    __file__ (nor imports a helper that does) not even then, unless it is
+    the working directory (Path.cwd(), os.getcwd()): a root from `git
+    rev-parse --show-toplevel` or os.environ, a subprocess (`grep`, `git
+    show`) that reads the file;
+  * a relative path read from the working directory that does not climb
+    with '..' to a guarded root ("docs/x.md" opened after os.chdir to the
+    root), and, in a file that never names __file__ (nor imports a helper
+    that does), the working directory reached through any other name (an
+    alias of Path.cwd, os.environ["PWD"], os.path.abspath("."));
+  * a loop, comprehension or parametrize over more than MAX_ITEMS constants
+    or over anything that is not a tuple or list constant (read once, its
+    variable unknown, and unknown after the loop); a while loop (its body read
+    once); a starred argument that is no such constant; a lambda that is not
+    bound straight to one name (passed inline, held in a container);
   * dynamic attribute access: getattr, an attribute of an object (self.root),
     a path built by a string-method call, str.join or %-format
     ("{}/docs".format(ROOT), "/".join(...), "%s" % ROOT);
   * importlib resources (importlib.resources.files(...), pkgutil.get_data);
   * a name rebound by `global` inside a function, or bound under a branch
     the file takes differently at run time (the last binding in the text wins);
-  * a file that never names __file__, nor imports a helper under tests/ that
-    does, or whose text (and its helpers') names no guarded root and no '..'
-    part: it is not parsed.
+  * a file whose text (and its helpers') names no guarded root and no '..'
+    part, or one that never names __file__, nor imports a helper under
+    tests/ that does, and shows no cwd call and no quoted '..' part
+    (CWD_TOKENS): it is not parsed.
 
 A JS/TS TEST (a .js/.mjs/.cjs/.jsx/.ts/.mts/.cts/.tsx file under a tests/,
 test/ or __tests__/ directory, or named *.test.* or *.spec.*, anywhere but
@@ -419,6 +450,24 @@ def hint(text: str, depth: int = 0) -> tuple[str | None, int]:
     return None, depth
 
 
+def climbs_to_guarded(text: str) -> Partial | None:
+    """A relative string read from the working directory, which is no path
+    of the tree the scanner knows (an unresolved base): reported when its
+    visible text climbs above that directory with '..' and then names a
+    guarded root (docs, .github, Makefile, a *.md) right below the climb,
+    '../../docs/ci.md'. A relative path that does not climb is the test's own
+    working directory's (after monkeypatch.chdir(tmp_path), say): quiet."""
+    if text.startswith("/"):
+        return None
+    parts = PurePosixPath(posixpath.normpath(text)).parts
+    if not parts or parts[0] != "..":
+        return None
+    rest = [part for part in parts if part != ".."]
+    if rest and (rest[0] in GUARDED_ROOTS or rest[0].endswith(".md")):
+        return Partial(rest[0])
+    return None
+
+
 class FileRel(Rel):
     """A path derived from __file__ that is not yet known to be a directory
     above the repository root (parents beyond the root are None)."""
@@ -527,6 +576,9 @@ READ_METHODS = frozenset({"read_text", "read_bytes", "open", "iterdir", "walk"})
 READ_CALLS = frozenset({"open", "io.open", "builtins.open", "codecs.open", "os.listdir", "listdir",
                         "os.scandir", "scandir", "os.walk", "walk", "glob.glob", "glob.iglob",
                         "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree"})
+# The working directory: a root the scanner cannot resolve (an Opaque base),
+# held under the half-visible rule in every file.
+CWD_CALLS = frozenset({"Path.cwd", "pathlib.Path.cwd", "os.getcwd", "getcwd"})
 # A temporary directory is no path of the tree (besides any tempfile.*).
 TEMP_CALLS = frozenset({"mkdtemp", "mkstemp", "gettempdir", "TemporaryDirectory", "NamedTemporaryFile"})
 # A loop, comprehension or parametrize over more constants than this is read
@@ -536,12 +588,16 @@ MAX_ITEMS = 64
 # nothing (a message that names the doc it checked).
 NAME_ONLY = frozenset({"name", "stem", "suffix", "suffixes", "relative_to", "parts"})
 # The expressions that can hold a path; the rest are only walked through.
-PATH_NODES = (ast.Name, ast.Attribute, ast.Subscript, ast.BinOp, ast.Call, ast.JoinedStr)
+PATH_NODES = (ast.Name, ast.Attribute, ast.Subscript, ast.BinOp, ast.Call, ast.JoinedStr,
+              ast.Constant)
 # A file whose text holds no string that starts with a tree's name or ends in
 # .md, and that imports no helper under tests/ that does, builds no path to
 # the trees: it is not parsed.
 TOKENS = re.compile(r"""["'/](?:docs|\.github|Makefile)\b|\.md["']|["'/]\.\.(?:["'/]|$)""", re.M)
 ANCHOR = re.compile(r"__file__")
+# What a file that never names __file__ needs to read through the working
+# directory: a cwd call (CWD_CALLS) or a quoted '..' part.
+CWD_TOKENS = re.compile(r"""\bcwd\(|getcwd\(|["'/]\.\.(?:["'/]|$)""", re.M)
 IMPORT_LINE = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+\(?([^)\n]*)|import[ \t]+([\w.]+))",
                          re.M)
 
@@ -568,10 +624,14 @@ class Scanner:
 
     def may_read(self, rel: str, text: str) -> bool:
         """Whether a file can hold a read at all: it (or a helper module
-        under tests/ it imports, transitively) reaches `__file__`, and it or
-        such a helper names one of the trees. Most test files do not, and are
-        not parsed: it keeps the whole-tree run in a guard's budget."""
-        return self.reaches(rel, text, ANCHOR) and self.reaches(rel, text, TOKENS)
+        under tests/ it imports, transitively) names one of the trees or a
+        '..' part. Most test files do not, and are not parsed: it keeps the
+        whole-tree run in a guard's budget. A file that never names
+        `__file__` is parsed too when it (or such a helper) also shows a
+        working-directory root, Path.cwd(), os.getcwd() or a quoted '..'
+        part: the only bases it can read through (CWD_TOKENS)."""
+        return self.reaches(rel, text, TOKENS) and (
+            self.reaches(rel, text, ANCHOR) or self.reaches(rel, text, CWD_TOKENS))
 
     def reaches(self, rel: str, text: str, tokens: re.Pattern) -> bool:
         key = (rel, tokens.pattern)
@@ -645,8 +705,9 @@ class Scanner:
             text = (self.root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             text = ""
-        if not self.reaches(rel, text, ANCHOR):
-            # A helper that never reaches __file__ holds no path of the tree.
+        if not (self.reaches(rel, text, ANCHOR) or self.reaches(rel, text, TOKENS)):
+            # A helper that neither reaches __file__ nor names a tree or a
+            # '..' part holds no path this scanner can see.
             self.modules[rel] = {}
             return {}
         if rel in self.busy:
@@ -660,22 +721,24 @@ class Scanner:
             tree = None
         env: dict = {}
         if tree is not None:
-            env = self.run_module(rel, tree, report=False)[1]
+            env = self.run_module(rel, tree, report=False, text=text)[1]
         self.busy.discard(rel)
         self.modules[rel] = env
         return env
 
-    def run_module(self, rel: str, tree: ast.Module, report: bool) -> tuple[FileScan, dict]:
+    def run_module(self, rel: str, tree: ast.Module, report: bool,
+                   text: str) -> tuple[FileScan, dict]:
         """Two passes: the first binds the module's names to their last
         values, the second reads the file with function bodies seeing them."""
         first: dict = {}
-        scan = FileScan(self, rel, tree, report=report)
+        anchored = self.reaches(rel, text, ANCHOR)
+        scan = FileScan(self, rel, tree, report=report, anchored=anchored)
         scan.run(first)
         # Most files bind nothing a function uses after the function: the
         # first pass is the answer, and the whole-tree run stays in budget.
         if not any(scan.stale(node, before, first) for node, before in scan.seen.items()):
             return scan, first
-        scan = FileScan(self, rel, tree, report=report, final=first)
+        scan = FileScan(self, rel, tree, report=report, final=first, anchored=anchored)
         env: dict = {}
         scan.run(env)
         return scan, env
@@ -691,7 +754,7 @@ class Scanner:
         # compile the file either, so the file runs and reads nothing.
         except (OSError, UnicodeDecodeError, SyntaxError, ValueError, RecursionError):
             return []
-        scan, env = self.run_module(rel, tree, report=True)
+        scan, env = self.run_module(rel, tree, report=True, text=text)
         self.heads[rel] = frozenset(scan.heads)
         self.line_heads[rel] = {n: frozenset(h) for n, h in scan.line_heads.items()}
         self.modules.setdefault(rel, env)
@@ -701,8 +764,14 @@ class Scanner:
 
 class FileScan:
     def __init__(self, scanner: Scanner, rel: str, tree: ast.Module, report: bool,
-                 final: dict | None = None):
+                 final: dict | None = None, anchored: bool = True):
         self.scanner = scanner
+        # Whether the file (or a helper under tests/ it imports) names
+        # __file__. One that does not holds no path of the tree but the
+        # working directory's: only a working-directory root (CWD_CALLS, a
+        # relative string) is an unresolved base there; any other unknown
+        # value (an object's attribute, a fixture's path) reads nothing.
+        self.anchored = anchored
         # The module's names as they stand once it is imported (a first pass):
         # what a function body sees when pytest calls it, so a constant or a
         # helper defined after the function, or reassigned, is its last value.
@@ -766,40 +835,13 @@ class FileScan:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for deco in stmt.decorator_list:
                 self.expressions(deco, env)
-            args = stmt.args
-            for default in args.defaults + [d for d in args.kw_defaults if d is not None]:
-                self.expressions(default, env)
-            params = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
-            local = dict(env)
-            if self.depth == 0:
-                local.update(self.final)
-                self.seen.setdefault(stmt, dict(env))
-            for name in params:
-                local[name] = Param(name)
-            before = len(self.joiner_hits)
-            reads_before = len(self.reads)
-            self.depth += 1
-            try:
-                self.block(stmt.body, local)
-                for case in self.parametrized(stmt, env):
-                    self.block(stmt.body, {**local, **case})
-            finally:
-                self.depth -= 1
-            hits = self.joiner_hits[before:]
-            del self.joiner_hits[before:]
-            joiner = None
-            for entry in hits:
-                param, base = entry
-                if param in params:
-                    joiner = Joiner(params, param, base)
-                    break
-            if joiner is None and len(self.reads) > reads_before:
-                # A function whose body reads: calling it reads too.
-                # Its head is one it reads past CI YAML if there is one, so a
-                # listed guard calling it is still held to CI YAML only.
-                read = self.reads[reads_before:]
-                joiner = Reader(next((h for h in read if h != ".github"), read[0]))
-            env[stmt.name] = joiner
+            env[stmt.name] = self.function(stmt, stmt.args, stmt.body, env)
+            return
+        if (isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Lambda)
+                and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)):
+            # NAME = lambda params: body is read like the def it stands for.
+            value = stmt.value
+            env[stmt.targets[0].id] = self.function(value, value.args, [ast.Return(value=value.body)], env)
             return
         if isinstance(stmt, ast.ClassDef):
             for deco in stmt.decorator_list:
@@ -825,11 +867,14 @@ class FileScan:
             if isinstance(stmt.target, ast.Name):
                 env[stmt.target.id] = items[0] if len(items) == 1 else None
                 if len(items) > 1:
-                    # Read the body once per constant: each value is a path.
+                    # Read the body once per constant, in order, in the
+                    # enclosing scope as Python runs it: a name the body
+                    # rebinds (p = p / part) carries into the next pass and
+                    # past the loop.
                     for item in items:
-                        local = dict(env)
-                        local[stmt.target.id] = item
-                        self.block(stmt.body, local)
+                        env[stmt.target.id] = item
+                        self.block(stmt.body, env)
+                    env[stmt.target.id] = None
                     self.block(stmt.orelse, env)
                     return
             else:
@@ -872,6 +917,43 @@ class FileScan:
                 self.stmt(child, env)
         if isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
             env[stmt.target.id] = None
+
+    def function(self, node: ast.AST, args: ast.arguments, body: list[ast.stmt], env: dict):
+        """A def (or a lambda bound to a name): its body read once with each
+        parameter a Param, and once per @pytest.mark.parametrize case. What
+        calling it gives: a Joiner when it joins a parameter onto a path, a
+        Reader when its body reads, else None."""
+        for default in args.defaults + [d for d in args.kw_defaults if d is not None]:
+            self.expressions(default, env)
+        params = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+        local = dict(env)
+        if self.depth == 0:
+            local.update(self.final)
+            self.seen.setdefault(node, dict(env))
+        for name in params:
+            local[name] = Param(name)
+        before = len(self.joiner_hits)
+        reads_before = len(self.reads)
+        self.depth += 1
+        try:
+            self.block(body, local)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for case in self.parametrized(node, env):
+                    self.block(body, {**local, **case})
+        finally:
+            self.depth -= 1
+        hits = self.joiner_hits[before:]
+        del self.joiner_hits[before:]
+        for param, base in hits:
+            if param in params:
+                return Joiner(params, param, base)
+        if len(self.reads) > reads_before:
+            # A function whose body reads: calling it reads too.
+            # Its head is one it reads past CI YAML if there is one, so a
+            # listed guard calling it is still held to CI YAML only.
+            read = self.reads[reads_before:]
+            return Reader(next((h for h in read if h != ".github"), read[0]))
+        return None
 
     def bind(self, target: ast.AST, value, env: dict) -> None:
         if isinstance(target, ast.Name):
@@ -966,7 +1048,10 @@ class FileScan:
             if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
                 self.comprehension(node, env)
                 continue
-            if isinstance(node, PATH_NODES):
+            if isinstance(node, PATH_NODES) and not (
+                    isinstance(node, ast.Constant)
+                    and not (isinstance(node.value, str) and ".." in node.value)):
+                # A constant is checked only as a relative string that climbs.
                 self.check(node, env)
             stack.extend((child, env) for child in reversed(list(ast.iter_child_nodes(node))))
 
@@ -993,6 +1078,12 @@ class FileScan:
         if isinstance(value, Rel) and value.param is not None:
             self.joiner_hits.append((value.param, value.parts))
         if node in self.assigned:
+            return
+        if isinstance(value, Str):
+            # A relative string read where it stands: from the working directory.
+            climb = climbs_to_guarded(value.value) if ".." in value.value else None
+            if climb is not None and self.read_site(node):
+                self.hit(node, climb.head)
             return
         if isinstance(value, Partial):
             # Half visible: fail closed, but only where it is read.
@@ -1127,6 +1218,8 @@ class FileScan:
         return Rel(parts)
 
     def join(self, base, extra):
+        if base is None and not self.anchored:
+            return None  # an unknown value in a file with no tree path: no base
         if isinstance(base, Str):
             # A join of constants is a constant: Path(UP) / "docs".
             return Str(posixpath.join(base.value, extra.value)) if isinstance(extra, Str) else None
@@ -1176,6 +1269,8 @@ class FileScan:
             return first
         if isinstance(first, Str):
             return None  # a relative string: no path of the tree
+        if first is None and not self.anchored:
+            return None  # an unknown value in a file with no tree path: no base
         text = ""
         rest: list = []
         for index, value in enumerate(pieces[1:], 1):
@@ -1211,7 +1306,17 @@ class FileScan:
 
     def call(self, node: ast.Call, env: dict):
         name = dotted(node.func)
-        args = [self.eval(a, env) for a in node.args]
+        args: list = []
+        for arg in node.args:
+            if isinstance(arg, ast.Starred):
+                # f(*PARTS): a tuple or list of constants is its items.
+                spread = self.eval(arg.value, env)
+                if isinstance(spread, Items) and len(spread.items) <= MAX_ITEMS:
+                    args.extend(spread.items)
+                else:
+                    args.append(None)
+            else:
+                args.append(self.eval(arg, env))
         if name in PATH_CTORS or name in JOIN_CALLS:
             if not args:
                 return None
@@ -1225,6 +1330,8 @@ class FileScan:
             for extra in args[1:]:
                 value = self.join(value, extra)
             return value
+        if name in CWD_CALLS and not args:
+            return Opaque(0)
         if name in SAME_VALUE_CALLS and len(args) == 1:
             if isinstance(args[0], Param):
                 return FOREIGN
@@ -1244,8 +1351,16 @@ class FileScan:
                 return value
             if method in GLOB_METHODS and len(args) == 1:
                 if name in READ_CALLS:
-                    return None  # glob.glob("docs/*.md"): relative to the working directory
+                    # glob.glob("../docs/*.md"): relative to the working directory.
+                    return climbs_to_guarded(args[0].value) if isinstance(args[0], Str) else None
                 base = self.eval(node.func.value, env)
+                if isinstance(base, Str):
+                    # Path("../..").glob("docs/*.md"): from the working directory.
+                    if not isinstance(args[0], Str):
+                        return None
+                    return climbs_to_guarded(posixpath.join(base.value, args[0].value))
+                if base is None and not self.anchored:
+                    return None  # an unknown value in a file with no tree path
                 if not isinstance(base, Rel) or base.open:
                     return append(base, args[0]) if isinstance(args[0], Str) else None
                 if isinstance(args[0], Str):
@@ -1264,7 +1379,7 @@ class FileScan:
         if isinstance(target, Joiner):
             arg = None
             index = target.params.index(target.param)
-            if index < len(node.args):
+            if index < len(args):
                 arg = args[index]
             for kw in node.keywords:
                 if kw.arg == target.param:

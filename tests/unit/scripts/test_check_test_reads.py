@@ -771,6 +771,10 @@ def test_a_relative_string_that_climbs_to_a_guarded_root_is_reported(tmp_path, c
     "def test_x():\n    list(Path('fixtures').glob('*.md'))\n    glob.glob('docs/*.md')\n",
     # Named as data, not read.
     "def test_x():\n    assert '../docs/ci.md' in str(Path('../docs/ci.md'))\n",
+    # A file with no __file__: an unknown value that is not the working
+    # directory (an object's attribute, the environment) is no base there.
+    "def test_x(make):\n    resumed = make()\n    (resumed.work / 'notes.md').read_text()\n"
+    "    (Path(os.environ['X']) / 'README.md').read_text()\n    open('../x.txt').read()\n",
 ])
 def test_a_relative_string_that_does_not_climb_to_a_guarded_root_is_no_read(tmp_path, capsys, body):
     code, lines, out = _reported(tmp_path, capsys, CWD_HEAD + "\n" + body)
