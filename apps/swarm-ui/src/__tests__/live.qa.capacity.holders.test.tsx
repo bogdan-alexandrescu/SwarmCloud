@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HoldersBoard } from '../api'
 import type { Result } from '../fetch'
 import type { LeasePage, LeaseRow, Pool } from '../types'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({ loadHolders: vi.fn() }))
 vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), ...api }))
@@ -84,9 +85,8 @@ function board(): HoldersBoard {
 }
 
 async function at(poolName: string): Promise<HTMLElement> {
-  window.history.replaceState(null, '', `/capacity/holders?pool=${encodeURIComponent(poolName)}`)
   api.loadHolders.mockResolvedValue(ok(board()))
-  render(<HoldersScreen />)
+  render(<RouteHarness path={`/capacity/holders?pool=${encodeURIComponent(poolName)}`}><HoldersScreen /></RouteHarness>)
   return (await screen.findByText('Every holder', undefined, WAIT)).closest('section')!
 }
 
@@ -127,8 +127,7 @@ describe('CAP-6: a filtered table counts what it draws', () => {
     await waitFor(() => expect(table.querySelectorAll('tbody tr:not(.hold-empty)')).toHaveLength(2), WAIT)
     expect(table.querySelector('.ctl-toolbar .ctl-card-note')!.textContent).toMatch(/^2 of 3 rows/)
     cleanup()
-    window.history.replaceState(null, '', '/capacity/holders')
-    render(<HoldersScreen />)
+    render(<RouteHarness path="/capacity/holders"><HoldersScreen /></RouteHarness>)
     const all = (await screen.findByText('Every holder', undefined, WAIT)).closest('section')!
     expect(all.querySelector('.ctl-toolbar .ctl-card-note')!.textContent).toMatch(/^3 rows/)
   })

@@ -23,7 +23,7 @@
 // G5-20 fails; sort Pool limits by name -- G5-22 fails; put back any of the
 // G5-23 words -- its case fails.
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AccountsBoard, HoldersBoard, RuntimeTopology } from '../api'
@@ -44,6 +44,7 @@ import type {
 } from '../types'
 import type { CascadeEnv } from './cssgate'
 import { painted } from './marks'
+import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadCapacity: vi.fn(),
@@ -284,9 +285,13 @@ async function limits(): Promise<void> {
   await waitFor(() => expect(document.getElementById('limit-global')).not.toBeNull(), WAIT)
 }
 
-async function holdersScreen(): Promise<HTMLElement> {
+async function holdersScreen(path = '/capacity/holders', history?: FakeHistory): Promise<HTMLElement> {
   api.loadHolders.mockResolvedValue(ok(holders()))
-  render(<HoldersScreen />)
+  render(
+    <RouteHarness path={path} history={history}>
+      <HoldersScreen />
+    </RouteHarness>,
+  )
   await screen.findByText('Every holder', undefined, WAIT)
   return screen.getByText('Every holder').closest('section')!
 }
@@ -297,9 +302,13 @@ async function quotaScreen(): Promise<void> {
   await screen.findAllByRole('rowheader', { name: 'eng' }, WAIT)
 }
 
-async function accountsScreen(accounts: Account[]): Promise<void> {
+async function accountsScreen(accounts: Account[], path = '/capacity/llm-providers/plans', history?: FakeHistory): Promise<void> {
   api.loadAccountsBoard.mockResolvedValue(ok(accountsBoard(accounts)))
-  render(<AccountsScreen />)
+  render(
+    <RouteHarness path={path} history={history}>
+      <AccountsScreen />
+    </RouteHarness>,
+  )
   await screen.findByText('Subscription accounts', { selector: 'h2' }, WAIT)
 }
 
@@ -494,23 +503,23 @@ describe('G5-23: format and wording', () => {
   })
 
   it('puts the chosen account in the address, and opens the account the address names', async () => {
-    await accountsScreen([account('eng:a', 'alpha'), account('eng:b', 'bravo')])
+    const h = fakeHistory('/capacity/llm-providers/plans')
+    await accountsScreen([account('eng:a', 'alpha'), account('eng:b', 'bravo')], '/capacity/llm-providers/plans', h)
     fireEvent.click(listItem('bravo').querySelector('.acct-open')!)
-    expect(window.location.hash).toBe('#capacity/llm-providers/plans?account=eng%3Ab')
-    document.body.innerHTML = ''
-    window.history.replaceState(null, '', '/capacity/accounts?account=eng%3Ab')
-    await accountsScreen([account('eng:a', 'alpha'), account('eng:b', 'bravo')])
+    expect(h.entries[h.index]).toBe('/capacity/llm-providers/plans?account=eng%3Ab')
+    cleanup()
+    await accountsScreen([account('eng:a', 'alpha'), account('eng:b', 'bravo')], '/capacity/llm-providers/plans?account=eng%3Ab')
     expect(listItem('bravo').classList.contains('is-chosen')).toBe(true)
     expect(listItem('alpha').classList.contains('is-chosen')).toBe(false)
   })
 
   it('puts the Holders tenant chip in the address, and filters by the tenant it names', async () => {
-    let section = await holdersScreen()
+    const h = fakeHistory('/capacity/holders')
+    let section = await holdersScreen('/capacity/holders', h)
     fireEvent.click(within(section.querySelector<HTMLElement>('.hold-tenants')!).getByRole('button', { name: 'research' }))
-    expect(window.location.hash).toBe('#capacity/holders?tenant=research')
-    document.body.innerHTML = ''
-    window.history.replaceState(null, '', '/capacity/holders?tenant=research')
-    section = await holdersScreen()
+    expect(h.entries[h.index]).toBe('/capacity/holders?tenant=research')
+    cleanup()
+    section = await holdersScreen('/capacity/holders?tenant=research')
     await waitFor(() => expect(section.querySelectorAll('tbody tr')).toHaveLength(1), WAIT)
     expect(section.querySelector('tbody th a')!.getAttribute('title')).toBe('task_7e07e56d173200026f2c')
   })
@@ -532,7 +541,7 @@ describe('G5-23: format and wording', () => {
     const th = document.querySelector('.cap-families tbody th[title="runner:alpha"]')!
     const name = th.querySelector('a')!.getAttribute('href')
     const held = [...th.closest('tr')!.querySelectorAll('td.cap-links a')].map((a) => a.getAttribute('href'))
-    expect(name).toBe(`#capacity/pools?pool=${encodeURIComponent('runner:alpha')}`)
+    expect(name).toBe(`/capacity/pools?pool=${encodeURIComponent('runner:alpha')}`)
     expect(held).not.toContain(name)
   })
 
