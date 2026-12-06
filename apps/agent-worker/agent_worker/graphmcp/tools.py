@@ -1434,7 +1434,10 @@ def tool_lookup(snap: Snapshot, args: dict) -> Computed:
     indexed = snap.file(path) is not None
     symbols = [s for s in snap.symbols_in(path) if s.get("kind") != "local"] if indexed else []
     if op == "outline":
-        rows = [_symbol_row(snap, str(s["id"])) for s in symbols]
+        # The file's code symbols with their ranges, nothing else: an HTTP
+        # route is an index record on its handler's decorator line (no range
+        # of its own, a name with spaces); `def` and `callers` still reach it.
+        rows = [_symbol_row(snap, str(s["id"])) for s in symbols if s.get("kind") != "route"]
         return Computed(head, sorted(rows, key=_lookup_key))
     # section: the one symbol `name` names in the file, or (no name) whether
     # the file is indexed; the command reads the lines from the checkout.

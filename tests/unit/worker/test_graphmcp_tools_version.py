@@ -32,6 +32,8 @@ FINGERPRINTS = {
     "1": "6e49f1dcd02131125fcac182ae7ecbd1dfa1b0317a325fdaaf0b36b99141875d",
     #: SKILL-ON-DEMAND: `slice`, and an ambiguous name's best match.
     "2": "31f36ea32a94b3f95ffccb28b6575d597f0613228e95e49272624d3831905c86",
+    #: The terse lookup command's handler, `lookup` (graph_shape `terse`).
+    "3": "ae02b20621fbb3fad3c6517e107b7daed8a26cc5c38e77ba50bd0a837b078297",
 }
 
 HANDLE = f"{APP}#handle"

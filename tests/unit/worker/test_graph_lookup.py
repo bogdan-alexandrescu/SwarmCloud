@@ -131,8 +131,10 @@ def test_every_subcommand_prints_the_snapshot_first_and_the_cut_line_last(
     rows = _rows(text)
     assert rows, text
     assert _sorted(rows), text
-    # Plain text: no JSON anywhere.
-    assert "{" not in text
+    # Plain text: no JSON anywhere (a route like `/users/{user_id}` is a name,
+    # so no line may parse as, or open, a JSON object or list).
+    for line in lines:
+        assert not line.lstrip().startswith(("{", "[", '"')), line
 
 
 def test_def_prints_the_definition_with_its_range_and_signature(staged):
