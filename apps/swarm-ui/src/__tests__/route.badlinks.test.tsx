@@ -64,6 +64,40 @@ function fake(prefix: string): string {
   return prefix + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+/**
+ * The modules the test worker is still evaluating: what vitest's own
+ * `vi.dynamicImportSettled()` waits on (a cache entry with a promise and not
+ * yet evaluated). Read off the worker's module cache, as that call does.
+ */
+function importsInFlight(): string[] {
+  const worker = (globalThis as { __vitest_worker__?: { moduleCache?: Map<string, { promise?: unknown; evaluated?: boolean }> } }).__vitest_worker__
+  if (worker?.moduleCache === undefined) throw new Error('importsInFlight: no vitest worker module cache to read')
+  return [...worker.moduleCache.entries()].filter(([, m]) => m.promise !== undefined && m.evaluated !== true).map(([id]) => id)
+}
+
+// THE PREVIOUS CASE'S SCREEN CHUNK SETTLES BEFORE THE GRAPH IS RESET. Each case
+// ends once its notice shows, which sits ABOVE the screen's Suspense, so the
+// screen's lazy chunk (`lazy(() => import('./Runs'))` and the rest) is usually
+// still importing when the next case starts. `vi.resetModules()` does not drop
+// that import: it clears every cache entry IN PLACE (promise, exports, imports,
+// importers), and the old import goes on writing fresh promises into the same
+// entries while the next case's `import('../App')` does too. Both graphs walk
+// the same import cycles (api.ts > stepviews > dag > wfreview > workflowlist
+// and back; AgentDetail with ArtifactViewer and the rest) in from different
+// modules, and vite-node's cycle check sees only ITS OWN chain's callstack, so
+// each chain awaited a module the other was evaluating and the App import
+// never resolved: 'Test timed out in 30000ms' with no render at all. Which
+// case it hit was timing: the train hit /runs/%E0 (after the Workflows chunk)
+// and /qa-runs/%E0 (after the Approvals chunk); locally it hit
+// /automate/schedules/%E0, /config/repositories/%E0 and the dismiss case
+// (after the Runs chunk). Waiting for the old graph to finish, then asserting
+// nothing is in flight, removes the race; no wait or limit is raised for it.
+async function freshAppGraph(): Promise<void> {
+  await vi.dynamicImportSettled()
+  expect(importsInFlight(), 'a module import from the previous case is still in flight at vi.resetModules()').toEqual([])
+  vi.resetModules()
+}
+
 async function mountApp(path: string, extra: (m: string, url: string) => { status: number; body: unknown } | null = () => null) {
   const calls = serve((m, url) => {
     if (url.includes('/v1/tenants/mine')) return { status: 200, body: [] }
@@ -71,17 +105,21 @@ async function mountApp(path: string, extra: (m: string, url: string) => { statu
     return extra(m, url)
   })
   vi.stubEnv('VITE_LIVE', '1')
-  vi.resetModules()
+  await freshAppGraph()
   const mod = await import('../App')
   probe.ctx = (await import('../routeParam')).RouteParamsContext
   window.history.replaceState(null, '', path)
-  render(
+  const { unmount } = render(
     <ErrorBoundary>
       <mod.App />
     </ErrorBoundary>,
   )
+  mounted.unmount = unmount
   return calls
 }
+
+/** The last mount's unmount, for a case that mounts twice. */
+const mounted: { unmount: () => void } = { unmount: () => {} }
 
 const crashed = () => /The interface crashed/.test(visible(document.body))
 
@@ -91,18 +129,14 @@ function notices(): string[] {
     .filter((t) => /^Ignored |in this link not found\.$/.test(t))
 }
 
-// EVERY CASE LOADS THE WHOLE APP AFRESH (`vi.resetModules()` then `import('../App')`,
-// which api.ts and fetch.ts need) and nearly all of its time is that import: about
-// 0.5-0.9s on an idle machine, several seconds on a merge train's starved runner
-// (the /runs/%E0 and /qa-runs/%E0 cases timed out there on setup.ts' 2s waits,
-// 2026-12-06, though the code decodes both correctly). So waits here are 10s, as
-// config.nav.test.tsx's Admin refusal cases' are, and a case's limit is 60s so the
-// wait runs out first with a named message. No assertion is weakened.
+// EVERY CASE LOADS THE WHOLE APP AFRESH (`freshAppGraph` then `import('../App')`,
+// which api.ts and fetch.ts need): about 0.4-0.9s on an idle machine, more on a
+// merge train's busy runner, so waits here are 10s, as config.nav.test.tsx's
+// Admin refusal cases' are. The /runs/%E0 and /qa-runs/%E0 timeouts of
+// 2026-12-06 were NOT this: the App import deadlocked (see `freshAppGraph`).
 const SLOW_LOAD_WAIT = 10_000
-const SLOW_LOAD_CASE = 60_000
 beforeAll(() => {
   configure({ asyncUtilTimeout: SLOW_LOAD_WAIT })
-  vi.setConfig({ testTimeout: SLOW_LOAD_CASE })
   return () => {
     configure({ asyncUtilTimeout: 2000 })
   }
@@ -132,6 +166,22 @@ describe('a malformed escape in an id segment opens the list with one notice', (
     expect(crashed()).toBe(false)
     expect(window.location.pathname.startsWith(landed)).toBe(true)
     expect(window.location.href).not.toContain('%E0')
+  })
+})
+
+describe('a case resets the App graph only once the previous graph has settled', () => {
+  // The 2026-12-06 train's pair, back to back in one case: the Runs screen's
+  // lazy chunk is still importing when /runs/%E0's notice shows, and the next
+  // App import, raced against it, deadlocked. Settled first, it resolves.
+  it('/runs/%E0 then /qa-runs/%E0: nothing in flight at the reset, and each shows its one notice', async () => {
+    await mountApp('/runs/%E0')
+    await waitFor(() => expect(notices()).toEqual(['Run in this link not found.']))
+    mounted.unmount()
+    await mountApp('/qa-runs/%E0')
+    await waitFor(() => expect(notices()).toEqual(['QA run in this link not found.']))
+    expect(window.location.pathname).toBe('/config/repositories')
+    await freshAppGraph()
+    expect(importsInFlight()).toEqual([])
   })
 })
 
