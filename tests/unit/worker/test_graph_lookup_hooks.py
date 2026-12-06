@@ -106,6 +106,13 @@ def _read(path: Path, **extra: Any) -> dict:
     return {"tool_name": "Read", "tool_input": {"file_path": str(path), **extra}}
 
 
+def _counts(state: Path) -> dict[str, int]:
+    """The step's counts; the hooks are on, so the state file exists."""
+    counts = lookup_hooks.counts(state)
+    assert counts is not None
+    return counts
+
+
 def _body(text: str) -> str:
     """The attachment without its data frame (first and last line)."""
     lines = text.rstrip("\n").split("\n")
@@ -178,7 +185,7 @@ def test_nothing_is_attached_for_a_regex_a_phrase_an_unknown_or_an_ambiguous_nam
 def test_unknown_and_ambiguous_names_are_counted_as_skipped(state):
     lookup_hooks.respond(state, _grep("zeta_unknown_name"))
     lookup_hooks.respond(state, _grep("render_row"))
-    counts = lookup_hooks.counts(state)
+    counts = _counts(state)
     assert counts["skipped_unknown"] == 1 and counts["skipped_ambiguous"] == 1
     assert counts[SEARCH] == 0
 
@@ -187,7 +194,7 @@ def test_one_attachment_per_name_a_step(state):
     assert lookup_hooks.respond(state, _grep("load_user")) is not None
     assert lookup_hooks.respond(state, _bash("grep -rn load_user .")) is None
     assert lookup_hooks.respond(state, _grep("normalise_row_value")) is None  # unknown
-    assert lookup_hooks.counts(state)[SEARCH] == 1
+    assert _counts(state)[SEARCH] == 1
 
 
 # --------------------------------------------------------------------------
@@ -234,7 +241,7 @@ def test_the_read_hook_attaches_only_above_the_threshold_for_a_whole_indexed_fil
 def test_one_attachment_per_file_a_step(state, checkout):
     assert lookup_hooks.respond(state, _read(checkout / "src/pkg/big.py")) is not None
     assert lookup_hooks.respond(state, _read(checkout / "src/pkg/big.py")) is None
-    assert lookup_hooks.counts(state)[READ] == 1
+    assert _counts(state)[READ] == 1
 
 
 # --------------------------------------------------------------------------
@@ -253,7 +260,7 @@ def test_an_answer_slower_than_the_time_limit_attaches_nothing(state, monkeypatc
     started = time.monotonic()
     assert lookup_hooks.respond(state, _grep("load_user"), seconds=0.3) is None
     assert time.monotonic() - started < 0.6
-    assert lookup_hooks.counts(state)["skipped_time"] == 1
+    assert _counts(state)["skipped_time"] == 1
 
 
 def test_at_most_twenty_attachments_a_step_then_silent(state):
@@ -262,7 +269,7 @@ def test_at_most_twenty_attachments_a_step_then_silent(state):
         assert lookup_hooks.respond(state, _grep(f"caller_{i:02d}")) is not None, i
     assert lookup_hooks.respond(state, _grep("caller_25")) is None
     assert lookup_hooks.respond(state, _grep("load_user")) is None
-    counts = lookup_hooks.counts(state)
+    counts = _counts(state)
     assert counts[SEARCH] == 20 and counts["skipped_cap"] == 2
 
 
@@ -281,7 +288,7 @@ def test_the_cap_spans_the_attempts_earlier_runner_processes(tmp_path, state):
                                         earlier_attachments=19)
     assert lookup_hooks.respond(state, _grep("load_user")) is not None
     assert lookup_hooks.respond(state, _grep("shared_helper")) is None
-    assert lookup_hooks.counts(state)["skipped_cap"] == 1
+    assert _counts(state)["skipped_cap"] == 1
 
 
 def test_nothing_is_attached_when_the_steps_delivery_failed(tmp_path, checkout):
@@ -290,7 +297,7 @@ def test_nothing_is_attached_when_the_steps_delivery_failed(tmp_path, checkout):
     state = directory / lookup_hooks.STATE_NAME
     assert lookup_hooks.respond(state, _grep("load_user")) is None
     assert lookup_hooks.respond(state, _read(checkout / "src/pkg/big.py")) is None
-    assert lookup_hooks.counts(state)["skipped_unavailable"] >= 1
+    assert _counts(state)["skipped_unavailable"] >= 1
     (directory / lookup.DELIVERY_NAME).write_text(json.dumps(
         {"snapshot": str(tmp_path / "no-such-snapshot"), "workdir": str(checkout)}))
     assert lookup_hooks.respond(state, _grep("normalise")) is None
