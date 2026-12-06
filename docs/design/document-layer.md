@@ -397,10 +397,21 @@ base. It follows the shape of the `context` block.
 |---|---|---|
 | Markdown files read | 5,000 | about 18 times this repository's 282 |
 | sections | 50,000 | about 8 times this repository's 6,126 headings |
-| edges | 300,000 | the extractor's own `MAX_EDGES` is 500,000 for code. A doc set bigger than that is sectioned in full, and its edges are cut by the drop order below. |
+| edges | 100,000 | at about 150 bytes a row and two keyings (`doc_edges`, `doc_out`) that is about 30 MB raw, so the edge cap alone fits the layer cap; the extractor's own `MAX_EDGES` is 500,000 for code. A doc set bigger than that is sectioned in full, and its edges are cut lowest confidence first. |
 | one file | 4 MiB | see "What a document node is" |
 | lead | 200 characters | matches `contextpack/render.py::_FIELD_CHARS`, the pack's field clip |
 | layer raw bytes | 32 MiB | about 6 times this repository's estimate (see "Cost") |
+| one shard, raw | 1 MiB | `doc_edges` and `doc_out` are keyed by directory, so one hot directory (or the repository root) is one shard a reader decodes whole |
+
+**Which bound wins.** The row caps do not add up to the byte cap: 50,000
+sections at about 800 bytes are about 40 MB on their own. The 32 MiB layer cap is
+the one that binds, and it is enforced in the order given below: heuristic edges,
+then all edges, then sections. The per-shard cap is applied first. A shard over
+1 MiB keeps its rows in stored order (sections by path then line; edges by
+confidence, highest first, then by the stored order) and drops the rest, and the
+drop is named in `markdown.truncated` as `markdown:shard:<layer>/<key>` with the
+row count lost. A shard is never split, because a reader finds it by the key and
+a second blob would be a second lookup.
 
 Every cut is named in `markdown.truncated`, as the existing layers name theirs,
 so a truncated layer says so and is never padded. Under the 256 MiB commit
@@ -484,6 +495,16 @@ subcommands to it, not a command of its own:
   "left out: lines 287-433 (4 subsections: Where it lives, ...), 1
   credential-shaped line withheld, 3 ambiguous names not linked". With
   `--subtree`, it prints the subtree instead.
+  * **How much it prints.** Every lookup answer is cut to 4 KiB, the same as
+    `ANSWER_CAP`, whatever the subcommand: `section` (with or without
+    `--subtree`), docs-for, doc-links, doc-search and overview. A section or
+    subtree over the cap prints its first lines that fit, then one line saying
+    "left out: lines X-Y" and the `--from-line X` that continues it; docs-for,
+    doc-links and doc-search print rows up to the cap, then the count left and
+    a `--cursor` that continues them. The ambiguous-name list stays at 20, and
+    the broken-link and edge lists printed for a section are capped the same
+    way, at 20 each, with the count left out. No subcommand prints a whole
+    file.
   * **How the heading is matched.** Exactly first, then by unique prefix. An
     ambiguous heading lists the candidates' ids and line ranges, and prints
     none of them.
