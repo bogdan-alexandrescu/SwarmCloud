@@ -36,7 +36,9 @@ COMPARE = REPO / "scripts" / "lib" / "pyright_baseline.py"
 # Lowered to 1,354 on 2026-11-26, when the baseline was regenerated against the
 # main merged since: 26 more errors than allowed, 36 fixed, 8 left baselined
 # (wire_types.py's runtime-built enums and "optional, never null" defaults).
-BASELINE_CEILING = 1354
+# Lowered to 1,347 on 2026-11-27, when the baseline was regenerated again to
+# the total it holds, so the ceiling equals the baseline.
+BASELINE_CEILING = 1347
 
 _spec = importlib.util.spec_from_file_location("pyright_baseline", COMPARE)
 assert _spec and _spec.loader
