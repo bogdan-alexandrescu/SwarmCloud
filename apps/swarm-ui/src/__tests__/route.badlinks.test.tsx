@@ -1,0 +1,242 @@
+// BAD LINKS OPEN A PAGE, NOT THE ERROR BOUNDARY (issue 520, epic 529).
+//
+// WHAT EACH CASE HOLDS, mounting the whole App at the address:
+//   * a malformed percent escape in an id segment (`/workflows/%E0`) opens the
+//     list that id would have opened, with one notice '<Thing> in this link
+//     not found.' -- where a bare decodeURIComponent threw inside
+//     `useState(fromLocation)` and drew "The interface crashed";
+//   * a query key the route does not carry is dropped from the bar WITH one
+//     notice 'Ignored x=y', not silently;
+//   * a legacy `#<section>/<bogus>` opens the section's first tab with one
+//     notice;
+//   * the notice goes on the next navigation and on dismissing it;
+//   * `onView(view, { push: true })` adds one Back step that Back undoes, and
+//     `onView(view)` adds none;
+//   * the sign-in and one-time link keys (the setup callback's `code` and
+//     `state`, a secrets link's `t`) never reach the bar, storage or a notice.
+//
+// Stubbed fetch only; no network, no credentials. Holders is replaced by a
+// probe screen that shows the route's view and writes it through App's
+// onView, the way any screen holding `useRouteParam` does.
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useContext, type Context } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { RouteParamsValue } from '../routeParam'
+import { serve, visible } from './repofixture'
+
+// The context App provides, set after each fresh import of App's module graph.
+// The factory itself imports nothing: an `await import` inside it, run while
+// App's graph was still loading, could wait on a module that waited on it.
+const probe = vi.hoisted(() => ({ ctx: null as Context<RouteParamsValue | null> | null }))
+
+vi.mock('../Holders', () => ({
+  HoldersScreen: function HoldersScreen() {
+    const ctx = useContext(probe.ctx!)
+    return (
+      <div>
+        <p data-testid="probe-view">{`view=${ctx?.view ?? 'none'}`}</p>
+        <button type="button" onClick={() => ctx?.onView('pool=pushed', { push: true })}>push view</button>
+        <button type="button" onClick={() => ctx?.onView('pool=replaced', { push: false })}>replace view</button>
+      </div>
+    )
+  },
+}))
+
+const { ErrorBoundary } = await import('../ErrorBoundary')
+
+type Json = Record<string, unknown>
+
+function me(): Json {
+  return {
+    tenant: { tenant_id: 'eng', kind: 'group', display_name: 'eng@example.com' },
+    principal: { email: 'ana.b@example.com', domain: 'example.com', groups: [], is_admin: true },
+    environment: 'dev',
+    environment_declared: true,
+  }
+}
+
+/** A fake one-time value, built at runtime: never a literal. */
+function fake(prefix: string): string {
+  const bytes = new Uint8Array(12)
+  crypto.getRandomValues(bytes)
+  return prefix + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function mountApp(path: string, extra: (m: string, url: string) => { status: number; body: unknown } | null = () => null) {
+  const calls = serve((m, url) => {
+    if (url.includes('/v1/tenants/mine')) return { status: 200, body: [] }
+    if (url.includes('/v1/tenants/me')) return { status: 200, body: me() }
+    return extra(m, url)
+  })
+  vi.stubEnv('VITE_LIVE', '1')
+  vi.resetModules()
+  const mod = await import('../App')
+  probe.ctx = (await import('../routeParam')).RouteParamsContext
+  window.history.replaceState(null, '', path)
+  render(
+    <ErrorBoundary>
+      <mod.App />
+    </ErrorBoundary>,
+  )
+  return calls
+}
+
+const crashed = () => /The interface crashed/.test(visible(document.body))
+
+function notices(): string[] {
+  return Array.from(document.querySelectorAll('[role="status"]'))
+    .map((el) => visible(el))
+    .filter((t) => /^Ignored |in this link not found\.$/.test(t))
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  localStorage.clear()
+  sessionStorage.clear()
+  window.history.replaceState(null, '', '/')
+})
+
+describe('a malformed escape in an id segment opens the list with one notice', () => {
+  const CASES: Array<[string, string, string]> = [
+    ['/agents/live/%E0', 'Agent in this link not found.', '/agents'],
+    ['/workflows/%E0', 'Workflow in this link not found.', '/workflows'],
+    ['/runs/%E0', 'Run in this link not found.', '/runs'],
+    ['/automate/schedules/%E0', 'Schedule in this link not found.', '/automate/schedules'],
+    ['/automate/approvals/%E0', 'Approval in this link not found.', '/automate/approvals'],
+    ['/qa-runs/%E0', 'QA run in this link not found.', '/config/repositories'],
+    ['/config/repositories/%E0', 'Repository in this link not found.', '/config/repositories'],
+    ['/#work/%E0', 'Agent in this link not found.', '/agents'],
+  ]
+  it.each(CASES)('%s', async (path, words, landed) => {
+    await mountApp(path)
+    await waitFor(() => expect(notices()).toEqual([words]))
+    expect(crashed()).toBe(false)
+    expect(window.location.pathname.startsWith(landed)).toBe(true)
+    expect(window.location.href).not.toContain('%E0')
+  })
+})
+
+describe('a key the route does not carry', () => {
+  it('/capacity/holders?pool=x&bogus=1 keeps pool=x in the bar and says Ignored bogus=1', async () => {
+    await mountApp('/capacity/holders?pool=x&bogus=1')
+    await waitFor(() => expect(notices()).toEqual(['Ignored bogus=1']))
+    expect(window.location.pathname + window.location.search).toBe('/capacity/holders?pool=x')
+    expect(await screen.findByText('view=pool=x')).toBeTruthy()
+  })
+
+  it('/capacity/runtimes?bogus=1, a tab that registers no key, says Ignored bogus=1 too', async () => {
+    await mountApp('/capacity/runtimes?bogus=1')
+    await waitFor(() => expect(notices()).toEqual(['Ignored bogus=1']))
+    expect(window.location.pathname + window.location.search).toBe('/capacity/runtimes')
+    expect(crashed()).toBe(false)
+  })
+
+  it('a route carrying every key it was given shows no notice', async () => {
+    await mountApp('/capacity/holders?pool=x&tenant=eng')
+    await screen.findByText('view=pool=x&tenant=eng')
+    expect(notices()).toEqual([])
+  })
+})
+
+describe('a legacy #<section>/<bogus>', () => {
+  it('#capacity/nonsense opens Capacity\'s first tab with one notice', async () => {
+    await mountApp('/#capacity/nonsense')
+    await waitFor(() => expect(notices()).toEqual(['Page in this link not found.']))
+    expect(window.location.pathname).toBe('/capacity/pools')
+    expect(crashed()).toBe(false)
+  })
+})
+
+describe('the notice\'s life', () => {
+  it('goes on the next navigation (a link click, then Back)', async () => {
+    await mountApp('/workflows/%E0')
+    await waitFor(() => expect(notices()).toEqual(['Workflow in this link not found.']))
+    const a = document.createElement('a')
+    a.setAttribute('href', '/runs')
+    a.textContent = 'to runs'
+    document.body.appendChild(a)
+    fireEvent.click(a)
+    a.remove()
+    await waitFor(() => expect(window.location.pathname).toBe('/runs'))
+    expect(notices()).toEqual([])
+    // Back to the bar the bad link was rewritten to: popstate reads it afresh, with no notice.
+    await act(async () => {
+      window.history.back()
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    await waitFor(() => expect(window.location.pathname).toBe('/workflows'))
+    expect(notices()).toEqual([])
+  })
+
+  it('goes when it is dismissed', async () => {
+    await mountApp('/runs/%E0')
+    await waitFor(() => expect(notices()).toEqual(['Run in this link not found.']))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(notices()).toEqual([]))
+  })
+})
+
+describe('onView', () => {
+  it('with push adds one history entry, and Back restores the previous view', async () => {
+    // An earlier case's Back left a forward entry, which a push would drop
+    // rather than add to: one push first puts the bar at the end of history.
+    window.history.pushState(null, '', '/')
+    await mountApp('/capacity/holders?pool=x')
+    await screen.findByText('view=pool=x')
+    const before = window.history.length
+    fireEvent.click(screen.getByRole('button', { name: 'push view' }))
+    await screen.findByText('view=pool=pushed')
+    expect(window.history).toHaveLength(before + 1)
+    expect(window.location.search).toBe('?pool=pushed')
+    await act(async () => {
+      window.history.back()
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    await screen.findByText('view=pool=x')
+    expect(window.location.search).toBe('?pool=x')
+  })
+
+  it('without push adds none', async () => {
+    await mountApp('/capacity/holders?pool=x')
+    await screen.findByText('view=pool=x')
+    const before = window.history.length
+    fireEvent.click(screen.getByRole('button', { name: 'replace view' }))
+    await screen.findByText('view=pool=replaced')
+    await waitFor(() => expect(window.location.search).toBe('?pool=replaced'))
+    expect(window.history).toHaveLength(before)
+  })
+})
+
+describe('sign-in and one-time link keys stay outside the helper', () => {
+  const stored = () => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })
+
+  it('the setup callback\'s code and state leave the bar, reach the page, and are never in storage or a notice', async () => {
+    const code = fake('c')
+    const state = fake('s')
+    const calls = await mountApp(`/admin/setup/github-app/callback?code=${code}&state=${state}`, (m, url) =>
+      m === 'POST' && url === '/v1/admin/setup/github-app/conversion' ? { status: 200, body: { id: 4242, slug: 'swarmcloud-example' } } : null,
+    )
+    expect(await screen.findByText('GitHub App created')).toBeTruthy()
+    expect(calls.filter((c) => c.url === '/v1/admin/setup/github-app/conversion')[0]?.body).toEqual({ code, state })
+    expect(window.location.pathname).toBe('/admin/setup/github-app/callback')
+    expect(window.location.search).toBe('')
+    expect(notices()).toEqual([])
+    expect(visible(document.body)).not.toContain(code)
+    expect(visible(document.body)).not.toContain(state)
+    expect(stored()).not.toContain(code)
+    expect(stored()).not.toContain(state)
+  })
+
+  it('a one-time secrets link\'s t is in neither the bar, storage nor a notice', async () => {
+    const t = fake('t')
+    await mountApp(`/config/secrets?scope=workspace&runner_key=anthropic&t=${t}`)
+    await waitFor(() => expect(window.location.pathname).toBe('/config/secrets'))
+    await waitFor(() => expect(window.location.search).toBe('?scope=workspace&runner_key=anthropic'))
+    expect(window.location.href).not.toContain(t)
+    expect(notices()).toEqual([])
+    expect(stored()).not.toContain(t)
+    expect(document.documentElement.outerHTML).not.toContain(t)
+  })
+})
