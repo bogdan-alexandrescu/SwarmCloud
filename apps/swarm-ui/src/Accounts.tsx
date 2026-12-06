@@ -19,7 +19,8 @@ import { accountName } from './accountName'
 import { agentName } from './agentlist'
 import { errorHeading, read, route, write, type ApiError, type Result } from './fetch'
 import type { TopicId } from './help'
-import { ACCOUNTS_POLL_MS, capacityPoll, paneHref, useLinkedParam, usePhoneTables } from './capacityPoll'
+import { ACCOUNTS_POLL_MS, capacityPoll, paneHref, usePhoneTables } from './capacityPoll'
+import { useRouteParam } from './routeParam'
 import { HelpCard } from './HelpCard'
 import { InfoTip, type Said } from './InfoTip'
 import { Mark } from './primitives'
@@ -387,7 +388,11 @@ function Body({
   // THE CHOICE IS IN THE ADDRESS TOO (QA G5-23): `?account=<id>`, so a chosen
   // account can be linked to and a reload reopens it. The address wins over
   // the held choice, which is what a followed link means.
-  const linked = useLinkedParam('account')
+  // Read and written through the route helper (issue 520): opening an account
+  // pushes one entry through App's `onView`, which fires no `popstate`, so the
+  // shell's scroll restore never runs over a phone's chosen account (visual
+  // QA V158, 2026-10-16), and Back returns to the list.
+  const [linked, writeAccount] = useRouteParam<string | null>('account', { fallback: null, history: 'push' })
   // TABLE OR TIMELINE (archived issue 2222, owner "Table default, remembered"): the address
   // wins (`?view=timeline`, a followed link), then this browser's last
   // choice, then Table. Choosing writes both, and an account chosen after
@@ -395,7 +400,8 @@ function Body({
   // address's: a Timeline restored from this browser's memory under a bare
   // address (arriving from the sidebar) still writes `?view=timeline`, so the
   // link the reader copies opens what they see.
-  const linkedView = useLinkedParam('view')
+  const [linkedView, pushView] = useRouteParam<string | null>('view', { fallback: null, history: 'push' })
+  const [, replaceView] = useRouteParam<string | null>('view', { fallback: null, history: 'replace' })
   const [storedView, setStoredView] = useState<string | null>(() => {
     try {
       return safeStorage()?.getItem(VIEW_KEY) ?? null
@@ -412,7 +418,7 @@ function Body({
       /* Storage blocked: the address still carries the choice. */
     }
     setStoredView(v)
-    if (typeof window !== 'undefined') followHash(viewHref(v))
+    pushView(v)
   }
   // A TIMELINE RESTORED FROM THIS BROWSER'S MEMORY IS WRITTEN TO THE ADDRESS
   // (the review's minor, ACCOUNTS-TIMELINE-MERGE): arriving from the sidebar
@@ -421,13 +427,22 @@ function Body({
   // it is the same visit, and Back must not land on the bare address first.
   // A Table address stays bare, as it always was.
   useEffect(() => {
-    if (typeof window === 'undefined' || linkedView !== null || pageView !== 'timeline') return
-    replaceHash(paneHref('capacity/llm-providers/plans', { account: linked, view: 'timeline' }))
-  }, [linkedView, pageView, linked])
+    if (linkedView !== null || pageView !== 'timeline') return
+    replaceView('timeline')
+  }, [linkedView, pageView, replaceView])
+  // The view rides along untouched: a Timeline restored above is already in
+  // the route this write starts from.
   const choose = (id: string | null) => {
     patch((p) => ({ ...p, chosen: id, adding: p.signin.kind === 'idle' ? false : p.adding }))
-    if (typeof window !== 'undefined') followHash(paneHref('capacity/llm-providers/plans', { account: id, view: pageView === 'timeline' ? pageView : linkedView }))
+    writeAccount(id)
   }
+  // BACK RETURNS TO THE LIST: the route losing its `?account=` (Back over the
+  // entry an opening pushed) closes the account the choice opened.
+  const wasLinked = useRef(linked)
+  useEffect(() => {
+    if (wasLinked.current !== null && linked === null) patch((p) => (p.chosen === null ? p : { ...p, chosen: null }))
+    wasLinked.current = linked
+  }, [linked, patch])
   const view = linked !== null ? { ...ui, chosen: linked } : ui
   // THE ANSWER FIRST (archived issue 2222, proposal A): can the pool take another agent,
   // and if not, when. Re-read with the board, so the two agree.
@@ -671,28 +686,6 @@ function Broken({
 // ---------------------------------------------------------------------------
 // The list and the chosen account, side by side (capacity.html A1)
 // ---------------------------------------------------------------------------
-
-/**
- * THE ADDRESS FOLLOWS A CHOICE WITHOUT CLAIMING TO BE BACK OR FORWARD (visual
- * QA V158, 2026-10-16). Assigning `location.hash` fires `popstate` as well as
- * `hashchange`, and the shell reads a `popstate` as a history traversal and
- * puts the page back at the scroll it last recorded for the address -- for
- * three seconds, over the scroll that brings a phone's chosen account into
- * view. A pushed entry plus the `hashchange` the router follows is the same
- * navigation (Back still returns to the list) without the restore.
- */
-function followHash(hash: string): void {
-  const oldURL = window.location.href
-  window.history.pushState(window.history.state, '', hash)
-  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: window.location.href }))
-}
-
-/** `followHash`, rewriting this entry rather than adding one: the address catching up with what is drawn. */
-function replaceHash(hash: string): void {
-  const oldURL = window.location.href
-  window.history.replaceState(window.history.state, '', hash)
-  window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: window.location.href }))
-}
 
 function Pool({
   board,

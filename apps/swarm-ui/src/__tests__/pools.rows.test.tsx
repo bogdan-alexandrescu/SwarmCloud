@@ -11,11 +11,11 @@
 //     family draws the rest in the one order every pool list shares since
 //     QA G5-22 (this tenant's own, then name) -- no longer by use.
 //   * `N holders` LINKS TO HOLDERS FILTERED TO THAT POOL
-//     (`#capacity/holders?pool=<name>`), and `limit` to that pool's Pool
-//     limits row (`#admin/limits?pool=<name>`), which archived issue 134 already lands on.
+//     (`/capacity/holders?pool=<name>`), and `limit` to that pool's Pool
+//     limits row (`/admin/limits?pool=<name>`), which archived issue 134 already lands on.
 //     The pool name is its own row's address since QA G5-23, so the two
 //     links no longer go to one place.
-//   * A ROW A LINK NAMED (`#capacity/pools?pool=<name>`, from Provider quota)
+//   * A ROW A LINK NAMED (`/capacity/pools?pool=<name>`, from Provider quota)
 //     is outlined, the way Pool limits outlines its linked row.
 //
 // BREAK IT: leave a full pool in its family -- `runner:zeta` (full) is not
@@ -27,6 +27,7 @@ import { render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Result } from '../fetch'
+import { RouteHarness } from './routeharness'
 import type { Capacity, Pool } from '../types'
 import { THEMES, painted } from './marks'
 
@@ -73,9 +74,13 @@ function board(): Capacity {
   }
 }
 
-async function renderPools(data: Capacity = board()): Promise<void> {
+async function renderPools(data: Capacity = board(), path = '/capacity/pools'): Promise<void> {
   api.loadCapacity.mockResolvedValue(ok(data))
-  render(<CapacityScreen />)
+  render(
+    <RouteHarness path={path}>
+      <CapacityScreen />
+    </RouteHarness>,
+  )
   await waitFor(() => expect(document.querySelector('.cap-families tbody tr')).not.toBeNull(), WAIT)
 }
 
@@ -132,7 +137,7 @@ describe('a Pools row is one click from its holders and its limit (#125)', () =>
     await renderPools()
     const link = rowOf('runner:zeta').querySelector('th a')
     expect(link, 'the pool name is not a link').not.toBeNull()
-    expect(link!.getAttribute('href')).toBe(`#capacity/pools?pool=${encodeURIComponent('runner:zeta')}`)
+    expect(link!.getAttribute('href')).toBe(`/capacity/pools?pool=${encodeURIComponent('runner:zeta')}`)
   })
 
   it('links limit to that pool\'s Pool limits row', async () => {
@@ -141,18 +146,17 @@ describe('a Pools row is one click from its holders and its limit (#125)', () =>
     const limitOf = () => [...rowOf('runner:zeta').querySelectorAll('td.cap-links a')].find((a) => a.textContent === 'limit')
     await waitFor(() => expect(limitOf()).toBeTruthy(), WAIT)
     const limit = limitOf()
-    expect(limit!.getAttribute('href')).toBe(`#admin/limits?pool=${encodeURIComponent('runner:zeta')}`)
+    expect(limit!.getAttribute('href')).toBe(`/admin/limits?pool=${encodeURIComponent('runner:zeta')}`)
     // `N holders` when the lease read could count them, `holders` when not,
     // `no lease rows` when units are on the counter and no lease names the
     // pool (QA2-FIX-14, capacity-02).
     const links = [...rowOf('runner:zeta').querySelectorAll('td.cap-links a')]
     const holders = links.find((a) => /holders?$|^no lease rows$/.test(a.textContent ?? ''))
-    expect(holders!.getAttribute('href')).toBe(`#capacity/holders?pool=${encodeURIComponent('runner:zeta')}`)
+    expect(holders!.getAttribute('href')).toBe(`/capacity/holders?pool=${encodeURIComponent('runner:zeta')}`)
   })
 
   it('outlines the row a link named, and only that row', async () => {
-    window.history.replaceState(null, '', `/capacity/pools?pool=${encodeURIComponent('runner:beta')}`)
-    await renderPools()
+    await renderPools(board(), `/capacity/pools?pool=${encodeURIComponent('runner:beta')}`)
     await waitFor(() => expect(document.querySelectorAll('.cap-families tr.is-target').length).toBe(1), WAIT)
     expect(document.querySelector('.cap-families tr.is-target th')!.getAttribute('title')).toBe('runner:beta')
   })
