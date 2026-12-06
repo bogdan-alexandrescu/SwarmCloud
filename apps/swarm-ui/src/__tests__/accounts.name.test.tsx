@@ -22,7 +22,7 @@ import type { Result } from '../fetch'
 import type { Account, AccountsPage } from '../types'
 import type { CascadeEnv } from './cssgate'
 import { THEMES, painted } from './marks'
-import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -47,9 +47,8 @@ const { deriveChecks } = await import('../checks')
 
 const WAIT = { timeout: 5000 } as const
 
-/** The route the screen is mounted at (issue 520: the harness, not the address bar), and its history. */
+/** The route the screen is mounted at (issue 520: the harness, not the address bar). */
 let at = '/capacity/llm-providers/plans'
-let hist: FakeHistory = fakeHistory(at)
 
 const WIDE: CascadeEnv = { width: 1440 }
 
@@ -101,7 +100,7 @@ async function mount(accounts: Account[], chosen: string, shown: string): Promis
   at = `/capacity/llm-providers/plans?account=${encodeURIComponent(chosen)}`
   api.loadAccountsBoard.mockResolvedValue(ok(board(accounts)))
   render(
-    <RouteHarness path={at} history={(hist = fakeHistory(at))}>
+    <RouteHarness path={at}>
       <AccountsScreen  />
     </RouteHarness>,
   )

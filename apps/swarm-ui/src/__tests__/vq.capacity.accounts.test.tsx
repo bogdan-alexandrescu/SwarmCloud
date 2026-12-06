@@ -22,7 +22,7 @@ import type { AccountsBoard } from '../api'
 import type { Result } from '../fetch'
 import type { AccountsPage, Task } from '../types'
 import type { PoolAccount } from '../accountsPool'
-import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -40,9 +40,8 @@ const { AccountsScreen, givenAt } = await import('../Accounts')
 
 const WAIT = { timeout: 5000 } as const
 
-/** The route the screen is mounted at (issue 520: the harness, not the address bar), and its history. */
+/** The route the screen is mounted at (issue 520: the harness, not the address bar). */
 let at = '/capacity/llm-providers/plans'
-let hist: FakeHistory = fakeHistory(at)
 
 const H = 3_600_000
 const D = 24 * H
@@ -154,7 +153,7 @@ async function mount(accounts: PoolAccount[], waiting = 0) {
   api.loadAccountsBoard.mockResolvedValue(board(accounts))
   api.loadTasksInState.mockResolvedValue(waiting === 0 ? { status: 'empty', fetchedAt: Date.now() } : parked(waiting))
   const r = render(
-    <RouteHarness path={at} history={(hist = fakeHistory(at))}>
+    <RouteHarness path={at}>
       <AccountsScreen  />
     </RouteHarness>,
   )

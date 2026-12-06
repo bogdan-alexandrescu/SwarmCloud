@@ -24,7 +24,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Result } from '../fetch'
 import type { AccountsBoard } from '../api'
 import type { Account, AccountsPage, Tenant } from '../types'
-import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -41,9 +41,8 @@ const { AccountsScreen, givenAt, stateNeedsReason, unknownTenants } = await impo
 
 const WAIT = { timeout: 5000 } as const
 
-/** The route the screen is mounted at (issue 520: the harness, not the address bar), and its history. */
+/** The route the screen is mounted at (issue 520: the harness, not the address bar). */
 let at = '/capacity/llm-providers/plans'
-let hist: FakeHistory = fakeHistory(at)
 
 
 // THE CONFIRMATION, NOT THE SHEET UNDER IT: the desktop account sheet is a
@@ -96,7 +95,7 @@ function board(accounts: Account[], tenants: Tenant[] | null = [{ tenant_id: 'en
 async function mount(accounts: Account[], tenants?: Tenant[] | null): Promise<void> {
   api.loadAccountsBoard.mockResolvedValue(ok(tenants === undefined ? board(accounts) : board(accounts, tenants)))
   render(
-    <RouteHarness path={at} history={(hist = fakeHistory(at))}>
+    <RouteHarness path={at}>
       <AccountsScreen  />
     </RouteHarness>,
   )

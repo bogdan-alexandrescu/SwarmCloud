@@ -298,8 +298,9 @@ describe('one window’s band', () => {
 async function mount(accounts: PoolAccount[], waiting = 0) {
   api.loadAccountsBoard.mockResolvedValue(board(accounts))
   api.loadTasksInState.mockResolvedValue(waiting === 0 ? { status: 'empty', fetchedAt: Date.now() } : parked(waiting))
+  hist = fakeHistory(at)
   const r = render(
-    <RouteHarness path={at} history={(hist = fakeHistory(at))}>
+    <RouteHarness path={at} history={hist}>
       <AccountsScreen  />
     </RouteHarness>,
   )

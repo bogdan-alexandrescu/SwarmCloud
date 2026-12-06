@@ -141,8 +141,9 @@ function board(accounts: Account[], fixture = false): AccountsBoard {
 
 async function accounts(list: Account[], fixture = false): Promise<void> {
   api.loadAccountsBoard.mockResolvedValue(ok(board(list, fixture)))
+  hist = fakeHistory(at)
   render(
-    <RouteHarness path={at} history={(hist = fakeHistory(at))}>
+    <RouteHarness path={at} history={hist}>
       <AccountsScreen  />
     </RouteHarness>,
   )

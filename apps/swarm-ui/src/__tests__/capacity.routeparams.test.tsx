@@ -12,12 +12,12 @@
 // cases fail. Leave `ui.chosen` set when the address loses `account` -- Back
 // keeps the account open.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AccountsBoard, HoldersBoard } from '../api'
 import type { Result } from '../fetch'
-import type { Account, AccountsPage, LeasePage, LeaseRow } from '../types'
+import type { Account, LeasePage, LeaseRow } from '../types'
 import { RouteHarness, fakeHistory } from './routeharness'
 import { serve } from './repofixture'
 
@@ -32,7 +32,6 @@ const { ErrorBoundary } = await import('../ErrorBoundary')
 const WAIT = { timeout: 5000 } as const
 
 afterEach(() => {
-  cleanup()
   vi.unstubAllEnvs()
   api.loadHolders.mockReset()
   api.loadAccountsBoard.mockReset()
@@ -69,7 +68,7 @@ function lease(n: number, pools: string[], tenant: string): LeaseRow {
     silent_seconds: 30,
     heartbeat_ever: true,
     last_error: null,
-  } as LeaseRow
+  }
 }
 
 function leasePage(): LeasePage {
@@ -89,10 +88,13 @@ function holders(): HoldersBoard {
   return { page: leasePage(), pools: null, poolsDetail: 'not read in this test' }
 }
 
-/** The task ids the Every holder table draws. */
+/** The task ids the Every holder table draws: its rows' task links, titled with the id. */
 function drawn(): string[] {
-  const section = screen.getByText('Every holder').closest('section')!
-  return [...section.querySelectorAll('tbody th a')].map((a) => a.getAttribute('title') ?? '?').sort()
+  return screen
+    .queryAllByRole('link')
+    .map((a) => a.getAttribute('title') ?? '')
+    .filter((t) => t.startsWith('task-'))
+    .sort((a, b) => a.localeCompare(b))
 }
 
 describe('paneHref and poolHref give the real path', () => {
@@ -155,7 +157,7 @@ function account(id: string): Account {
   return {
     account_id: id,
     owner_tenant: 'u-owner',
-    label: id.split(':')[1],
+    label: id.split(':')[1] ?? id,
     provider: 'anthropic',
     state: 'AVAILABLE',
     reason: '',
@@ -167,16 +169,16 @@ function account(id: string): Account {
     unreadable_by: [],
     unreadable_now: [],
     last_assigned_at: null,
-  } as Account
+  }
 }
 
 function accountsBoard(): AccountsBoard {
   return {
-    page: { accounts: [account('u-owner:acct-01'), account('u-owner:acct-02')], tenant_id: 'u-owner', unreadable_documents: [], unreadable_document_count: 0 } as AccountsPage,
+    page: { accounts: [account('u-owner:acct-01'), account('u-owner:acct-02')], tenant_id: 'u-owner', unreadable_documents: [], unreadable_document_count: 0 },
     tenants: [],
     tenantsDetail: null,
     readAt: Date.now(),
-  } as AccountsBoard
+  }
 }
 
 function row(id: string): HTMLButtonElement {
@@ -200,11 +202,11 @@ describe('Accounts opens an account as one history entry', () => {
       fireEvent.click(row('u-owner:acct-01'))
       await waitFor(() => expect(h.entries).toEqual(['/capacity/llm-providers/plans', '/capacity/llm-providers/plans?account=u-owner%3Aacct-01']), WAIT)
       expect(h.index).toBe(1)
-      await waitFor(() => expect(document.querySelector('.acct-pane .acct-detail')).not.toBeNull(), WAIT)
+      await screen.findByRole('region', { name: 'Account acct-01' }, WAIT)
       // V158: the shell reads a popstate as Back and restores its scroll.
       expect(pops).not.toHaveBeenCalled()
       act(() => h.back())
-      await waitFor(() => expect(document.querySelector('.acct-pane .acct-detail')).toBeNull(), WAIT)
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Account acct-01' })).toBeNull(), WAIT)
       expect(h.index).toBe(0)
     } finally {
       window.removeEventListener('popstate', pops)
@@ -259,6 +261,8 @@ describe('mounted in App', () => {
   it('a Pools row\'s holders link lands on /capacity/holders?pool=<name>, filtered', async () => {
     await mountApp('/capacity/pools')
     const link = await waitFor(() => {
+      // A role query over the whole App outruns the wait; the href is the link's address, which is the point.
+      // eslint-disable-next-line testing-library/no-node-access
       const a = document.querySelector<HTMLAnchorElement>('a[href="/capacity/holders?pool=y"]')
       expect(a).not.toBeNull()
       return a!

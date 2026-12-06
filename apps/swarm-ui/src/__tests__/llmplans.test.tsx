@@ -134,8 +134,9 @@ afterEach(() => {
 })
 
 async function openPlans(): Promise<HTMLElement> {
+  hist = fakeHistory(at)
   render(
-    <RouteHarness path={at} history={(hist = fakeHistory(at))}>
+    <RouteHarness path={at} history={hist}>
       <LlmProvidersScreen sub="plans" />
     </RouteHarness>,
   )
@@ -357,8 +358,9 @@ describe('Plans: the cards', () => {
       const accounts = r.data.page.accounts.filter((a) => a.provider === 'openai-api')
       return { ...r, data: { ...r.data, page: { ...r.data.page, accounts } } }
     })
+    hist = fakeHistory(at)
     render(
-      <RouteHarness path={at} history={(hist = fakeHistory(at))}>
+      <RouteHarness path={at} history={hist}>
         <LlmProvidersScreen sub="plans" />
       </RouteHarness>,
     )

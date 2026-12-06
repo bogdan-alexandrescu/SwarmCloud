@@ -23,7 +23,7 @@
 // G5-20 fails; sort Pool limits by name -- G5-22 fails; put back any of the
 // G5-23 words -- its case fails.
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { AccountsBoard, HoldersBoard, RuntimeTopology } from '../api'
@@ -507,7 +507,7 @@ describe('G5-23: format and wording', () => {
     await accountsScreen([account('eng:a', 'alpha'), account('eng:b', 'bravo')], '/capacity/llm-providers/plans', h)
     fireEvent.click(listItem('bravo').querySelector('.acct-open')!)
     expect(h.entries[h.index]).toBe('/capacity/llm-providers/plans?account=eng%3Ab')
-    cleanup()
+    document.body.innerHTML = ''
     await accountsScreen([account('eng:a', 'alpha'), account('eng:b', 'bravo')], '/capacity/llm-providers/plans?account=eng%3Ab')
     expect(listItem('bravo').classList.contains('is-chosen')).toBe(true)
     expect(listItem('alpha').classList.contains('is-chosen')).toBe(false)
@@ -518,7 +518,7 @@ describe('G5-23: format and wording', () => {
     let section = await holdersScreen('/capacity/holders', h)
     fireEvent.click(within(section.querySelector<HTMLElement>('.hold-tenants')!).getByRole('button', { name: 'research' }))
     expect(h.entries[h.index]).toBe('/capacity/holders?tenant=research')
-    cleanup()
+    document.body.innerHTML = ''
     section = await holdersScreen('/capacity/holders?tenant=research')
     await waitFor(() => expect(section.querySelectorAll('tbody tr')).toHaveLength(1), WAIT)
     expect(section.querySelector('tbody th a')!.getAttribute('title')).toBe('task_7e07e56d173200026f2c')
