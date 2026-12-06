@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""List every test that reads docs prose, CI YAML, a root *.md or the Makefile
-(part of issue 71).
+"""List the tests it can see reading docs prose, CI YAML, a root *.md or the
+Makefile (part of issue 71).
 
     check_test_reads.py [--root DIR] [--list-files] [FILE ...]
 
@@ -8,8 +8,9 @@ WHY. A unit test that opens docs/ci.md, a workflow under .github/, CLAUDE.md
 or the Makefile turns red on an edit to a tree it does not test: a docs pull
 request breaks the unit tests of code nobody touched, and a code pull request
 inherits a red it did not cause. Issue 71 deletes those pins; this scanner is
-its guard: it holds the whole tree with no baseline, so a read anywhere
-under tests/ or in a JS/TS test is red (the rule:
+its guard against accidental reads: it holds the whole tree with no
+baseline, so a read it can see anywhere under tests/ or in a JS/TS test is
+red (the rule:
 docs/ci.md#a-test-reads-only-its-own-tree).
 
 THE ONE EXCEPTION is SECURITY_GUARDS, below: a short named list of the tests
@@ -42,10 +43,15 @@ and os.path.join("..", "x") are relative strings resolved where they are
 joined); the depth is worked out from the file's own place, so parents[3]
 is the root in tests/unit/scripts/ and parents[2] is tests/ there. Paths are
 built with `/`, Path(X, ...), X.joinpath(...), os.path.join(X, ...),
-X.glob/rglob(pattern) and an f-string that starts with X. A name is followed
+X.glob/rglob(pattern), an f-string that starts with X and a '+' chain (str(X)
++ "/" + ...); every placeholder of the f-string and every operand of the
+chain is evaluated, so a constant among them is text like the literal parts.
+A name is followed
 through simple assignments at module, class and function level (DOCS = ROOT /
 "docs"; DOCS / "ci.md"), through a string constant (CI = "docs/ci.md"; ROOT /
-CI), through `from helper import NAME` and `import helper` of a module under
+CI) and a constant built of constants (an f-string, a '+' chain, a Path or
+os.path.join of strings: TAIL = f"{UP}/docs/ci.md"), through `from helper
+import NAME` and `import helper` of a module under
 tests/ (a sibling such as tests/unit/scripts/ci_run_blocks.py, found
 beside the file or in a directory above it, or by its dotted path), and
 through a function that takes a relative path and joins it to a path (def
@@ -57,20 +63,48 @@ constants is read once per constant; `.name` and `.stem` of a known path are
 its strings, and a path used only for its name (DOC.name in a message) reads
 nothing.
 
+MODULE NAMES AS A FUNCTION SEES THEM. A function body runs when pytest calls
+it, after the module is imported, so it sees each module-level name's LAST
+value: a constant or a helper defined after the function is resolved, and a
+name reassigned at module level is its last value inside a function (the file
+is read a second time when that differs from what the first pass saw).
+Module-level code sees the value current at its own line; a module-level use
+before the assignment is a NameError at import and reads nothing.
+
+HALF VISIBLE FAILS CLOSED. A path that cannot be fully resolved (a placeholder,
+a name or a base it cannot evaluate) is reported where it is READ (read_text,
+read_bytes, .open, iterdir, glob, rglob, open(), os.listdir/scandir/walk,
+glob.glob, shutil.copy*) when the text visible after the unresolved part
+climbs above it with '..' or starts with a guarded root (docs, .github,
+Makefile, a *.md): f"{HERE}/{UNKNOWN}/docs/ci.md" is reported. It is not
+reported when it shows neither, nor when it is built from a function's
+parameter (tmp_path, a fixture, tmp_path_factory.mktemp(...), a helper called
+with one) or a tempfile directory, nor when it is written rather than read.
+
 The finding is reported where the path is used, not where a name is assigned
 it: `CI = ROOT / "docs/ci.md"` alone reads nothing, `CI.read_text()` does.
 
-IT IS A LOWER BOUND. It does not see: a root from `git rev-parse
---show-toplevel`, Path.cwd() or a relative "docs/x.md" opened from the
-working directory; a root handed in by a pytest fixture or a parameter; a path
-held in a container (dict, list) and read later; a path built in a loop over
-names it cannot resolve; an attribute of an object (self.root); a path
-joined with str.join ("/".join((str(ROOT), "docs", "ci.md"))) or built by a
-string-method call or %-format ("{}/docs".format(ROOT), .replace, "%s" %
-ROOT); a helper
-module outside tests/; a subprocess (`grep`, `git show`) that reads the file;
-a read through a function of another module whose body builds the path. A
-clean run means no read it can see, not no read at all.
+WHAT THIS DOES NOT SEE. It guards against ACCIDENTAL reads written by our own
+lanes; review catches deliberate ones, and a clean run means no read it can
+see, not no read at all. It does not see:
+
+  * a path computed across functions or modules: a root handed in by a
+    pytest fixture or a parameter, a read through a function of another
+    module whose body builds the path, a helper module outside tests/, a path
+    held in a container (dict, list) and read later;
+  * a value from the environment or a subprocess, unless the text after it
+    shows '..' or a guarded root as above: a root from `git rev-parse
+    --show-toplevel` or Path.cwd(), a relative "docs/x.md" opened from the
+    working directory, a subprocess (`grep`, `git show`) that reads the file;
+  * dynamic attribute access: getattr, an attribute of an object (self.root),
+    a path built by a string-method call, str.join or %-format
+    ("{}/docs".format(ROOT), "/".join(...), "%s" % ROOT);
+  * importlib resources (importlib.resources.files(...), pkgutil.get_data);
+  * a name rebound by `global` inside a function, or bound under a branch
+    the file takes differently at run time (the last binding in the text wins);
+  * a file that never names __file__, nor imports a helper under tests/ that
+    does, or whose text (and its helpers') names no guarded root and no '..'
+    part: it is not parsed.
 
 A JS/TS TEST (a .js/.mjs/.cjs/.jsx/.ts/.mts/.cts/.tsx file under a tests/,
 test/ or __tests__/ directory, or named *.test.* or *.spec.*, anywhere but
@@ -278,12 +312,15 @@ SECURITY_GUARDS: dict[str, str] = {
 
 
 class Rel:
-    __slots__ = ("parts", "open", "param")
+    # depth: of an open path, the parts appended below its unknown part.
+    __slots__ = ("parts", "open", "param", "depth")
 
-    def __init__(self, parts: tuple[str, ...], open_: bool = False, param: str | None = None):
+    def __init__(self, parts: tuple[str, ...], open_: bool = False, param: str | None = None,
+                 depth: int = 0):
         self.parts = parts
         self.open = open_
         self.param = param
+        self.depth = depth
 
 
 class Str:
@@ -330,6 +367,56 @@ class Module:
 
     def __init__(self, env: dict):
         self.env = env
+
+
+class Partial:
+    """A path that cannot be fully resolved but whose visible text shows it
+    leaving the test tree: a '..' part, or a guarded root's name (docs,
+    .github, Makefile, a *.md) right after the unresolved part. Reported where
+    it is READ (READ_METHODS, READ_CALLS, a glob), failing closed; head is the
+    root it names, else '..'."""
+    __slots__ = ("head",)
+
+    def __init__(self, head: str):
+        self.head = head
+
+
+class Foreign:
+    """A path known to be no path of this tree: built from a function's
+    parameter (tmp_path, a fixture) or a tempfile directory."""
+    __slots__ = ()
+
+
+FOREIGN = Foreign()
+GUARDED_ROOTS = frozenset({"docs", ".github", "Makefile"})
+
+
+class Opaque:
+    """A path whose base is unresolved (no path of the tree, no parameter),
+    `depth` parts already appended below it, and nothing visible yet that
+    leaves the test tree."""
+    __slots__ = ("depth",)
+
+    def __init__(self, depth: int = 0):
+        self.depth = depth
+
+
+def hint(text: str, depth: int = 0) -> tuple[str | None, int]:
+    """What the visible text that follows an unresolved part shows, `depth`
+    parts already below that part: a guarded root's name right below it, or
+    a '..' that climbs above it (its head, else None); and the new depth."""
+    for part in PurePosixPath(text).parts:
+        if part in ("/", ".", ""):
+            continue
+        if part == "..":
+            depth -= 1
+            if depth < 0:
+                return "..", depth
+            continue
+        if depth == 0 and (part in GUARDED_ROOTS or part.endswith(".md")):
+            return part, depth
+        depth += 1
+    return None, depth
 
 
 class FileRel(Rel):
@@ -392,14 +479,33 @@ def in_scope(value) -> bool:
     return False
 
 
-def append(base, extra) -> Rel | None:
-    """base / extra, extra a Str, a Param, an unresolved value or a glob."""
+def append(base, extra):
+    """base / extra, extra a Str, a Param, an unresolved value or a glob.
+    Below an unresolved part the visible text decides (hint): a '..' that
+    climbs above it or a guarded root right below it fails closed (Partial)."""
+    if isinstance(base, (Param, Foreign)) or isinstance(extra, Foreign):
+        return FOREIGN
+    if isinstance(base, Partial):
+        return base
+    if isinstance(extra, Partial):
+        return extra
     if not isinstance(base, Rel):
-        return None
+        depth = base.depth if isinstance(base, Opaque) else 0
+        if not isinstance(extra, Str):
+            return Opaque(0)
+        found, depth = hint(extra.value, depth)
+        return Partial(found) if found else Opaque(depth)
     if base.open:
-        return Rel(base.parts, True, base.param)
+        if in_scope(base):
+            return Rel(base.parts, True, base.param)
+        if not isinstance(extra, Str):
+            return Rel(base.parts, True, extra.name if isinstance(extra, Param) else base.param)
+        found, depth = hint(extra.value, base.depth)
+        return Partial(found) if found else Rel(base.parts, True, base.param, depth)
     if isinstance(extra, Str):
-        return resolve_parts(base.parts, extra.value)
+        resolved = resolve_parts(base.parts, extra.value)
+        # Above the repository root, or absolute: the filesystem's, not the tree's.
+        return resolved if resolved is not None else FOREIGN
     if isinstance(extra, Param):
         return Rel(base.parts, True, extra.name)
     return Rel(base.parts, True)
@@ -415,6 +521,14 @@ DIRNAME_CALLS = {"os.path.dirname", "dirname"}
 JOIN_CALLS = {"os.path.join", "join", "posixpath.join"}
 SAME_VALUE_METHODS = {"resolve", "absolute", "expanduser"}
 GLOB_METHODS = {"glob", "rglob"}
+# Where a half-visible path (Partial) is read: a method of the path, or a call
+# whose first argument it is. Elsewhere (a write, a mkdir, data) it is not.
+READ_METHODS = frozenset({"read_text", "read_bytes", "open", "iterdir", "walk"})
+READ_CALLS = frozenset({"open", "io.open", "builtins.open", "codecs.open", "os.listdir", "listdir",
+                        "os.scandir", "scandir", "os.walk", "walk", "glob.glob", "glob.iglob",
+                        "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree"})
+# A temporary directory is no path of the tree (besides any tempfile.*).
+TEMP_CALLS = frozenset({"mkdtemp", "mkstemp", "gettempdir", "TemporaryDirectory", "NamedTemporaryFile"})
 # A loop, comprehension or parametrize over more constants than this is read
 # once, its variable unknown: it bounds the work on a long table of data.
 MAX_ITEMS = 64
@@ -426,7 +540,7 @@ PATH_NODES = (ast.Name, ast.Attribute, ast.Subscript, ast.BinOp, ast.Call, ast.J
 # A file whose text holds no string that starts with a tree's name or ends in
 # .md, and that imports no helper under tests/ that does, builds no path to
 # the trees: it is not parsed.
-TOKENS = re.compile(r"""["'/](?:docs|\.github|Makefile)\b|\.md["']""")
+TOKENS = re.compile(r"""["'/](?:docs|\.github|Makefile)\b|\.md["']|["'/]\.\.(?:["'/]|$)""", re.M)
 ANCHOR = re.compile(r"__file__")
 IMPORT_LINE = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+\(?([^)\n]*)|import[ \t]+([\w.]+))",
                          re.M)
@@ -546,10 +660,25 @@ class Scanner:
             tree = None
         env: dict = {}
         if tree is not None:
-            FileScan(self, rel, tree, report=False).run(env)
+            env = self.run_module(rel, tree, report=False)[1]
         self.busy.discard(rel)
         self.modules[rel] = env
         return env
+
+    def run_module(self, rel: str, tree: ast.Module, report: bool) -> tuple[FileScan, dict]:
+        """Two passes: the first binds the module's names to their last
+        values, the second reads the file with function bodies seeing them."""
+        first: dict = {}
+        scan = FileScan(self, rel, tree, report=report)
+        scan.run(first)
+        # Most files bind nothing a function uses after the function: the
+        # first pass is the answer, and the whole-tree run stays in budget.
+        if not any(scan.stale(node, before, first) for node, before in scan.seen.items()):
+            return scan, first
+        scan = FileScan(self, rel, tree, report=report, final=first)
+        env: dict = {}
+        scan.run(env)
+        return scan, env
 
     # -- a file -------------------------------------------------------------
     def scan(self, rel: str) -> list[tuple[int, str]]:
@@ -562,9 +691,7 @@ class Scanner:
         # compile the file either, so the file runs and reads nothing.
         except (OSError, UnicodeDecodeError, SyntaxError, ValueError, RecursionError):
             return []
-        scan = FileScan(self, rel, tree, report=True)
-        env: dict = {}
-        scan.run(env)
+        scan, env = self.run_module(rel, tree, report=True)
         self.heads[rel] = frozenset(scan.heads)
         self.line_heads[rel] = {n: frozenset(h) for n, h in scan.line_heads.items()}
         self.modules.setdefault(rel, env)
@@ -573,8 +700,17 @@ class Scanner:
 
 
 class FileScan:
-    def __init__(self, scanner: Scanner, rel: str, tree: ast.Module, report: bool):
+    def __init__(self, scanner: Scanner, rel: str, tree: ast.Module, report: bool,
+                 final: dict | None = None):
         self.scanner = scanner
+        # The module's names as they stand once it is imported (a first pass):
+        # what a function body sees when pytest calls it, so a constant or a
+        # helper defined after the function, or reassigned, is its last value.
+        self.final = final or {}
+        self.depth = 0
+        # Per module-level function, the names its body loads as they stood
+        # where it was defined: run_module compares them with their last values.
+        self.seen: dict[ast.AST, dict] = {}
         self.rel = rel
         self.tree = tree
         self.report = report
@@ -593,6 +729,16 @@ class FileScan:
         # Values of expressions, per environment, while one statement is read.
         self.cache: dict = {}
         self.alive: list[dict] = []
+
+    @staticmethod
+    def stale(node: ast.AST, before: dict, last: dict) -> bool:
+        """Whether a module-level function loads a name whose last value is
+        not the one it had where the function was defined."""
+        changed = {k for k, v in last.items() if before.get(k) is not v}
+        if not changed:
+            return False
+        return any(isinstance(n, ast.Name) and n.id in changed and isinstance(n.ctx, ast.Load)
+                   for n in ast.walk(node))
 
     @property
     def parents(self) -> dict[ast.AST, ast.AST]:
@@ -625,13 +771,20 @@ class FileScan:
                 self.expressions(default, env)
             params = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
             local = dict(env)
+            if self.depth == 0:
+                local.update(self.final)
+                self.seen.setdefault(stmt, dict(env))
             for name in params:
                 local[name] = Param(name)
             before = len(self.joiner_hits)
             reads_before = len(self.reads)
-            self.block(stmt.body, local)
-            for case in self.parametrized(stmt, env):
-                self.block(stmt.body, {**local, **case})
+            self.depth += 1
+            try:
+                self.block(stmt.body, local)
+                for case in self.parametrized(stmt, env):
+                    self.block(stmt.body, {**local, **case})
+            finally:
+                self.depth -= 1
             hits = self.joiner_hits[before:]
             del self.joiner_hits[before:]
             joiner = None
@@ -688,7 +841,9 @@ class FileScan:
             for item in stmt.items:
                 self.expressions(item.context_expr, env)
                 if item.optional_vars is not None:
-                    self.bind(item.optional_vars, None, env)
+                    # with tempfile.TemporaryDirectory() as d: d is no path of the tree.
+                    foreign = isinstance(self.eval(item.context_expr, env), Foreign)
+                    self.bind(item.optional_vars, FOREIGN if foreign else None, env)
             self.block(stmt.body, env)
             return
         if isinstance(stmt, ast.Try) or type(stmt).__name__ == "TryStar":
@@ -839,14 +994,35 @@ class FileScan:
             self.joiner_hits.append((value.param, value.parts))
         if node in self.assigned:
             return
+        if isinstance(value, Partial):
+            # Half visible: fail closed, but only where it is read.
+            if self.read_site(node):
+                self.hit(node, value.head)
+            return
         if in_scope(value) and not self.absorbed(node, env):
             parent = self.parents.get(node)
             if isinstance(parent, ast.Attribute) and parent.attr in NAME_ONLY:
                 return
-            self.found.add(node.lineno)
-            self.heads.add(value.parts[0])
-            self.line_heads.setdefault(node.lineno, set()).add(value.parts[0])
-            self.reads.append(value.parts[0])
+            self.hit(node, value.parts[0])
+
+    def hit(self, node: ast.expr, head: str) -> None:
+        self.found.add(node.lineno)
+        self.heads.add(head)
+        self.line_heads.setdefault(node.lineno, set()).add(head)
+        self.reads.append(head)
+
+    def read_site(self, node: ast.expr) -> bool:
+        """Whether node is read where it stands: the receiver of a read
+        method, the first argument of a read call, or a glob."""
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in GLOB_METHODS):
+            return True
+        parent = self.parents.get(node)
+        if isinstance(parent, ast.Attribute) and parent.value is node and parent.attr in READ_METHODS:
+            return isinstance(self.parents.get(parent), ast.Call)
+        if isinstance(parent, ast.Call) and parent.args and parent.args[0] is node:
+            return dotted(parent.func) in READ_CALLS
+        return False
 
     def absorbed(self, node: ast.AST, env: dict) -> bool:
         """Whether an enclosing expression carries this path further: only
@@ -892,6 +1068,8 @@ class FileScan:
                 return env[node.value.id].env.get(node.attr)
             if node.attr == "parent":
                 return self.up(self.eval(node.value, env), 1)
+            if isinstance(self.eval(node.value, env), (Param, Foreign)):
+                return FOREIGN  # request.path, a fixture's attribute
             if node.attr in ("name", "stem"):
                 value = self.eval(node.value, env)
                 if isinstance(value, Rel) and value.parts and not value.open:
@@ -901,6 +1079,8 @@ class FileScan:
         if isinstance(node, ast.Subscript):
             if isinstance(node.value, ast.Attribute) and node.value.attr == "parents":
                 index = node.slice
+                if isinstance(self.eval(node.value.value, env), (Param, Foreign, Partial)):
+                    return self.up(self.eval(node.value.value, env), 1)
                 if isinstance(index, ast.Constant) and isinstance(index.value, int):
                     return self.up(self.eval(node.value.value, env), index.value + 1)
             return None
@@ -908,14 +1088,7 @@ class FileScan:
             if isinstance(node.op, ast.Div):
                 return self.div_chain(node, env)
             if isinstance(node.op, ast.Add):
-                left = self.eval(node.left, env)
-                right = self.eval(node.right, env)
-                if isinstance(left, Str) and isinstance(right, Str):
-                    return Str(left.value + right.value)
-                if isinstance(left, Items) and isinstance(right, Items):
-                    return Items(left.items + right.items)
-                if isinstance(left, Rel) and isinstance(right, Str) and right.value.startswith(("/", "\\")):
-                    return self.join(left, Str(right.value.lstrip("/")))
+                return self.plus_chain(node, env)
             return None
         if isinstance(node, ast.JoinedStr):
             return self.fstring(node, env)
@@ -939,45 +1112,102 @@ class FileScan:
         return value
 
     def up(self, value, levels: int):
+        if isinstance(value, (Param, Foreign)):
+            return FOREIGN
+        if isinstance(value, Partial):
+            return value
+        if isinstance(value, Opaque):
+            # Climbing above the unknown part leaves what can be seen: fail closed.
+            return Opaque(value.depth - levels) if levels <= value.depth else Partial("..")
         if not isinstance(value, Rel) or value.open:
             return None
         if levels > len(value.parts):
-            return None
+            return FOREIGN  # above the repository root
         parts = value.parts[: len(value.parts) - levels]
         return Rel(parts)
 
     def join(self, base, extra):
-        if isinstance(base, Rel):
-            if isinstance(extra, Rel):
-                return None
-            return append(base, extra)
-        return None
+        if isinstance(base, Str):
+            # A join of constants is a constant: Path(UP) / "docs".
+            return Str(posixpath.join(base.value, extra.value)) if isinstance(extra, Str) else None
+        if isinstance(base, Rel) and isinstance(extra, Rel):
+            return None
+        if isinstance(base, (Items, Joiner, Reader, Module)):
+            return None
+        return append(base, extra)
 
     def fstring(self, node: ast.JoinedStr, env: dict):
-        values = node.values
-        if all(isinstance(v, ast.Constant) for v in values):
-            return Str("".join(str(v.value) for v in values))
-        first = values[0]
-        if not isinstance(first, ast.FormattedValue) or first.format_spec is not None:
-            return None
-        base = self.eval(first.value, env)
-        if not isinstance(base, Rel):
-            return None
+        """Every placeholder is evaluated: a constant one (a module-level
+        string, Path or f-string constant) is text like the literal parts."""
+        pieces = []
+        for value in node.values:
+            if isinstance(value, ast.Constant):
+                pieces.append(Str(str(value.value)))
+            elif value.format_spec is None and value.conversion in (-1, ord("s")):
+                pieces.append(self.eval(value.value, env))
+            else:
+                pieces.append(None)
+        return self.concat(pieces)
+
+    def plus_chain(self, node: ast.BinOp, env: dict):
+        """A + B + C ... as string concatenation, along its left spine
+        without recursion."""
+        operands = []
+        while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            operands.append(node.right)
+            node = node.left
+        operands.append(node)
+        values = [self.eval(o, env) for o in reversed(operands)]
+        if all(isinstance(v, Items) for v in values):
+            return Items([i for v in values for i in v.items])
+        return self.concat(values)
+
+    def concat(self, pieces: list):
+        """The text of pieces joined as strings (an f-string, a + chain).
+        A path of the tree first, then text that starts with "/": the path
+        joined to it. Each unresolved piece is an unknown part; the text after
+        it is appended below it (append decides, failing closed)."""
+        if all(isinstance(v, Str) for v in pieces):
+            return Str("".join(v.value for v in pieces))
+        first = pieces[0]
+        if isinstance(first, (Param, Foreign)):
+            return FOREIGN
+        if isinstance(first, Partial):
+            return first
+        if isinstance(first, Str):
+            return None  # a relative string: no path of the tree
         text = ""
-        complete = True
-        for value in values[1:]:
-            if not isinstance(value, ast.Constant):
-                complete = False
+        rest: list = []
+        for index, value in enumerate(pieces[1:], 1):
+            if not isinstance(value, Str):
+                rest = pieces[index:]
                 break
-            text += str(value.value)
-        if not text.startswith("/"):
-            return None
-        text = text.lstrip("/")
-        if complete:
-            return append(base, Str(text))
-        # The last part is cut by a placeholder: keep only the whole parts.
-        head = append(base, Str(text.rsplit("/", 1)[0])) if "/" in text else base
-        return Rel(head.parts, True) if isinstance(head, Rel) else None
+            text += value.value
+        if isinstance(first, Rel):
+            if text and not text.startswith("/"):
+                return None  # f"{ROOT}x": glued to the root's own name
+            text = text.lstrip("/")
+            if not rest:
+                return append(first, Str(text))
+            # The last part is cut by a placeholder: keep only the whole parts.
+            value = append(first, Str(text.rsplit("/", 1)[0])) if "/" in text else first
+        else:
+            # An unresolved first piece: everything after it is below it.
+            value = first if isinstance(first, Opaque) else Opaque(0)
+            rest = pieces[1:]
+        glued = True
+        for piece in rest:
+            if isinstance(piece, Str):
+                tail = piece.value
+                if glued and not tail.startswith("/"):
+                    # The first part is glued to the unknown before it.
+                    tail = tail.split("/", 1)[1] if "/" in tail else ""
+                value = append(value, Str(tail))
+                glued = False
+            else:
+                value = append(value, piece if isinstance(piece, (Foreign, Partial)) else None)
+                glued = True
+        return value
 
     def call(self, node: ast.Call, env: dict):
         name = dotted(node.func)
@@ -996,9 +1226,13 @@ class FileScan:
                 value = self.join(value, extra)
             return value
         if name in SAME_VALUE_CALLS and len(args) == 1:
-            return args[0] if isinstance(args[0], Rel) else None
+            if isinstance(args[0], Param):
+                return FOREIGN
+            return args[0] if isinstance(args[0], (Rel, Partial, Foreign, Opaque)) else None
         if name in DIRNAME_CALLS and len(args) == 1:
             return self.up(args[0], 1)
+        if name is not None and (name.startswith("tempfile.") or name in TEMP_CALLS):
+            return FOREIGN
         if isinstance(node.func, ast.Attribute):
             method = node.func.attr
             if method in SAME_VALUE_METHODS:
@@ -1009,8 +1243,12 @@ class FileScan:
                     value = self.join(value, extra)
                 return value
             if method in GLOB_METHODS and len(args) == 1:
+                if name in READ_CALLS:
+                    return None  # glob.glob("docs/*.md"): relative to the working directory
                 base = self.eval(node.func.value, env)
-                if isinstance(base, Rel) and isinstance(args[0], Str) and not base.open:
+                if not isinstance(base, Rel) or base.open:
+                    return append(base, args[0]) if isinstance(args[0], Str) else None
+                if isinstance(args[0], Str):
                     if not PurePosixPath(args[0].value).parts:
                         return None  # an empty pattern globs nothing
                     return resolve_parts(base.parts, args[0].value, pattern=True)
@@ -1018,6 +1256,8 @@ class FileScan:
             if method == "with_name" and args and isinstance(args[0], Str):
                 value = self.up(self.eval(node.func.value, env), 1)
                 return append(value, args[0]) if value is not None else None
+            if isinstance(self.eval(node.func.value, env), (Param, Foreign)):
+                return FOREIGN  # tmp_path_factory.mktemp(...), a fixture's method
         target = self.eval(node.func, env)
         if isinstance(target, Reader):
             return Rel((target.head,), target.head in ("docs", ".github"))
@@ -1036,6 +1276,11 @@ class FileScan:
                 return Rel(target.base, True, arg.name)
             if isinstance(arg, Rel) and not arg.parts:
                 return None
+        # Anything else made from a parameter or a temporary directory
+        # (_sandbox(tmp_path)) is that value's: no path of the tree.
+        if any(isinstance(a, (Param, Foreign)) for a in args) or any(
+                isinstance(self.eval(kw.value, env), (Param, Foreign)) for kw in node.keywords):
+            return FOREIGN
         return None
 
 

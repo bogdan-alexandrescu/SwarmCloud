@@ -3,7 +3,7 @@
 
 WHY THIS IS A TEST. A unit test that opens docs prose, CI YAML, a root *.md
 or the Makefile turns red on an edit to a tree it does not test.
-scripts/check_test_reads.py lists every such read, in a .py file under tests/
+scripts/check_test_reads.py lists each such read it can see, in a .py file under tests/
 or in a JS/TS test (apps/swarm-ui's console tests included). Issue 71's steps deleted
 them; step 8 removed the baselines and the --baseline-dir option. The one
 exception is a short named list, SECURITY_GUARDS in the scanner: the tests
@@ -713,4 +713,13 @@ def test_a_half_visible_read_outside_the_tree_is_reported(tmp_path, capsys, body
 ])
 def test_an_unresolved_path_that_shows_nothing_outside_the_tree_is_no_read(tmp_path, capsys, body):
     code, lines, out = _reported(tmp_path, capsys, CONST_HEAD + "\n\n" + body)
+    assert code == 0, out
+
+
+def test_a_path_made_by_a_helper_from_tmp_path_is_no_read(tmp_path, capsys):
+    source = (CONST_HEAD + "\n\ndef _sandbox(where):\n    return where / 'repo'\n"
+              "\n\ndef test_x(tmp_path):\n    root = _sandbox(tmp_path)\n"
+              "    (root / '.github' / 'workflows' / 'ci.yml').read_text()\n"
+              "    (root / 'docs/ci.md').open('a')\n")
+    code, lines, out = _reported(tmp_path, capsys, source)
     assert code == 0, out

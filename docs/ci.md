@@ -5083,13 +5083,35 @@ is generated from `docs/user-guide/*.md` by `node apps/swarm-ui/guide-sync.mjs`
 runs in `quick-checks` on every change that reaches the workflow, a docs-only
 one included; no console test opens `docs/`.
 
-**The guard.** `scripts/check_test_reads.py` finds every such read in a
+**The guard.** `scripts/check_test_reads.py` reports the reads it can see in a
 `.py` file under `tests/` and in a JS/TS test (`apps/swarm-ui`'s vitest and
 node:test files, `tests/browser`), and holds the whole tree with no baseline and
 only the named `SECURITY_GUARDS` above excepted; its whole-tree test sits in
-`GUARD_TESTS`, so a new read is red on every pull request. With no test reading
-docs, the selector no longer follows a doc that cites a changed path to the
-tests that name it.
+`GUARD_TESTS`, so a new read it can see is red on every pull request. With no
+test reading docs, the selector no longer follows a doc that cites a changed
+path to the tests that name it.
+
+In a Python test it resolves what the file itself shows: module-level names
+bound to string, `Path` or f-string constants (and joins of them), in every
+placeholder of an f-string and every operand of a `+` chain, with a function
+body seeing each module name's last value. Where a read path is only half
+visible (a part it cannot evaluate, followed by a `..` that climbs above that
+part or by `docs`, `.github`, `Makefile` or a `*.md`), it fails closed and
+reports it; a path that shows neither, or that is built from `tmp_path`, a
+fixture or a temporary directory, is not reported.
+
+**What it does not see.** The guard catches *accidental* reads written by our
+own lanes; review catches deliberate ones. A clean run means no read it can
+see, not no read at all. It does not see:
+
+* paths computed across functions or modules (a root handed in by a fixture
+  or a parameter, a helper in another module that builds the path);
+* values from the environment or a subprocess (`git rev-parse`, `Path.cwd()`,
+  `grep`, `git show`), unless the text after them shows a `..` or a guarded
+  root;
+* dynamic attribute access (`getattr`, `self.root`) and paths built by
+  string methods, `str.join` or `%`-format;
+* `importlib` resources (`importlib.resources.files`, `pkgutil.get_data`).
 
 ## A pull request runs the unit tests its change reaches
 
