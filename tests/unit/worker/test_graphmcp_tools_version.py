@@ -60,6 +60,16 @@ def battery(snap: Snapshot) -> list[tuple[str, dict]]:
         ("slice", {"files": [APP, STORE], "depth": 3,
                    "include": ["callers", "callees", "tests", "docs"]}),
         ("slice", {"symbols": ["nothing_named_this"], "include": ["callees"]}),
+        # "3": the terse lookup command's handler (graph_shape `terse`).
+        ("lookup", {"op": "def", "target": HANDLE}),
+        ("lookup", {"op": "callers", "target": SAVE, "depth": 3}),
+        ("lookup", {"op": "callees", "target": HANDLE}),
+        ("lookup", {"op": "tests", "target": APP}),
+        ("lookup", {"op": "importers", "target": STORE}),
+        ("lookup", {"op": "outline", "target": APP}),
+        ("lookup", {"op": "section", "target": APP, "name": "handle"}),
+        ("lookup", {"op": "affected", "targets": [APP, STORE]}),
+        ("lookup", {"op": "def", "target": "nothing_named_this"}),
         ("nope", {}),
     ]
     for layer in ALL_LAYERS:
