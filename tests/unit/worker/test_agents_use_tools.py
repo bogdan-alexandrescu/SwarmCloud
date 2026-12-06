@@ -292,7 +292,11 @@ def test_the_result_reports_the_counts_on_every_step(monkeypatch, tmp_path):
     counts = seen["result"]["metrics"]["tool_calls"]
     assert counts == {"read": True, "complete": True,
                       "families": {"code_graph": 1, "jev_browser": 0, "playwright": 0,
-                                   "jev_decision": 0, "built_in": 1, "other_mcp": 0}}
+                                   "jev_decision": 0, "built_in": 1, "other_mcp": 0},
+                      # The terse shape's `swarm-lookup` calls, by subcommand.
+                      "lookup": dict.fromkeys(("def", "callers", "callees", "tests",
+                                               "importers", "outline", "section",
+                                               "affected"), 0)}
     # The CLI's own metrics are kept.
     assert seen["result"]["metrics"]["duration_seconds"] == 1.0
 
@@ -300,4 +304,4 @@ def test_the_result_reports_the_counts_on_every_step(monkeypatch, tmp_path):
 def test_an_unread_stream_is_not_a_session_with_no_calls(monkeypatch, tmp_path):
     seen = _run(monkeypatch, tmp_path, {}, stream=None)
     assert seen["result"]["metrics"]["tool_calls"] == {"read": False, "complete": True,
-                                                      "families": None}
+                                                      "families": None, "lookup": None}
