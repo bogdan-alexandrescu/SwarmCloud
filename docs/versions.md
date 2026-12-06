@@ -393,3 +393,19 @@ terraform providers -chdir=terraform/infra
 `prerequisites.sh` treats version drift as a **warning**, not a failure — except
 for kubectl, where an old client is worse than a missing one because it fails
 silently.
+
+## node-tar bundled in npm (accepted 2026-12-06 to 2026-12-13)
+
+npm bundles its own `tar` (`node_modules/npm/node_modules/tar`, 7.5.22 in npm
+11.19.1 on Node 24.22.3), which the image scan refuses in every runtime image
+built from `agent-runtime-base`. Measured 2026-12-06: 21 advisories for npm
+package tar (CVE-2026-140229 to CVE-2026-140252 except 140232, 140233 and
+140243); 20 are HIGH and 140237 is MEDIUM. 18 are fixed only in tar 8.0.0,
+CVE-2026-140240 in 8.0.2 and CVE-2026-140242 in 7.5.24, the last 7.x release.
+No fix can be pinned: tar 8 is a rewrite, npm 11.19.1 fails `npm pack` and
+`npm install` of a local tarball with it, and every npm release still depends
+on tar ^7.5.22. `TAR_MIN_VERSION` is only a floor and replaces nothing, so it
+stays 7.5.22. The owner accepted the 20 HIGH ids on 2026-12-06 for one week
+(`.trivyignore.yaml`, scoped to npm's own `package.json` path, expiring
+2026-12-13, re-measured on 2026-12-11) with a forced security review; they
+are removed when an npm release bundles tar 8.0.2 or newer.
