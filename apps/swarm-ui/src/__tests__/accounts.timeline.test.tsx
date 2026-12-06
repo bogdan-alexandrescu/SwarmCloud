@@ -32,6 +32,7 @@ import type { AccountsBoard } from '../api'
 import type { Result } from '../fetch'
 import type { AccountsPage, Task } from '../types'
 import type { PoolAccount } from '../accountsPool'
+import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -51,6 +52,13 @@ const lanes = await import('../accountsLanes')
 const { canonical, fromHash } = await import('../App')
 
 const WAIT = { timeout: 5000 } as const
+
+/** The route the screen is mounted at (issue 520: the harness, not the address bar), and its history. */
+let at = '/capacity/llm-providers/plans'
+let hist: FakeHistory = fakeHistory(at)
+/** The entry the harness shows. */
+const shown = () => hist.entries[hist.index]
+
 const H = 3_600_000
 const D = 24 * H
 const iso = (t: number) => new Date(t).toISOString()
@@ -148,6 +156,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/')
 })
 afterEach(() => {
+  at = '/capacity/llm-providers/plans'
   vi.clearAllMocks()
 })
 
@@ -289,7 +298,12 @@ describe('one window’s band', () => {
 async function mount(accounts: PoolAccount[], waiting = 0) {
   api.loadAccountsBoard.mockResolvedValue(board(accounts))
   api.loadTasksInState.mockResolvedValue(waiting === 0 ? { status: 'empty', fetchedAt: Date.now() } : parked(waiting))
-  const r = render(<AccountsScreen />)
+  hist = fakeHistory(at)
+  const r = render(
+    <RouteHarness path={at} history={hist}>
+      <AccountsScreen  />
+    </RouteHarness>,
+  )
   await screen.findByRole('region', { name: 'Can the pool take a new agent' }, WAIT)
   return r
 }
@@ -309,10 +323,10 @@ describe('the Table / Timeline toggle', () => {
   it('switches to Timeline, writes it to the address and the browser, and reopens on it', async () => {
     const r = await mount(b3(Date.now()))
     const link = within(toggle()).getByRole('link', { name: 'Timeline' })
-    expect(link.getAttribute('href')).toBe('#capacity/llm-providers/plans?view=timeline')
+    expect(link.getAttribute('href')).toBe('/capacity/llm-providers/plans?view=timeline')
     fireEvent.click(link)
     await waitFor(() => expect(document.querySelector('.acct-tl')).not.toBeNull(), WAIT)
-    expect(window.location.hash).toBe('#capacity/llm-providers/plans?view=timeline')
+    expect(shown()).toBe('/capacity/llm-providers/plans?view=timeline')
     expect(window.localStorage.getItem(lanes.VIEW_KEY)).toBe('timeline')
     r.unmount()
     // A later visit with a bare address: the browser remembers.
@@ -323,7 +337,7 @@ describe('the Table / Timeline toggle', () => {
 
   it('lets a followed ?view=table link win over the browser’s memory', async () => {
     window.localStorage.setItem(lanes.VIEW_KEY, 'timeline')
-    window.history.replaceState(null, '', '/#capacity/accounts?view=table')
+    at = '/capacity/llm-providers/plans?view=table'
     await mount(b3(Date.now()))
     expect(document.querySelector('.acct-tl')).toBeNull()
     expect(within(toggle()).getByRole('link', { name: 'Table' }).getAttribute('aria-current')).toBe('page')
@@ -340,7 +354,7 @@ describe('the Timeline', () => {
     onTestFinished(() => {
       vi.useRealTimers()
     })
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     await mount(b3(Date.now()), 3)
     const tl = await screen.findByRole('region', { name: 'Subscription accounts, timeline' }, WAIT)
     const names = [...tl.querySelectorAll('.acct-tl-lane .acct-tl-open')].map((b) => b.textContent)
@@ -363,7 +377,7 @@ describe('the Timeline', () => {
     const now = Date.now()
     const last = now + 2 * H + 41 * 60_000
     const accounts = b3(now).map((a) => (a.account_id === 'eng:ai-eng-2' ? { ...a, latest_hold_deadline: iso(last) } : a))
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     await mount(accounts)
     const lane = document.querySelector<HTMLElement>('.acct-tl-lane[data-account="eng:ai-eng-2"]')!
     expect(lane.textContent).toContain('Full: 6 of 6 agents')
@@ -388,7 +402,7 @@ describe('the Timeline', () => {
           ? { ...a, latest_hold_deadline: iso(now + H) }
           : a,
     )
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     const first = await mount(accounts)
     const lane = (id: string) => document.querySelector<HTMLElement>(`.acct-tl-lane[data-account="${id}"]`)!
     const team = lane('eng:devops-team')
@@ -401,7 +415,7 @@ describe('the Timeline', () => {
     expect(lane('eng:devops-main').textContent).toContain('frees when one finishes')
     // Not served: the same dash and reason a full lane draws.
     first.unmount()
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     await mount(b3(now))
     expect(lane('eng:devops-team').textContent).toContain('latest hold deadline — not reported')
     // An account nobody holds draws no holds at all.
@@ -413,7 +427,7 @@ describe('the Timeline', () => {
     const accounts = b3(now).map((a) =>
       a.account_id === 'eng:devops-main' ? { ...a, latest_hold_deadline: null } : a,
     )
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     await mount(accounts)
     const lane = (id: string) => document.querySelector<HTMLElement>(`.acct-tl-lane[data-account="${id}"]`)!
     // No key: a broker older than the field.
@@ -429,7 +443,7 @@ describe('the Timeline', () => {
 
   it('draws an old reading pale, and names a duplicate’s other half only inside this workspace', async () => {
     const now = Date.now()
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     await mount([
       acct('example-personal', { windows: { seven_day: win(0.5, now + 3 * D) } }, now),
       acct('team', { can_take_new_agent: false, blocked_by: [{ duplicate_of: 'eng:example-personal', reason: 'same organisation' }] }, now),
@@ -446,7 +460,7 @@ describe('the Timeline', () => {
 
   it('marks the kept half of a duplicate pair on its lane, naming the other only inside this workspace', async () => {
     const now = Date.now()
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     await mount([
       // The kept half: the broker names the pair on both rows, and withholds only the later one.
       acct('example-personal', { duplicate_of: 'eng:team', duplicate_reason: 'registered on the same organisation as eng:team' }, now),
@@ -470,11 +484,11 @@ describe('the Timeline', () => {
   })
 
   it('opens the Table’s side sheet from a lane, keeps the view in the address, and closes back to the lanes', async () => {
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     await mount(b3(Date.now()))
     const open = document.querySelector<HTMLButtonElement>('.acct-tl-open[data-account="eng:example-team"]')!
     fireEvent.click(open)
-    expect(window.location.hash).toBe('#capacity/llm-providers/plans?account=eng%3Aexample-team&view=timeline')
+    expect(shown()).toBe('/capacity/llm-providers/plans?view=timeline&account=eng%3Aexample-team')
     const sheet = await waitFor(() => {
       const d = document.querySelector<HTMLElement>('aside.acct-sheet')
       expect(d).not.toBeNull()
@@ -492,7 +506,7 @@ describe('the Timeline', () => {
     // The lanes stay drawn under the sheet, the opened one marked.
     expect(document.querySelector('.acct-tl-lane.is-open')?.getAttribute('data-account')).toBe('eng:example-team')
     fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }))
-    expect(window.location.hash).toBe('#capacity/llm-providers/plans?view=timeline')
+    expect(shown()).toBe('/capacity/llm-providers/plans?view=timeline')
     await waitFor(() => expect(document.querySelector('.acct-sheet')).toBeNull(), WAIT)
     expect(document.querySelector('.acct-tl')).not.toBeNull()
   })
@@ -509,7 +523,7 @@ describe('the Timeline', () => {
       dispatchEvent: () => false,
     }))
     try {
-      window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+      at = '/capacity/llm-providers/plans?view=timeline'
       await mount(b3(Date.now()))
       fireEvent.click(document.querySelector<HTMLButtonElement>('.acct-tl-open[data-account="eng:example-team"]')!)
       const sheet = await waitFor(() => {
@@ -531,31 +545,30 @@ describe('the Timeline', () => {
   it('keeps the view in the address an account writes when the Timeline came from the browser’s memory', async () => {
     // Arriving from the sidebar: a bare address, the Timeline from storage.
     window.localStorage.setItem(lanes.VIEW_KEY, 'timeline')
-    window.history.replaceState(null, '', '/#capacity/accounts')
+    at = '/capacity/llm-providers/plans'
     await mount(b3(Date.now()))
     await waitFor(() => expect(document.querySelector('.acct-tl')).not.toBeNull(), WAIT)
     fireEvent.click(document.querySelector<HTMLButtonElement>('.acct-tl-open[data-account="eng:example-team"]')!)
-    expect(window.location.hash).toBe('#capacity/llm-providers/plans?account=eng%3Aexample-team&view=timeline')
+    expect(shown()).toBe('/capacity/llm-providers/plans?view=timeline&account=eng%3Aexample-team')
   })
 
   it('writes ?view=timeline to the address when the Timeline is restored from the browser’s memory', async () => {
     window.localStorage.setItem(lanes.VIEW_KEY, 'timeline')
-    window.history.replaceState(null, '', '/#capacity/accounts')
-    const before = window.history.length
+    at = '/capacity/llm-providers/plans'
     await mount(b3(Date.now()))
-    await waitFor(() => expect(window.location.hash).toBe('#capacity/llm-providers/plans?view=timeline'), WAIT)
+    await waitFor(() => expect(shown()).toBe('/capacity/llm-providers/plans?view=timeline'), WAIT)
     // Replaced, not pushed: Back does not land on the same page with a bare address.
-    expect(window.history.length).toBe(before)
+    expect(hist.entries).toHaveLength(1)
   })
 
   it('leaves a Table address bare: only a restored Timeline is written', async () => {
-    window.history.replaceState(null, '', '/#capacity/accounts')
+    at = '/capacity/llm-providers/plans'
     await mount(b3(Date.now()))
-    expect(window.location.hash).toBe('#capacity/accounts')
+    expect(shown()).toBe('/capacity/llm-providers/plans')
   })
 
   it('draws the empty pool as B6: no lanes, the add form in the first lane, one heading', async () => {
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     await mount([])
     const tl = await screen.findByRole('region', { name: 'Subscription accounts, timeline' }, WAIT)
     expect(tl.textContent).toContain('No lanes yet')

@@ -1,6 +1,8 @@
 // The approvals inbox's addresses and kinds (ApprovalDecision.tsx), apart from
 // the page so the screens that link to an item reach them without loading it.
 
+import { readParam } from './routeParams'
+
 /**
  * The page's address, and one item's (`/automate/approvals/<id>`, paths.ts). The
  * inbox's kind filter rides on both as `kind=` (`/automate/approvals?kind=merge`), so
@@ -15,9 +17,8 @@ export function approvalAddress(id: string, kind: string | null = null, board: s
     // filters ride on the item's address, so its Back is a link to the board
     // as it was, not a step back through history.
     q.set(FROM_KEY, FROM_BOARD)
-    const b = new URLSearchParams(board)
     for (const k of BOARD_KEYS) {
-      const v = b.get(k)
+      const v = readParam(PIPELINE_ADDRESS, board, k)
       if (v) q.set(k, v)
     }
   }
@@ -34,10 +35,9 @@ export const FROM_BOARD = 'pipeline'
 
 /** The board's own query out of any address's query: its filter keys only, in their order. */
 export function boardQuery(view: string | null): string {
-  const from = new URLSearchParams(view ?? '')
   const out = new URLSearchParams()
   for (const k of BOARD_KEYS) {
-    const v = from.get(k)
+    const v = readParam(PIPELINE_ADDRESS, view, k)
     if (v) out.set(k, v)
   }
   return out.toString()
@@ -51,7 +51,7 @@ export function pipelineAddress(board: string | null = null): string {
 /** The board an item's address says it was opened from, as the board's query, or null for none. */
 export function boardOf(view: string | null): string | null {
   if (view === null || view === '') return null
-  return new URLSearchParams(view).get(FROM_KEY) === FROM_BOARD ? boardQuery(view) : null
+  return readParam(APPROVALS_ADDRESS, view, FROM_KEY) === FROM_BOARD ? boardQuery(view) : null
 }
 
 /** The kinds the Pipeline board draws (§2.1): Approvals lists the others (§2.2). */

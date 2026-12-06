@@ -3,11 +3,13 @@
 // the join page (JoinWorkspace.tsx) -- apart from the pages, so App.tsx reads
 // them without loading any of the three.
 
+import { readParam } from './routeParams'
+
 export type WorkspacePart = 'settings' | 'setup' | 'new'
 
 /** The part a route's view names: `part=setup` or `part=new`; anything else is Settings. */
 export function workspacePartOf(view: string | null): WorkspacePart {
-  const part = new URLSearchParams(view ?? '').get('part')
+  const part = readParam('config/workspace', view, 'part')
   return part === 'setup' || part === 'new' ? part : 'settings'
 }
 
@@ -17,7 +19,7 @@ export const WORKSPACE_TABS: readonly WorkspaceTab[] = ['people', 'roles', 'sett
 
 /** The tab a query names (`tab=roles`); anything else is People. */
 export function workspaceTabOf(view: string | null | undefined): WorkspaceTab {
-  const t = new URLSearchParams(view ?? '').get('tab')
+  const t = readParam('admin/workspaces', view, 'tab')
   return (WORKSPACE_TABS as readonly string[]).includes(t ?? '') ? (t as WorkspaceTab) : 'people'
 }
 

@@ -80,7 +80,7 @@ describe('capacity-18: Feeds pool names the pool, and its note sits under the na
     expect(screen.getByRole('link', { name: 'anthropic · eng' })).toBe(link)
     // The id is one hover away, never dropped.
     expect(link.getAttribute('title')).toBe('provider:anthropic:tenant:eng')
-    expect(link.getAttribute('href')).toBe(`#capacity/pools?pool=${encodeURIComponent('provider:anthropic:tenant:eng')}`)
+    expect(link.getAttribute('href')).toBe(`/capacity/pools?pool=${encodeURIComponent('provider:anthropic:tenant:eng')}`)
   })
 
   it('keeps the link and its ceiling note one element of a 390 record, so no row gap falls between them', async () => {
