@@ -1985,7 +1985,7 @@ def tool_family(name: str) -> str:
 def tool_calls_by_family(events: Any) -> dict[str, int]:
     """How many `tool_use` blocks the CLI's stream-json carries per family.
     Counts only, never a name's input."""
-    counts = dict.fromkeys(TOOL_FAMILIES, 0)
+    counts: dict[str, int] = {family: 0 for family in TOOL_FAMILIES}
     for event in events if isinstance(events, list) else []:
         for block in _blocks(event):
             if block.get("type") == "tool_use":
@@ -2007,7 +2007,7 @@ def lookup_calls(events: Any) -> dict[str, int]:
     """How many times a Bash call ran `swarm-lookup <subcommand>`, per
     subcommand (`tools.LOOKUP_OPS`). Only a word in command position counts
     (`grep swarm-lookup` does not), and only a known subcommand."""
-    counts = dict.fromkeys(LOOKUP_OPS, 0)
+    counts: dict[str, int] = {op: 0 for op in LOOKUP_OPS}
     for event in events if isinstance(events, list) else []:
         for block in _blocks(event):
             if block.get("type") != "tool_use" or block.get("name") != BASH_TOOL:
