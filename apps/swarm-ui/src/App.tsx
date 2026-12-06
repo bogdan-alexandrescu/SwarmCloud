@@ -1399,7 +1399,9 @@ export function fromAddress(full: string): Route {
     // (QA G5-23): `?tenant=` and `?account=`, so either can be linked to.
     // The keys are the registry's (routeParams.ts); a key the route does not
     // carry is dropped from the bar WITH a notice, 'Ignored x=y' (issue 520).
-    if (tab && keptKeys(section.id, tab.id).length > 0) {
+    // That holds for EVERY closed tab, one that registers no key too: a
+    // `/capacity/runtimes?bogus=1` says 'Ignored bogus=1' as well.
+    if (tab && query !== '' && !REGISTRY.isOpen(`${section.id}/${tab.id}`)) {
       const { kept, ignored } = splitQuery(`${section.id}/${tab.id}`, query)
       const notice = ignoredNotice(ignored)
       if (kept !== '' || notice.notice !== undefined) return { sectionId: section.id, tab: tab.id, ...blank, ...(kept !== '' ? { view: kept } : {}), ...notice }

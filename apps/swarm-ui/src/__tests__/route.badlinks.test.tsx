@@ -126,6 +126,13 @@ describe('a key the route does not carry', () => {
     expect(await screen.findByText('view=pool=x')).toBeTruthy()
   })
 
+  it('/capacity/runtimes?bogus=1, a tab that registers no key, says Ignored bogus=1 too', async () => {
+    await mountApp('/capacity/runtimes?bogus=1')
+    await waitFor(() => expect(notices()).toEqual(['Ignored bogus=1']))
+    expect(window.location.pathname + window.location.search).toBe('/capacity/runtimes')
+    expect(crashed()).toBe(false)
+  })
+
   it('a route carrying every key it was given shows no notice', async () => {
     await mountApp('/capacity/holders?pool=x&tenant=eng')
     await screen.findByText('view=pool=x&tenant=eng')
