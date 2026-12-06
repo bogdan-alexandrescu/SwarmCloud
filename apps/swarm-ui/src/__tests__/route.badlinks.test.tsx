@@ -19,9 +19,9 @@
 // probe screen that shows the route's view and writes it through App's
 // onView, the way any screen holding `useRouteParam` does.
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useContext, type Context } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { RouteParamsValue } from '../routeParam'
 import { serve, visible } from './repofixture'
@@ -91,6 +91,23 @@ function notices(): string[] {
     .filter((t) => /^Ignored |in this link not found\.$/.test(t))
 }
 
+// EVERY CASE LOADS THE WHOLE APP AFRESH (`vi.resetModules()` then `import('../App')`,
+// which api.ts and fetch.ts need) and nearly all of its time is that import: about
+// 0.5-0.9s on an idle machine, several seconds on a merge train's starved runner
+// (the /runs/%E0 and /qa-runs/%E0 cases timed out there on setup.ts' 2s waits,
+// 2026-12-06, though the code decodes both correctly). So waits here are 10s, as
+// config.nav.test.tsx's Admin refusal cases' are, and a case's limit is 60s so the
+// wait runs out first with a named message. No assertion is weakened.
+const SLOW_LOAD_WAIT = 10_000
+const SLOW_LOAD_CASE = 60_000
+beforeAll(() => {
+  configure({ asyncUtilTimeout: SLOW_LOAD_WAIT })
+  vi.setConfig({ testTimeout: SLOW_LOAD_CASE })
+  return () => {
+    configure({ asyncUtilTimeout: 2000 })
+  }
+})
+
 afterEach(() => {
   vi.unstubAllEnvs()
   localStorage.clear()
@@ -119,6 +136,14 @@ describe('a malformed escape in an id segment opens the list with one notice', (
 })
 
 describe('a key the route does not carry', () => {
+  it('/capacity/holders?pool=%E0, a malformed escape in a registered key, opens the page with no crash and no second notice', async () => {
+    await mountApp('/capacity/holders?pool=%E0')
+    await waitFor(() => expect(window.location.pathname).toBe('/capacity/holders'))
+    expect(crashed()).toBe(false)
+    expect(notices()).toEqual([])
+    expect(window.location.href).not.toContain('%E0')
+  })
+
   it('/capacity/holders?pool=x&bogus=1 keeps pool=x in the bar and says Ignored bogus=1', async () => {
     await mountApp('/capacity/holders?pool=x&bogus=1')
     await waitFor(() => expect(notices()).toEqual(['Ignored bogus=1']))
