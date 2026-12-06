@@ -1,9 +1,10 @@
 # Repository knowledge for agents: what graphify would add, and the plan
 
-Status: **evaluation and plan, written 2026-12-06 against `main` at `059b5ad`.
-Nothing here is built. §6 holds the questions that are the owner's.** The
-third-party tool was read from source at its release 0.9.127; it was not run.
-Every number below about this platform comes from the code or from the saved
+Status: **evaluation and plan, nothing built; §6 holds the questions that are
+the owner's.** Written 2026-12-06 against `main` at `059b5ad`; the claims about
+this platform in §1, §3 and §4 were checked against the code on 2026-12-06
+(archived issue none: this is a design note). The third-party tool was read
+from source at its release 0.9.127; it was not run. Every number below about this platform comes from the code or from the saved
 measurement reports named beside it; every claim about the tool comes from its
 source, and §2 says where its own evidence is thin.
 
@@ -18,8 +19,9 @@ more of a repository than its task needs.
 
 The platform already has a purpose-built index ([knowledge-graph.md](knowledge-graph.md),
 [repo-index.md](../repo-index.md)): one tree-sitter pass for Python,
-TypeScript, JavaScript, Go and HCL, then a language-server pass that upgrades
-call and reference edges to a confidence of 0.95; symbol-to-test and
+TypeScript, JavaScript, Go and HCL, then a language-server pass (pyright, tsserver, gopls, terraform-ls) that
+upgrades call and reference edges to a confidence of 0.95, or 0.8 where the
+call goes through an inferred receiver type; symbol-to-test and
 file-to-test maps; routes; co-change and merged-change history; rules that
 name a path; communities; search terms. It is content-addressed, pinned to a
 commit, served per workspace behind a ticket, and paged in answers of at most
@@ -27,7 +29,9 @@ commit, served per workspace behind a ticket, and paged in answers of at most
 
 An agent meets it three ways: a context pack of at most 16 KiB written before
 the agent starts, a `code-graph` skill with one `slice` query, and a hint line
-when it greps for an identifier.
+when it greps for an identifier, at most three a step and never twice for one
+name (the same hook also appends a one-line pointer to the prompt of every
+subagent).
 
 What the measurements say (the code intelligence report of 2026-11-06, the two
 experiment reports, the token report of 2026-10-28 and the improvement plan of
@@ -88,7 +92,7 @@ Where it is **stronger** than the platform's index:
 3. The shape of its answers. A shell command that prints `file:line` is what an
    agent already does with grep; a JSON answer from a deferred tool is not.
 4. The hooks. They act at the moment of the grep or the read, every time,
-   where the platform's hint fires at most three times a step.
+   where the platform's hint fires at most three times a step, once per name.
 5. An overview a newcomer can read: clusters, hubs and suggested questions.
 
 Where it is **weaker**:
@@ -153,7 +157,10 @@ the agent image, backed by the staged snapshot or the service: definition,
 callers, callees, tests, importers, outline, section, affected. Output is
 `file:line` lines, bounded, with a final line naming what was cut and how to
 get it, and a marker on any list that may be incomplete. A new value of the
-existing per-workflow `graph_shape` switch selects it. No new dependency.
+existing per-workflow `graph_shape` switch (today `skill`, `tools` or `off`;
+the accepted words are listed in `swarm_api.validation` and
+`agent_worker.graphstage.SHAPES`, and both must learn the new one) selects it.
+No new dependency.
 
 **Stage 2. Hooks at the grep and the read.** Behind the same switch: before a
 text search for an identifier, answer from the index and say so; before a read
@@ -163,7 +170,11 @@ arm, never a default.
 **Stage 3. The knowledge layer.** graphify runs in the index job only, pinned,
 with no model and no network, on the checked-out tree. Its document, rationale
 and extra-language nodes and their edges are converted into a new manifest
-layer, keyed by the platform's own ids and commit, and served through the
+layer, keyed by the platform's own ids and commit, stored under its own
+top-level manifest key (as `context_shards` and `document_shards` are: the
+control plane refuses a layer it does not know under `shards` or
+`index_shards`, and the worker's snapshot reader loads only the layers it
+names, so it must be taught the new one), and served through the
 existing service with its tickets, isolation and paging. Nothing of graphify
 runs in an agent's container and nothing of it is served directly.
 
