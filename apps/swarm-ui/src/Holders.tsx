@@ -587,7 +587,7 @@ function HolderTable({
   // A linked tenant with no row here filters nothing: `All` is drawn chosen,
   // never an empty table under a tenant chip that is not on screen.
   // Read and written through the route helper (issue 520): the chip writes
-  // the route App holds, never `location.hash`.
+  // the route App holds, never the address bar.
   const [linkedTenant, writeTenant] = useRouteParam<string | null>('tenant', { fallback: null })
   // AND BY POOL, WHEN A LINK NAMED ONE (archived issue 125): a Pools row's name links here
   // as `?pool=<name>`, and the table draws the leases whose `pools` list names

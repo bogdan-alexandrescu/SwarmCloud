@@ -65,7 +65,7 @@ export function capacityPoll(desktopMs: number): CapacityPoll {
 /**
  * ONE PARAMETER OF THE ROUTE (archived issue 125, archived issue 128; QA G5-23;
  * issue 520): Holders' `pool` and `tenant`, Plans' `account`, read off the
- * route App holds through `useRouteParam` -- never off `window.location` --
+ * route App holds through `useRouteParam` -- never off the browser's address bar --
  * so a second link followed while the screen is mounted moves it, and a
  * write goes through the same helper's setter. Null when the route does not
  * name it, and on a screen mounted without App's provider.
