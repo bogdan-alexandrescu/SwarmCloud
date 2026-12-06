@@ -578,14 +578,12 @@ def test_a_hostile_path_through_every_call_shape_neither_crashes_nor_loops(tmp_p
     outcome: dict = {}
 
     def run():
-        try:
-            outcome["code"] = ctr.main(["--root", str(root)])
-        except BaseException as exc:  # a crash is the failure this test is for
-            outcome["error"] = exc
+        # A crash leaves no code: pytest reports the thread's exception.
+        outcome["code"] = ctr.main(["--root", str(root)])
 
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
     worker.join(timeout=120)
     assert not worker.is_alive(), "the scanner did not finish: it loops on a hostile path"
-    assert "error" not in outcome, repr(outcome.get("error"))
+    assert "code" in outcome, "the scanner crashed on a hostile path"
     assert outcome["code"] == 0, capsys.readouterr().out
