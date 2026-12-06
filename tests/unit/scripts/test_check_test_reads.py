@@ -723,3 +723,87 @@ def test_a_path_made_by_a_helper_from_tmp_path_is_no_read(tmp_path, capsys):
               "    (root / 'docs/ci.md').open('a')\n")
     code, lines, out = _reported(tmp_path, capsys, source)
     assert code == 0, out
+
+
+# The last security review's three findings (2026-12-06). The scanner is a
+# guard against accidents: a read whose path the file itself shows is found.
+
+# A file that never names __file__: its root is the working directory.
+CWD_HEAD = "import glob\nimport os\nfrom pathlib import Path\n\n"
+
+
+@pytest.mark.parametrize("body", [
+    "def test_x():\n    open(f'{Path.cwd()}/../docs/ci.md').read()  # READ\n",
+    "def test_x():\n    (Path.cwd() / 'docs' / 'ci.md').read_text()  # READ\n",
+    "def test_x():\n    open(os.path.realpath(os.path.join(os.getcwd(), '..', 'docs', 'ci.md'))).read()  # READ\n",
+])
+def test_a_cwd_rooted_read_is_reported_in_a_file_that_never_names_file(tmp_path, capsys, body):
+    source = CWD_HEAD + "\n" + body
+    code, lines, out = _reported(tmp_path, capsys, source)
+    assert code == 1, out
+    assert lines == _marked(source), out
+
+
+@pytest.mark.parametrize("head", [CWD_HEAD, HEAD], ids=["no-file", "file"])
+@pytest.mark.parametrize("body", [
+    "def test_x():\n    Path('../../../docs/ci.md').read_text()  # READ\n",
+    "def test_x():\n    open('../docs/ci.md').read()  # READ\n",
+    "def test_x():\n    open(os.path.join('..', 'docs', 'ci.md')).read()  # READ\n",
+    "def test_x():\n    (Path('..') / '.github' / 'workflows' / 'ci.yml').read_text()  # READ\n",
+    "DOC = '../../CLAUDE.md'\n\n\ndef test_x():\n    open(DOC).read()  # READ\n",
+    "def test_x():\n    glob.glob('../docs/*.md')  # READ\n",
+    "def test_x():\n    list(Path('../..').glob('docs/*.md'))  # READ\n",
+])
+def test_a_relative_string_that_climbs_to_a_guarded_root_is_reported(tmp_path, capsys, head, body):
+    source = head + ("import os\nimport glob\n" if head is HEAD else "") + "\n" + body
+    code, lines, out = _reported(tmp_path, capsys, source)
+    assert code == 1, out
+    assert lines == _marked(source), out
+
+
+@pytest.mark.parametrize("body", [
+    # After monkeypatch.chdir(tmp_path) a relative path is the test's own.
+    "def test_x(tmp_path, monkeypatch):\n    monkeypatch.chdir(tmp_path)\n"
+    "    open('docs/x.md').read()\n    Path('docs/x.md').read_text()\n    Path('Makefile').read_text()\n",
+    # It climbs, but to no guarded root.
+    "def test_x():\n    open('../tests/docs/x.md').read()\n    Path('../fixtures/x.md').read_text()\n",
+    # A relative glob that does not climb.
+    "def test_x():\n    list(Path('fixtures').glob('*.md'))\n    glob.glob('docs/*.md')\n",
+    # Named as data, not read.
+    "def test_x():\n    assert '../docs/ci.md' in str(Path('../docs/ci.md'))\n",
+])
+def test_a_relative_string_that_does_not_climb_to_a_guarded_root_is_no_read(tmp_path, capsys, body):
+    code, lines, out = _reported(tmp_path, capsys, CWD_HEAD + "\n" + body)
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("body", [
+    # A starred module-constant tuple, in every call shape that joins.
+    "PARTS = ('docs', 'ci.md')\n\n\ndef test_x():\n    ROOT.joinpath(*PARTS).read_text()  # READ\n",
+    "PARTS = ['docs', 'ci.md']\n\n\ndef test_x():\n    Path(ROOT, *PARTS).read_text()  # READ\n",
+    "PARTS = ('docs', 'ci.md')\n\n\ndef test_x():\n    open(os.path.join(ROOT, *PARTS)).read()  # READ\n",
+    # A lambda joining helper, followed like the equivalent def.
+    "read = lambda rel: (ROOT / rel).read_text()\n\n\ndef test_x():\n    read('Makefile')  # READ\n",
+    "def test_x():\n    read = lambda rel: (ROOT / rel).read_text()\n    read(rel='docs/ci.md')  # READ\n",
+    # A lambda whose body reads: calling it reads.
+    "doc = lambda: (ROOT / 'CLAUDE.md').read_text()  # READ\n\n\ndef test_x():\n    doc()  # READ\n",
+    # A loop over a constant tuple that rebinds an accumulated path.
+    "def test_x():\n    p = ROOT\n    for part in ('docs', 'ci.md'):\n        p = p / part\n    p.read_text()  # READ\n",
+    "PARTS = ('.github', 'workflows', 'ci.yml')\n\n\ndef test_x():\n    p = ROOT\n    for part in PARTS:\n"
+    "        p = p.joinpath(part)\n    p.read_text()  # READ\n",
+])
+def test_a_path_of_literals_and_constants_is_found_in_every_listed_shape(tmp_path, capsys, body):
+    source = HEAD + "import os\n\n\n" + body
+    code, lines, out = _reported(tmp_path, capsys, source)
+    assert code == 1, out
+    assert lines == _marked(source), out
+
+
+@pytest.mark.parametrize("body", [
+    "PARTS = ('fixtures', 'x.md')\n\n\ndef test_x():\n    ROOT.joinpath('tests', *PARTS).read_text()\n",
+    "read = lambda rel: (ROOT / 'tests' / rel).read_text()\n\n\ndef test_x():\n    read('docs/x.md')\n",
+    "def test_x():\n    p = ROOT\n    for part in ('tests', 'docs', 'x.md'):\n        p = p / part\n    p.read_text()\n",
+])
+def test_the_same_shapes_inside_the_tree_are_no_read(tmp_path, capsys, body):
+    code, lines, out = _reported(tmp_path, capsys, HEAD + "import os\n\n\n" + body)
+    assert code == 0, out
