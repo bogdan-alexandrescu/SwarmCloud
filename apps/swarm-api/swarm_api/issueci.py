@@ -3030,7 +3030,7 @@ def _merge(
                 )
             if person is None:
                 person = _persons_push(writer, run.issue, token, head=head, number=number)
-        except Exception as exc:  # noqa: BLE001
+        except ApiError as exc:
             return _read_failed(exc)
         if person is not None:
             return _superseded(person)

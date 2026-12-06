@@ -698,15 +698,17 @@ def test_a_head_nobody_on_the_pull_request_committed_still_fails(
     assert _merge_workflows(db) == []
 
 
+@pytest.mark.parametrize("status", [502, 429])
 def test_an_unread_head_commit_is_read_again_not_failed_or_superseded(
-    client, db, objects, writes, clock,
+    client, db, objects, writes, clock, status,
 ):
-    """GitHub did not answer the read of who pushed: CHECKING, read next visit."""
+    """GitHub did not answer the read of who pushed (the forge's own errors,
+    an unreachable or rate-limited answer): CHECKING, read next visit."""
     running = _checking(client, db, objects, writes)
     _green_at_b(writes)
     _persons_commit(writes)
     writes.pulls[PR]["user"] = {"login": PERSON_LOGIN, "type": "User"}
-    writes.refuse[("GET", f"/repos/example-org/widgets/commits/{SHA_B}")] = 502
+    writes.refuse[("GET", f"/repos/example-org/widgets/commits/{SHA_B}")] = status
 
     run = _read(client, clock, running["id"])
 
