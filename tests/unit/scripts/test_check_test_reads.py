@@ -525,11 +525,32 @@ def test_every_call_shape_resolves_dot_dot_out_of_the_tree(tmp_path, capsys, sha
     assert f"{WHERE}:{DOT_DOT_LINE}:" in out
 
 
+@pytest.mark.parametrize("inside", [
+    "../../docs/ci.md",                  # tests/docs/ci.md: the test tree's own
+    "../../../tests/docs/ci.md",         # up to the root and back down into tests/
+    "../../../docs/../tests/docs/ci.md",  # passes through docs/ but lands in tests/
+])
 @pytest.mark.parametrize("shape", sorted(DOT_DOT_SHAPES))
-def test_every_call_shape_resolves_dot_dot_inside_the_tree(tmp_path, capsys, shape):
-    # tests/unit/scripts/ + ../../ is tests/: tests/docs/ci.md is the test tree's own.
-    code, out = _scan(tmp_path, capsys, {WHERE: _dot_dot_source(shape, "../../docs/ci.md")})
+def test_every_call_shape_resolves_dot_dot_inside_the_tree(tmp_path, capsys, shape, inside):
+    code, out = _scan(tmp_path, capsys, {WHERE: _dot_dot_source(shape, inside)})
     assert code == 0, out
+
+
+@pytest.mark.parametrize("base,text,pattern,parts,open_", [
+    (("tests", "unit"), "../../docs/ci.md", False, ("docs", "ci.md"), False),
+    (("tests", "unit"), "./a/../../x", False, ("tests", "x"), False),
+    (("tests",), "../..", False, None, None),             # above the root
+    (("tests",), "/docs/ci.md", False, None, None),       # absolute
+    (("tests", "unit"), "*/../../../docs/*.md", True, ("docs", "*.md"), False),
+    (("tests",), "../docs/*/x.md", True, ("docs",), True),  # a wildcard dir: open below docs/
+    (("tests",), "../docs/*/x.md", False, ("docs", "*", "x.md"), False),  # not a pattern: a name
+])
+def test_resolve_parts_is_the_one_resolver(base, text, pattern, parts, open_):
+    value = ctr.resolve_parts(base, text, pattern=pattern)
+    if parts is None:
+        assert value is None
+    else:
+        assert (value.parts, value.open) == (parts, open_)
 
 
 @pytest.mark.parametrize("shape", sorted(DOT_DOT_SHAPES))
