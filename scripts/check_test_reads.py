@@ -35,7 +35,8 @@ anchored on the repository root, to
 
 The root is an expression that resolves from `__file__`: Path(__file__) (or
 os.path.abspath/dirname of it), .resolve(), .absolute(), .parent,
-.parents[n]; the depth is worked out from the file's own place, so parents[3]
+.parents[n]; ".." parts of a joined path are resolved against it (a path
+that climbs above the root is dropped); the depth is worked out from the file's own place, so parents[3]
 is the root in tests/unit/scripts/ and parents[2] is tests/ there. Paths are
 built with `/`, Path(X, ...), X.joinpath(...), os.path.join(X, ...),
 X.glob/rglob(pattern) and an f-string that starts with X. A name is followed
@@ -332,16 +333,19 @@ class FileRel(Rel):
     above the repository root (parents beyond the root are None)."""
 
 
-def split(text: str) -> tuple[tuple[str, ...], bool]:
+def split(text: str, keep_up: bool = False) -> tuple[tuple[str, ...], bool]:
     """Parts of a relative path string, and whether it is unusable (absolute,
-    or climbs with ..)."""
+    or climbs with .. unless keep_up, which keeps the .. parts for append to
+    resolve against its base)."""
     if text.startswith("/"):
         return (), True
     parts = []
     for part in PurePosixPath(text).parts:
         if part == "..":
-            return (), True
-        if part not in (".", ""):
+            if not keep_up:
+                return (), True
+            parts.append(part)
+        elif part not in (".", ""):
             parts.append(part)
     return tuple(parts), False
 
@@ -371,10 +375,18 @@ def append(base, extra) -> Rel | None:
     if base.open:
         return Rel(base.parts, True, base.param)
     if isinstance(extra, Str):
-        parts, bad = split(extra.value)
+        parts, bad = split(extra.value, keep_up=True)
         if bad:
             return None
-        return Rel(base.parts + parts)
+        resolved = list(base.parts)
+        for part in parts:
+            if part == "..":
+                if not resolved:
+                    return None  # climbs above the repository root
+                resolved.pop()
+            else:
+                resolved.append(part)
+        return Rel(tuple(resolved))
     if isinstance(extra, Param):
         return Rel(base.parts, True, extra.name)
     return Rel(base.parts, True)

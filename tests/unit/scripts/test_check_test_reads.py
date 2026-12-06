@@ -443,3 +443,24 @@ def test_the_list_is_the_owners_and_each_entry_says_what_it_holds():
         "tests/unit/scripts/test_workflow_needs_result_status.py",
     }
     assert all(reason.strip() for reason in ctr.SECURITY_GUARDS.values())
+
+
+@pytest.mark.parametrize("body", [
+    "os.path.join(os.path.dirname(__file__), '..', '..', '..', 'docs', 'ci.md')",
+    "Path(__file__).parent / '..' / '..' / '..' / 'docs' / 'ci.md'",
+    "Path(__file__).parent / '../../../docs/ci.md'",
+    "os.path.join(os.path.dirname(__file__), '../../../Makefile')",
+    "os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..')), 'CLAUDE.md')",
+])
+def test_a_read_through_dot_dot_parts_is_found(tmp_path, capsys, body):
+    source = "import os\nfrom pathlib import Path\n\n\ndef test_x():\n    open(" + body + ").read()\n"
+    code, out = _scan(tmp_path, capsys, {WHERE: source})
+    assert code == 1, out
+    assert f"{WHERE}:6:" in out
+
+
+def test_dot_dot_above_the_root_is_no_read(tmp_path, capsys):
+    source = ("import os\n\n\ndef test_x():\n"
+              "    open(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..', 'docs', 'ci.md')).read()\n")
+    code, out = _scan(tmp_path, capsys, {WHERE: source})
+    assert code == 0, out
