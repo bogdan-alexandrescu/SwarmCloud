@@ -1597,7 +1597,7 @@ def relay_servers(environ: Any = None) -> tuple[str, list[RelayServer]]:
         if (not isinstance(name, str) or not REGISTERED_MCP_SERVER_NAME.fullmatch(name)
                 or name in RESERVED_MCP_SERVER_NAMES
                 or name.startswith(RESERVED_MCP_SERVER_PREFIX)
-                or match is None or match.group("name") != name
+                or not isinstance(url, str) or match is None or match.group("name") != name
                 or any(s.name == name for s in servers)):
             raise RunnerFailure("mcp_relay_unreadable: a server is not the relay's")
         description = item.get("description")
@@ -1985,7 +1985,7 @@ def tool_family(name: str) -> str:
 def tool_calls_by_family(events: Any) -> dict[str, int]:
     """How many `tool_use` blocks the CLI's stream-json carries per family.
     Counts only, never a name's input."""
-    counts = dict.fromkeys(TOOL_FAMILIES, 0)
+    counts: dict[str, int] = dict.fromkeys(TOOL_FAMILIES, 0)
     for event in events if isinstance(events, list) else []:
         for block in _blocks(event):
             if block.get("type") == "tool_use":
@@ -2007,7 +2007,7 @@ def lookup_calls(events: Any) -> dict[str, int]:
     """How many times a Bash call ran `swarm-lookup <subcommand>`, per
     subcommand (`tools.LOOKUP_OPS`). Only a word in command position counts
     (`grep swarm-lookup` does not), and only a known subcommand."""
-    counts = dict.fromkeys(LOOKUP_OPS, 0)
+    counts: dict[str, int] = dict.fromkeys(LOOKUP_OPS, 0)
     for event in events if isinstance(events, list) else []:
         for block in _blocks(event):
             if block.get("type") != "tool_use" or block.get("name") != BASH_TOOL:
