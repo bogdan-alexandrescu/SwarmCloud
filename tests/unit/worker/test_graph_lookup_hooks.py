@@ -1,3 +1,4 @@
+# source-text: fixture - reads and edits a sample checkout the hook tests build, not the repository's code
 """The code index at the moment of the grep or the read (graph_shape `terse-hooks`).
 
 WHY. Measured on this platform: steps that had the code graph called it in 62
