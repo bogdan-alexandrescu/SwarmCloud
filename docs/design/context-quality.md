@@ -620,7 +620,7 @@ block, as before.
   the graph existed.
 
 So a claude-code step's graph now takes one of two **shapes**. The signed
-workflow switch `graph_shape` picks it (`skill`, `tools` or `off`;
+workflow switch `graph_shape` picks it (`skill`, `tools`, `off` or `terse`;
 `swarm_api.validation.DISPATCH_SWITCH_CHOICES`, `graphstage.shape_of`). With
 no switch the shape is `skill`.
 
@@ -650,6 +650,10 @@ no switch the shape is `skill`.
 - **`tools`.** Batch two exactly: the ten tools loaded, `GRAPH_FIRST_NOTE`
   and `GRAPH_SYSTEM_NOTE`, kept so the experiment can compare the shapes.
 - **`off`.** No graph. Staging reads it as `code_intelligence: off`.
+- **`terse`** (2026-12-06, off unless a workflow sets it). No skill and no
+  tool schemas: the shell command `swarm-lookup` over the same handlers and
+  delivery, one system line, and a hint naming the command
+  ([repo-index.md §4.2a](../repo-index.md)).
 
 The shape never turns a graph on. Whether a step is staged is still decided
 by the stored setting, the A/B and `code_intelligence`. `stage.json` and the
