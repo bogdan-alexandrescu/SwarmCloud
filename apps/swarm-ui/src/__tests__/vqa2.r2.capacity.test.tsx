@@ -35,6 +35,7 @@ import type { Result } from '../fetch'
 import type { Account, AccountsPage, LeasePage, LeaseRow, QuotaState } from '../types'
 import type { CascadeEnv } from './cssgate'
 import { build, painted } from './marks'
+import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -61,6 +62,11 @@ const PHONE: CascadeEnv = { width: 400 }
 const WIDE: CascadeEnv = { width: 1440 }
 const WAIT = { timeout: 5000 } as const
 
+/** The route the screen is mounted at (issue 520: the harness, not the address bar), and its history. */
+let at = '/capacity/llm-providers/plans'
+let hist: FakeHistory = fakeHistory(at)
+
+
 // THE CONFIRMATION, NOT THE SHEET UNDER IT: the desktop account sheet is a
 // dialog itself (visual QA pass 1 capacity-07), so the page holds two.
 const CONFIRM = { name: (_: string, el: Element) => el.classList.contains('c-dlg') }
@@ -77,6 +83,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  at = '/capacity/llm-providers/plans'
   // Unmount before the body is wiped: a Dialog portals into <body>, and React
   // removing a portal the wipe already took throws.
   cleanup()
@@ -134,7 +141,11 @@ function board(accounts: Account[], fixture = false): AccountsBoard {
 
 async function accounts(list: Account[], fixture = false): Promise<void> {
   api.loadAccountsBoard.mockResolvedValue(ok(board(list, fixture)))
-  render(<AccountsScreen />)
+  render(
+    <RouteHarness path={at} history={(hist = fakeHistory(at))}>
+      <AccountsScreen  />
+    </RouteHarness>,
+  )
   await screen.findByText('Subscription accounts', { selector: 'h2' }, WAIT)
 }
 
@@ -245,13 +256,11 @@ describe('V158: a phone lands on the chosen account\'s head', () => {
   it('follows the choice in the address without a popstate the shell would read as Back', async () => {
     await accounts(many(3))
     const pops = vi.fn()
-    const hashes = vi.fn()
     window.addEventListener('popstate', pops)
-    window.addEventListener('hashchange', hashes)
     try {
       fireEvent.click(row('u-owner:acct-01'))
-      await waitFor(() => expect(window.location.hash).toContain('account=u-owner%3Aacct-01'), WAIT)
-      expect(hashes).toHaveBeenCalled()
+      // One pushed entry through the route (issue 520): Back still returns to the list.
+      await waitFor(() => expect(hist.entries).toEqual(['/capacity/llm-providers/plans', '/capacity/llm-providers/plans?account=u-owner%3Aacct-01']), WAIT)
       // A popstate makes the shell put back the scroll it recorded for the
       // address -- for three seconds, over the scroll above.
       await act(async () => {
@@ -260,7 +269,6 @@ describe('V158: a phone lands on the chosen account\'s head', () => {
       expect(pops).not.toHaveBeenCalled()
     } finally {
       window.removeEventListener('popstate', pops)
-      window.removeEventListener('hashchange', hashes)
     }
   })
 })

@@ -26,6 +26,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Result } from '../fetch'
 import type { AccountsBoard, ServedAccount } from '../api'
 import type { Account, AccountsPage } from '../types'
+import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -43,7 +44,13 @@ const { AccountsScreen, classesToSave, servedClasses } = await import('../Accoun
 
 const WAIT = { timeout: 5000 } as const
 
+/** The route the screen is mounted at (issue 520: the harness, not the address bar), and its history. */
+let at = '/capacity/llm-providers/plans'
+let hist: FakeHistory = fakeHistory(at)
+
+
 afterEach(() => {
+  at = '/capacity/llm-providers/plans'
   cleanup()
   window.history.replaceState(null, '', '/')
   document.body.innerHTML = ''
@@ -88,9 +95,13 @@ function board(accounts: Account[]): AccountsBoard {
 
 /** Mount the screen with `chosen` open in the detail pane. */
 async function mount(accounts: Account[], chosen: string): Promise<HTMLElement> {
-  window.history.replaceState(null, '', `/capacity/accounts?account=${encodeURIComponent(chosen)}`)
+  at = `/capacity/llm-providers/plans?account=${encodeURIComponent(chosen)}`
   api.loadAccountsBoard.mockResolvedValue(ok(board(accounts)))
-  render(<AccountsScreen />)
+  render(
+    <RouteHarness path={at} history={(hist = fakeHistory(at))}>
+      <AccountsScreen  />
+    </RouteHarness>,
+  )
   const label = accounts.find((a) => a.account_id === chosen)!.label
   return screen.findByRole('region', { name: `Account ${label}` }, WAIT)
 }
