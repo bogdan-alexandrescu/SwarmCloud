@@ -42,6 +42,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -65,7 +67,10 @@ PAGED_BY_LAYER = {"doc": "swarm-lookup docs-for"}
 #: of the step's files when there is one -- never the map itself, which would
 #: take a tenth of the budget on every step.
 OVERVIEW_LINE = "Overview: `swarm-lookup overview` (map, about 1,500 tokens)"
-OVERVIEW_PAGE = "; your files are in `{name}` (`swarm-lookup overview {name}`)"
+#: The page's name and its command are each one code span safe to copy: the
+#: name shell-quoted (`src/pkg (2)` holds a space and parentheses), and the
+#: span fenced longer than any backtick run inside it (`_code`).
+OVERVIEW_PAGE = "; your files are in {name} ({command})"
 #: Characters of the community name in the overview line.
 OVERVIEW_NAME_CHARS = 120
 #: The never-cut section may use at most this much of the budget; past it, its
@@ -112,7 +117,17 @@ def _overview_line(rows: list[Candidate]) -> str | None:
     name = cand.extra.get("community")
     if not name:
         return OVERVIEW_LINE
-    return OVERVIEW_LINE + OVERVIEW_PAGE.format(name=_clip(name, OVERVIEW_NAME_CHARS))
+    name = _clip(name, OVERVIEW_NAME_CHARS)
+    return OVERVIEW_LINE + OVERVIEW_PAGE.format(
+        name=_code(name), command=_code(f"swarm-lookup overview {shlex.quote(name)}"))
+
+
+def _code(text: str) -> str:
+    """`text` as one CommonMark code span: fenced by one backtick more than
+    its longest run, padded when it starts or ends with one."""
+    fence = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def _size(lines: list[str]) -> int:
