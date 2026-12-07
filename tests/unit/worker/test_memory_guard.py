@@ -237,7 +237,7 @@ def test_never_chosen_however_large_even_with_orphans_considered(who):
 
     huge = 50 * GIB
     worker = os.getpid()
-    extra: list[ProcessInfo] = [_orphan(rss=1 << 20)]
+    extra: list[ProcessInfo] = [_orphan(rss=100 << 20)]
     sizes: dict[str, int] = {}
     if who == "worker":
         sizes["worker_rss"] = huge

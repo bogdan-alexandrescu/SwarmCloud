@@ -296,6 +296,19 @@ This should not happen: `requests == limits`, no bursting, no Spot. When it does
   the agent's workload, not the guard, needs to shrink -- or the class is too
   small.
 
+  The victim may also be a command an ENDED session left running under pid 1
+  (issue 492). The agent CLI runs a Bash tool command in its own session and
+  process group; when the runner stops that CLI (a context-ceiling restart or
+  an account swap) the command is re-parented to pid 1, outside the runner's
+  tree and group. In the incident one such orphan held 7.8 GiB while the guard
+  could only kill the fresh session's tsc and lint, and the kernel took the
+  container. So `memory_guard_victim` also weighs every process of the
+  worker's uid under pid 1, and everything under it -- never pid 1 itself,
+  another uid, a process whose uid could not be read, the worker's own
+  children or the worker's own ancestors. The runner also stops such leftover
+  commands itself at a context-ceiling or account-swap stop; a guard kill of
+  an orphan means one survived that stop or was started some other way.
+
 For reference, the measured baseline for one Claude Code lane was ~2.5 GiB
 (claude 1,532 MB + pytest 769 MB + node 207 MB), and `standard` is 8 GiB.
 
