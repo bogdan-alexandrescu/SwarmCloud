@@ -503,6 +503,7 @@ def _context_rows(snap: Snapshot, layer: str, keys: Iterable[str]) -> list[dict]
 def index_rules(pool: Pool, snap: Snapshot, seeds: Seeds) -> list[dict]:
     """Layer R from the snapshot. Returns its cannot-push rows for `cannot_push`."""
     paths = seeds.paths()
+    from_rules: set[tuple[str, str]] = set()
     keys = {key for path in paths for key in context_keys(path)}
     for row in _context_rows(snap, "rules", keys):
         source = str(row.get("source") or "")
@@ -517,10 +518,12 @@ def index_rules(pool: Pool, snap: Snapshot, seeds: Seeds) -> list[dict]:
             continue
         section = str(row.get("section") or "")
         rule = row.get("kind") == "house_rule" or posixpath.basename(source) in RULE_DOCS
-        pool.add(Candidate(kind="rule" if rule else "doc",
-                           ref=f"{source} § {section}" if section else source, path=source,
-                           why=f"names {target}: keep it true", evidence="index"))
-    documents(pool, snap, seeds)
+        cand = Candidate(kind="rule" if rule else "doc",
+                         ref=f"{source} § {section}" if section else source, path=source,
+                         why=f"names {target}: keep it true", evidence="index")
+        pool.add(cand)
+        from_rules.add(cand.key())
+    documents(pool, snap, seeds, from_rules)
     blocked: list[dict] = []
     for row in _context_rows(snap, "cannot_push", [WHOLE]):
         pattern = str(row.get("pattern") or "").strip()
@@ -647,13 +650,17 @@ def _overview_pointer(snap: Snapshot, seeds: Seeds) -> Candidate | None:
                      why="the repository's map, generated from the graph")
 
 
-def documents(pool: Pool, snap: Snapshot, seeds: Seeds) -> bool:
+def documents(pool: Pool, snap: Snapshot, seeds: Seeds,
+              from_rules: frozenset[tuple[str, str]] | set[tuple[str, str]] = frozenset()
+              ) -> bool:
     """Layer D: section pointers for the seeds and the overview pointer.
 
     Returns whether the pointers came from the layer. When they did, the
-    checkout scan's `doc` and `rule` rows (the only ones with no evidence)
-    are dropped: the design keeps that scan only for a snapshot without the
-    layer. A store fault, like an absent or corrupt layer, changes nothing.
+    checkout scan's `doc` and `rule` rows are dropped: the design keeps that
+    scan only for a snapshot without the layer. A row the rules layer also
+    produced (`from_rules`, by key) is not the scan's: `Pool.add` kept the
+    scan's copy with no evidence when it merged them, so it takes the rules
+    layer's evidence back and stays. A store fault, like an absent or corrupt layer, changes nothing.
     """
     try:
         pointers = _section_pointers(snap, seeds)
@@ -664,6 +671,9 @@ def documents(pool: Pool, snap: Snapshot, seeds: Seeds) -> bool:
         pool.add(overview)
     if pointers is None:
         return False
+    for cand in pool.rows():
+        if cand.key() in from_rules and cand.evidence is None:
+            cand.evidence = "index"
     pool.discard(lambda c: not (c.kind in ("doc", "rule") and c.evidence is None))
     for cand in pointers:
         pool.add(cand)

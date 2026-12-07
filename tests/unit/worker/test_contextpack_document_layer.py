@@ -229,7 +229,9 @@ def test_the_pointers_come_in_the_design_order_and_bounded_count(tmp_path):
     assert len(docs) > rank.QUOTAS["implement"]["max"]["doc"]
     assert len(_pointers(pack)) <= retrieve.MAX_DOC_POINTERS
     shown = [r for r in docs if r["shown"]]
-    assert 0 < len(shown) <= rank.QUOTAS["implement"]["max"]["doc"]
+    # The rules layer's own doc rows for these 30 docs fill the quota first:
+    # a pointer takes only the room no other row uses, so it may be shown by none.
+    assert len(shown) <= rank.QUOTAS["implement"]["max"]["doc"]
     # Confidence first, then the count of edges into the seeds, then the path.
     key = [(-r["confidence"], -r["edges"], r["ref"]) for r in docs]
     assert key == sorted(key)
@@ -330,6 +332,8 @@ def test_the_budget_holds_and_the_pointers_drop_first(tmp_path):
     shown_now = {(r["kind"], r["ref"]) for r in pack["rows"] if r["shown"]
                  and r["kind"] not in ("doc", "rule")}
     assert shown_before <= shown_now
+    # The rules layer's doc and rule rows (evidence `index`) stay too.
+    assert _indexed(before) <= _indexed(pack)
     pointers = [r for r in _pointers(pack) if r["kind"] == "doc"]
     assert pointers and sum(r["shown"] for r in pointers) < len(pointers)
     assert "more doc rows: `swarm-lookup docs-for`" in text
@@ -422,3 +426,52 @@ def test_the_checkout_is_never_read_for_pointers(built, tmp_path):
                    capture_output=True)
     _text, pack = pack_of(repo, built["manifest"], built["blobs"], work)
     assert f"{GUIDE}:3-8 Guide > Loading users" in {r["ref"] for r in _pointers(pack)}
+
+
+# --- rows the pack carries today are never pushed out ---------------------------------------------
+
+def _carried(pack: dict) -> set[tuple[str, str]]:
+    """The doc and rule rows shown that are not section pointers."""
+    return {(r["kind"], r["ref"]) for r in pack["rows"] if r["shown"]
+            and r["kind"] in ("doc", "rule") and not r.get("section")}
+
+
+def _indexed(pack: dict) -> set[tuple[str, str]]:
+    return {(r["kind"], r["ref"]) for r in pack["rows"] if r["shown"]
+            and r["kind"] in ("doc", "rule") and r.get("evidence") == "index"}
+
+
+def _compare_with_and_without(tmp_path, files):
+    repo = fx.build_repo(tmp_path / "repo", files)
+    manifest, blobs = index(repo, files, {})
+    _text, now = pack_of(repo, manifest, blobs, tmp_path / "with")
+    older, older_blobs = without_layer(manifest, blobs)
+    _before_text, before = pack_of(repo, older, older_blobs, tmp_path / "before")
+    return now, before
+
+
+def test_a_rules_layer_row_the_scan_also_found_survives_the_layer(tmp_path):
+    """The rules layer reaches the seed through a directory the doc names; the
+    checkout scan names the doc's section too. Merged, the row keeps the rules
+    layer's evidence, so dropping the scan's rows does not take it."""
+    files = {**FILES, "docs/pkgdir.md": (
+        "# Layout\n\n## Layout\n\n"
+        "Everything under `src/pkg/` is frozen; users.py and store.py too.\n")}
+    now, before = _compare_with_and_without(tmp_path, files)
+    kept = {key for key in _carried(before) if key[1].startswith("docs/pkgdir.md")}
+    assert kept, "the probe must carry the row without the layer"
+    assert kept <= _carried(now)
+
+
+def test_pointers_never_take_the_doc_quota_from_rules_layer_rows(tmp_path):
+    """Six linking sections would fill the doc quota of five and shut out a
+    rules-layer doc row; pointers take only the room the other rows leave."""
+    many = "# Many\n\n" + "".join(
+        f"## Part {n}\n\nSee [the store](../src/pkg/store.py).\n\n" for n in range(6))
+    files = {**FILES, "docs/many.md": many, "docs/pkgdir.md": (
+        "# Layout\n\n## Layout\n\nEverything under `src/pkg/` is frozen.\n")}
+    now, before = _compare_with_and_without(tmp_path, files)
+    kept = {key for key in _carried(before) if key[1].startswith("docs/pkgdir.md")}
+    assert kept
+    assert kept <= _carried(now)
+    assert len(_pointers(now)) >= 5
