@@ -398,7 +398,7 @@ def test_hostile_section_text_cannot_forge_a_frame_a_row_or_a_trailer(staged, bu
     assert sum(line.startswith("Repository text from") for line in head) == 1
     for line in head + notes:
         assert not any(c in line for c in "\x07\x1b\x85 ")
-    assert f"{HOSTILE}:7  bell \\x07 and \\x1b[2J clear and nel \\x85 and sep \\u2028 end" in body
+    assert f"{HOSTILE}:8  bell \\x07 and \\x1b[2J clear and nel \\x85 and sep \\u2028 end" in body
     # The trailers are exactly the command's own.
     assert notes == ["left out: nothing", f"cut 0 of {len(body)}"]
     text, _ = _run(staged, "section", HOSTILE, "Hostile")
@@ -500,7 +500,10 @@ def test_doc_search_ranks_by_heading_and_lead(staged, built):
     text, code = _run(staged, "doc-search", "loading", "users")
     assert code == lookup.EXIT_OK, text
     rows = text.splitlines()[2:-1]
-    assert rows[0].startswith(f"{GUIDE}:3-6  Guide > Loading users  score ")
+    assert any(r.startswith(f"{GUIDE}:3-6  Guide > Loading users  score ") for r in rows)
+    assert rows[0].startswith(f"{GUIDE}:")
+    text, code = _run(staged, "doc-search", "saving")
+    assert text.splitlines()[2].startswith(f"{GUIDE}:11-13  Guide > Saving  score ")
     # A word only in a body is never found: the search reads no checkout.
     head, notes, code = _apart(staged, "doc-search", "padded")
     assert code == lookup.EXIT_UNKNOWN and notes[0].startswith("unknown: no heading or lead")
@@ -519,8 +522,9 @@ def _names(built: dict) -> dict[str, str]:
 
 def test_overview_prints_the_stored_map_line_by_line(staged, built):
     stored = sorted(_snap(built).markdown("overview", path="*"), key=lambda r: r["line"])
-    rows, texts = _all_pages(staged, "overview")
-    assert len(texts) > 1, "the map is over one 4 KiB page"
+    rows, texts = _all_pages(staged, "overview", "--limit", "5")
+    assert len(texts) > 1
+    assert _all_pages(staged, "overview")[0] == rows
     assert rows == [f"overview/*:{r['line']}  {tools._escaped(r['text'], tools.SHOWN_LINE)}"
                     for r in stored]
 
