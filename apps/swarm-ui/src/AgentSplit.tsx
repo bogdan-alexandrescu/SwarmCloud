@@ -471,6 +471,7 @@ export function AgentSplit({
               theater={theater || theaterAsked.current === taskId}
               onHandoffReady={reload}
               onPicture={setPicture}
+              go={go}
             />
           ) : selected === 'browser' && held ? null : selected === 'logs' && task !== null ? (
             <AgentLogs key={taskId} task={task} />

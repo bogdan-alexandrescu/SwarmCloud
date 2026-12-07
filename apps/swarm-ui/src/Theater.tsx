@@ -48,7 +48,18 @@
 // never drawn. With no list passed, the host reads the tenant's live browser
 // agents itself -- the Agents list's Live filter, `liveBrowserRows`, needs-you
 // first -- and goes to the chosen one's `…/browser?theater=1`. A caller with
-// its own list (the workflow graph's live steps) still passes it.
+// its own list (the workflow graph's live steps) still passes it. With `wf`
+// in the route (the graph card's ⤢), the host reads that workflow and walks
+// its live steps (`workflowLiveAgents`), the tenant's list only when the
+// read fails; every step keeps `wf`.
+//
+// THE ROUTE IS THE ONE WRITER (issue 522). Whether the theater is open
+// (`theater`), the workflow it follows (`wf`), its side tab (`side`) and the
+// replay (`replay`, `at`) are the route's view on `work/running`, read and
+// written through RouteParamsContext, never the browser's history here:
+// opening pushes (Back closes it), closing replaces and takes all five off,
+// the side tab pushes, the replay replaces. Outside a provider (a test, a
+// host on another route) the same keys are local state.
 
 import {
   createContext,
@@ -64,12 +75,15 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
-import { loadLiveRecordings, loadTasks, returnLiveControl, type LiveRecording, type LiveSession } from './api'
+import { loadLiveRecordings, loadTasks, loadWorkflow, returnLiveControl, type LiveRecording, type LiveSession } from './api'
 import { agentName, shortTaskId, useAgentName } from './agentlist'
 import { errorHeading, route, tenantQuery, type ApiError } from './fetch'
 import { liveBrowserRows, needsYou } from './Handoff'
 import { stripVerdict } from './LiveBrowser'
-import { theaterPath } from './LiveThumb'
+import { openTheaterInPlace, theaterPath, workflowLiveAgents } from './LiveThumb'
+import { routedClick } from './components'
+import { RouteParamsContext } from './routeParam'
+import { readParam, writeRaw } from './routeParams'
 import { StartupProgress } from './StartupProgress'
 import { TASK_PAGE_LIMIT } from './pageLimits'
 import { HandoffChecklist, TheaterTimeline, type TheaterHandoff } from './TheaterTimeline'
@@ -168,15 +182,86 @@ function useLiveAgents(enabled: boolean): { agents: LiveAgentRef[] | null; faile
 }
 
 /**
- * Go to another agent's theater through the router: write its path and let
- * App read it back, as Back does (`popstate`, as Overview's `openAgentPath`).
- * `wf` is kept when the walk is a workflow's steps, so its prev and next stay
- * that workflow's.
+ * WF DRIVES PREV AND NEXT (§6: "prev and next step through that workflow's
+ * live steps"): the workflow `wf` names, read while `enabled` and again every
+ * LIVE_AGENTS_POLL_MS, as its live steps (`workflowLiveAgents`, the graph's
+ * own rule). `failed` once a read fails, so the host falls back to the
+ * tenant's live agents rather than walk nothing.
  */
-function openTheaterOf(taskId: string, keepWorkflow: boolean): void {
-  const wf = keepWorkflow ? new URLSearchParams(window.location.search).get('wf') : null
-  window.history.pushState(null, '', theaterPath(taskId, wf))
-  window.dispatchEvent(new PopStateEvent('popstate'))
+function useWorkflowAgents(workflowId: string | null, enabled: boolean): { agents: LiveAgentRef[] | null; failed: boolean } {
+  const [read, setRead] = useState<{ id: string; agents: LiveAgentRef[] | null; failed: boolean } | null>(null)
+  useEffect(() => {
+    if (!enabled || workflowId === null) return
+    let live = true
+    const tick = async (): Promise<void> => {
+      const r = await loadWorkflow(workflowId)
+      if (!live) return
+      if (r.status === 'ok' || r.status === 'stale') {
+        const byId = new Map(r.data.tasks.map((t) => [t.id, t]))
+        setRead({ id: workflowId, agents: workflowLiveAgents(r.data.workflow, byId), failed: false })
+      } else {
+        setRead((was) => (was !== null && was.id === workflowId && was.agents !== null ? was : { id: workflowId, agents: null, failed: true }))
+      }
+    }
+    void tick()
+    const id = setInterval(() => void tick(), LIVE_AGENTS_POLL_MS)
+    return () => {
+      live = false
+      clearInterval(id)
+    }
+  }, [workflowId, enabled])
+  if (workflowId === null || read === null || read.id !== workflowId) return { agents: null, failed: false }
+  return { agents: read.agents, failed: read.failed }
+}
+
+/** The route keys the theater owns on `work/running` (routeParams.ts). */
+type TheaterKey = 'theater' | 'wf' | 'side' | 'replay' | 'at'
+type TheaterPatch = Partial<Record<TheaterKey, string | null>>
+const THEATER_ROUTE = 'work/running' as const
+
+/** A registry value back to the string the theater holds: the flag as `1`, text as itself, absent as null. */
+function rawOf(value: unknown): string | null {
+  if (value === true) return '1'
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+/**
+ * The theater's keys: the route's view when a provider for `work/running` is
+ * in reach (the one writer: `onView`, push or replace), else local state.
+ * Several keys written in one patch are one write; a write made before the
+ * route has rendered the last one builds on it, not on the stale view.
+ */
+function useTheaterView(initial: TheaterPatch = {}): { routed: boolean; get: (key: TheaterKey) => string | null; write: (patch: TheaterPatch, push: boolean) => void } {
+  const ctx = useContext(RouteParamsContext)
+  const routed = ctx !== null && ctx.routeKey === THEATER_ROUTE
+  const [local, setLocal] = useState<TheaterPatch>(initial)
+  const view = routed ? ctx.view : ''
+  const latest = useRef(view)
+  const seen = useRef(view)
+  if (seen.current !== view) {
+    seen.current = view
+    latest.current = view
+  }
+  const onView = routed ? ctx.onView : null
+  const get = useCallback(
+    (key: TheaterKey): string | null => (routed ? rawOf(readParam(THEATER_ROUTE, view, key)) : local[key] ?? null),
+    [routed, view, local],
+  )
+  const write = useCallback(
+    (patch: TheaterPatch, push: boolean): void => {
+      if (onView === null) {
+        setLocal((was) => ({ ...was, ...patch }))
+        return
+      }
+      let next = latest.current
+      for (const [key, value] of Object.entries(patch)) next = writeRaw(next, key, value ?? null)
+      if (next === latest.current) return
+      latest.current = next
+      onView(next, { push })
+    },
+    [onView],
+  )
+  return { routed, get, write }
 }
 
 // ---------------------------------------------------------------------------
@@ -378,7 +463,8 @@ export interface TheaterSlots {
   agents?: readonly LiveAgentRef[]
   /**
    * Go to another live agent with the theater kept open (its tab owns its
-   * session). By default, its `…/browser?theater=1` through the router.
+   * session). By default, its `…/browser?theater=1` (`wf` kept) through
+   * the host's `go`.
    */
   onNavigate?: (taskId: string) => void
   /** The tab's log view, the same component its logs toggle shows. */
@@ -404,44 +490,47 @@ export interface TheaterSlots {
 
 export interface TheaterHostProps extends TheaterSlots {
   session: TheaterSession
-  /** Open on mount: the graph card's ⤢ and the banner's "Open in theater" land here. */
+  /**
+   * Open on mount: the graph card's ⤢ and the banner's "Open in theater"
+   * land here. Inside the route, `theater=1` in the view is what opens it;
+   * this, set while the view lacks it, writes it there once (replace).
+   */
   initiallyOpen?: boolean
+  /** App's router, for prev, next and OTHER LIVE; without it the address is opened in place (`openTheaterInPlace`). */
+  go?: (to: string) => void
   children: ReactNode
 }
 
 /**
- * THE ADDRESS FOLLOWS THE THEATER (QA12-16). Opening by ⤢, `T` or the banner
- * did not put `?theater=1` in the address, so a reload or a copied link
- * dropped it. Replaced, not pushed: open and close are a view of the same
- * tab, and Back should leave the tab, not toggle the theater. Only on a
- * Browser tab's address (`…/browser`), the one `?theater=1` is read from
- * (paths.ts); the rest of the query (`wf`) is kept.
+ * THE ADDRESS FOLLOWS THE THEATER (QA12-16; issue 522). Opening by ⤢, `T` or
+ * the banner writes `theater=1` into the route's view, PUSHED, so Back
+ * closes the theater and a reload or a copied link keeps it; Esc and the
+ * close control REPLACE, taking `theater`, `wf`, `side`, `replay` and `at`
+ * off. The route is the one writer: the host reads its open state from the
+ * view and writes nothing to the browser's history itself.
  */
-function syncTheaterQuery(open: boolean): void {
-  const { pathname, search, hash } = window.location
-  if (!/\/browser\/?$/.test(pathname)) return
-  const q = new URLSearchParams(search)
-  if ((q.get('theater') === '1') === open) return
-  if (open) q.set('theater', '1')
-  else q.delete('theater')
-  const rest = q.toString()
-  window.history.replaceState(window.history.state, '', `${pathname}${rest ? `?${rest}` : ''}${hash}`)
-}
+const CLOSED: TheaterPatch = { theater: null, wf: null, side: null, replay: null, at: null }
 
-export function TheaterHost({ session, initiallyOpen = false, children, ...slots }: TheaterHostProps) {
-  const [open, setOpen] = useState(initiallyOpen)
+export function TheaterHost({ session, initiallyOpen = false, go, children, ...slots }: TheaterHostProps) {
+  const tv = useTheaterView(initiallyOpen ? { theater: '1' } : {})
+  const open = tv.get('theater') === '1'
+  const wf = tv.get('wf')
   const selfRead = slots.agents === undefined
-  const loaded = useLiveAgents(open && selfRead)
+  const fromWorkflow = useWorkflowAgents(wf, open && selfRead)
+  const tenantWide = wf === null || fromWorkflow.failed
+  const loaded = useLiveAgents(open && selfRead && tenantWide)
   // NOT READ YET IS NOT NONE (BT-008, archived issue 2423): this was `loaded ?? []`, so the
   // theater said "No other live browser agent." for the seconds before the
   // first read answered, while four were running. The theater is handed the
   // null and says it is reading.
-  const agents = selfRead ? loaded.agents : slots.agents
-  const agentsFailed = selfRead && loaded.failed
+  const walked = tenantWide ? loaded.agents : fromWorkflow.agents
+  const agents = selfRead ? walked : slots.agents
+  const agentsFailed = selfRead && tenantWide && loaded.failed
   const onNavigate = useMemo(
-    () => slots.onNavigate ?? ((taskId: string) => openTheaterOf(taskId, !selfRead)),
-    [slots.onNavigate, selfRead],
+    () => slots.onNavigate ?? ((taskId: string) => (go ?? openTheaterInPlace)(theaterPath(taskId, wf))),
+    [slots.onNavigate, go, wf],
   )
+  const write = tv.write
   const hostRef = useRef<HTMLDivElement>(null)
   const saved = useRef<{ scroll: Array<[Element, number]>; focus: Element | null } | null>(null)
 
@@ -449,18 +538,18 @@ export function TheaterHost({ session, initiallyOpen = false, children, ...slots
     if (saved.current === null) {
       saved.current = { scroll: scrollPositions(hostRef.current), focus: document.activeElement }
     }
-    setOpen(true)
-  }, [])
-  const close = useCallback(() => setOpen(false), [])
+    write({ theater: '1' }, true)
+  }, [write])
+  const close = useCallback(() => write(CLOSED, false), [write])
 
-  // Not on mount when closed: a tab that opens without the theater leaves an
-  // address it did not write alone. Every change after, and an open mount.
-  const synced = useRef(false)
+  // Asked to open on mount (a request held through start-up) while the
+  // route's view lacks it: written there once, in place.
+  const asked = useRef(initiallyOpen && tv.routed)
   useEffect(() => {
-    if (!synced.current && !open) return
-    synced.current = true
-    syncTheaterQuery(open)
-  }, [open])
+    if (!asked.current) return
+    asked.current = false
+    if (!open) write({ theater: '1' }, false)
+  }, [open, write])
 
   // Esc returns to the tab AT THE SAME SCROLL (§6): restored after the tab is
   // back in the layout, before paint. FOCUS GOES TO ⤢ (LB-V2, visual QA pass
@@ -499,7 +588,9 @@ export function TheaterHost({ session, initiallyOpen = false, children, ...slots
       <div ref={hostRef} className="th-host">
         {children}
       </div>
-      {open ? <Theater session={session} onClose={close} {...slots} agents={agents} agentsFailed={agentsFailed} onNavigate={onNavigate} /> : null}
+      {open ? (
+        <Theater session={session} onClose={close} {...slots} agents={agents} agentsFailed={agentsFailed} onNavigate={onNavigate} workflowId={wf} />
+      ) : null}
     </TheaterContext.Provider>
   )
 }
@@ -550,13 +641,55 @@ export interface TheaterProps extends Omit<TheaterSlots, 'agents'> {
   agents?: readonly LiveAgentRef[] | null
   /** The host's last read of the live agents failed; with `agents` null nothing was ever read. */
   agentsFailed?: boolean
+  /** The workflow prev and next walk (`wf`), kept in OTHER LIVE's links. */
+  workflowId?: string | null
 }
 
-export function Theater({ session, onClose, agents, agentsFailed = false, onNavigate, logs, device, control, take, strip, handoff }: TheaterProps) {
+const LEFT_TABS: ReadonlySet<string> = new Set<LeftTab>(['handoff', 'timeline', 'logs'])
+
+/**
+ * A segment as `?replay=` names it: `<attempt>.<seq>`. An attempt id is
+ * `[A-Za-z0-9_-]` (SEGMENT_ID), so the dot is unambiguous, and two attempts'
+ * segment 0 are not the same replay.
+ */
+export function replaySegmentId(segment: Pick<RecordingSegment, 'attempt_id' | 'seq'>): string {
+  return `${segment.attempt_id}.${segment.seq}`
+}
+
+/** `?at=` as whole seconds into its segment; null for anything that is not one. */
+function atSeconds(raw: string | null): number | null {
+  if (raw === null || !/^\d+$/.test(raw)) return null
+  const n = Number(raw)
+  return Number.isSafeInteger(n) ? n : null
+}
+
+export function Theater({
+  session,
+  onClose,
+  agents,
+  agentsFailed = false,
+  onNavigate,
+  workflowId = null,
+  logs,
+  device,
+  control,
+  take,
+  strip,
+  handoff,
+}: TheaterProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const [left, setLeft] = useState<LeftTab>(handoff ? 'handoff' : 'timeline')
+  const tv = useTheaterView()
+  const writeView = tv.write
+  // THE SIDE TAB IS `?side=` (issue 522, pushed): absent, Hand-off while one
+  // is asked for, else Timeline. A Hand-off named after it resolved reads as
+  // the timeline.
+  const sideRaw = tv.get('side')
+  const side = sideRaw !== null && LEFT_TABS.has(sideRaw) ? (sideRaw as LeftTab) : null
+  const fallbackTab: LeftTab = handoff ? 'handoff' : 'timeline'
+  const left: LeftTab = side === 'handoff' && !handoff ? 'timeline' : side ?? fallbackTab
+  const setLeft = useCallback((tab: LeftTab) => writeView({ side: tab }, true), [writeView])
   const [listing, setListing] = useState<Listing>({ status: 'loading' })
   const [playing, setPlaying] = useState<Playing | null>(null)
   const [played, setPlayed] = useState(0)
@@ -566,10 +699,33 @@ export function Theater({ session, onClose, agents, agentsFailed = false, onNavi
   }, [left])
 
   // A hand-off that arrives while the theater is open turns the column into
-  // the checklist; one that resolves gives the timeline back.
+  // the checklist (the side tab named goes, in place); one that resolves
+  // gives the timeline back (`left` above).
+  const asking = handoff != null
+  const wasAsking = useRef(asking)
   useEffect(() => {
-    setLeft((was) => (handoff ? 'handoff' : was === 'handoff' ? 'timeline' : was))
-  }, [handoff])
+    const arrived = asking && !wasAsking.current
+    wasAsking.current = asking
+    if (arrived) writeView({ side: null }, false)
+  }, [asking, writeView])
+
+  // THE REPLAY IS `?replay=<segment>&at=<seconds>` (issue 522, replaced).
+  // What the address named on arrival is played once the listing has it; a
+  // segment it does not list reads as live. Written on a seek, a pause, a
+  // segment change and as playback crosses each whole second -- never per
+  // frame.
+  const named = useRef<{ replay: string; at: number } | null>(
+    tv.get('replay') === null ? null : { replay: tv.get('replay') as string, at: atSeconds(tv.get('at')) ?? 0 },
+  )
+  const writtenAt = useRef<number | null>(null)
+  const writeReplay = useCallback(
+    (segment: RecordingSegment | null, seconds: number) => {
+      const at = Math.max(0, Math.floor(seconds))
+      writtenAt.current = segment === null ? null : at
+      writeView(segment === null ? { replay: null, at: null } : { replay: replaySegmentId(segment), at: String(at) }, false)
+    },
+    [writeView],
+  )
 
   // BORROW THE SCREEN. Layout effect, so the canvas never paints in both
   // places or in neither.
@@ -717,7 +873,7 @@ export function Theater({ session, onClose, agents, agentsFailed = false, onNavi
     }
   }, [taskId, tenantId, sessionLive])
 
-  const segments = listing.status === 'ok' ? listing.segments : []
+  const segments = useMemo(() => (listing.status === 'ok' ? listing.segments : []), [listing])
   const total = segments.length * SEGMENT_SECONDS
   const segment = playing !== null ? segments[playing.at] ?? null : null
 
@@ -729,9 +885,23 @@ export function Theater({ session, onClose, agents, agentsFailed = false, onNavi
       const offset = Math.max(0, seconds - at * SEGMENT_SECONDS)
       setPlaying({ at, offset })
       setPlayed(offset)
+      writeReplay(segments[at] ?? null, offset)
     },
-    [segments.length],
+    [segments, writeReplay],
   )
+
+  // The replay the address named, once the listing that has it answers.
+  useEffect(() => {
+    const asked = named.current
+    if (asked === null || listing.status === 'loading') return
+    named.current = null
+    const i = segments.findIndex((s) => replaySegmentId(s) === asked.replay)
+    if (i === -1) return
+    const offset = Math.min(SEGMENT_SECONDS, asked.at)
+    writtenAt.current = Math.floor(offset)
+    setPlaying({ at: i, offset })
+    setPlayed(offset)
+  }, [listing.status, segments])
 
   // A seek inside the segment already playing moves its video; a seek into
   // another one mounts that one's video, which seeks on its metadata.
@@ -936,10 +1106,17 @@ export function Theater({ session, onClose, agents, agentsFailed = false, onNavi
               const v = e.currentTarget
               if (playing.offset > 0) v.currentTime = Math.min(playing.offset, Number.isFinite(v.duration) ? v.duration : playing.offset)
             }}
-            onTimeUpdate={(e) => setPlayed(Math.min(SEGMENT_SECONDS, e.currentTarget.currentTime))}
-            onEnded={() =>
-              setPlaying((p) => (p !== null && p.at < segments.length - 1 ? { at: p.at + 1, offset: 0 } : p))
-            }
+            onTimeUpdate={(e) => {
+              const t = Math.min(SEGMENT_SECONDS, e.currentTarget.currentTime)
+              setPlayed(t)
+              if (Math.floor(t) !== writtenAt.current) writeReplay(segment, t)
+            }}
+            onPause={(e) => writeReplay(segment, e.currentTarget.currentTime)}
+            onEnded={() => {
+              if (playing.at >= segments.length - 1) return
+              setPlaying({ at: playing.at + 1, offset: 0 })
+              writeReplay(segments[playing.at + 1] ?? null, 0)
+            }}
           />
         ) : null}
         {session.screen === null && segment === null ? <p className="th-note">The browser has not connected yet.</p> : null}
@@ -972,9 +1149,17 @@ export function Theater({ session, onClose, agents, agentsFailed = false, onNavi
                 <li key={a.taskId} className={`th-agent${a.needsYou ? ' is-needs' : ''}`}>
                   <DeviceOutline preset={a.device} />
                   {onNavigate ? (
-                    <button type="button" className="th-agent-go" onClick={() => onNavigate(a.taskId)}>
+                    <a
+                      className="th-agent-go"
+                      href={theaterPath(a.taskId, workflowId)}
+                      onClick={(e) => {
+                        if (!routedClick(e)) return
+                        e.preventDefault()
+                        onNavigate(a.taskId)
+                      }}
+                    >
                       {a.label}
-                    </button>
+                    </a>
                   ) : (
                     <span className="th-agent-name">{a.label}</span>
                   )}
@@ -1041,7 +1226,10 @@ export function Theater({ session, onClose, agents, agentsFailed = false, onNavi
           className="ctl-btn th-mode"
           aria-pressed={playing === null}
           title="Back to the live browser"
-          onClick={() => setPlaying(null)}
+          onClick={() => {
+            setPlaying(null)
+            writeReplay(null, 0)
+          }}
         >
           live <span className="th-live-dot">●</span>
         </button>

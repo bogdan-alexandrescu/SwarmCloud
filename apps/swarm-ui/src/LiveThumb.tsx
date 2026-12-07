@@ -198,6 +198,17 @@ export function theaterPath(taskId: string, workflowId: string | null): string {
 }
 
 /**
+ * Open a theater address in place where no router's `go` is in reach (a
+ * theater hosted outside App's agent split): pushed, so Back returns, and
+ * read back by App's `popstate` handler, as Back is. The split hands the
+ * theater App's `go`, which this never replaces.
+ */
+export function openTheaterInPlace(href: string): void {
+  window.history.pushState(null, '', href)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
+/**
  * The console's live socket for a SESSION (§3.3 step 3, §5.2): same origin,
  * `/v1/live/{session_id}/stream`, the session id and nothing else. The one
  * swarm-api serves; the ticket travels as the socket's first message.
