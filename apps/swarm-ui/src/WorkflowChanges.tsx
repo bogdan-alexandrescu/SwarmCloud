@@ -30,6 +30,7 @@ import { stateWord } from './words'
 import { SEVERITY_LABEL, placeFinding, reviewFindings, withVerdictTriage, type Placement, type ReviewFinding, type ShownPatch } from './wfreview'
 import { TriageChip, useVerdictTriages } from './DecisionCard'
 import { InfoTip } from './InfoTip'
+import { readParam, writeParam } from './routeParams'
 import './styles/changes.css'
 
 /**
@@ -540,20 +541,13 @@ export interface ChangesAt {
 
 /** `step` and `file` from a route's query; '' is absent. */
 export function changesAtOf(view: string | null | undefined): ChangesAt {
-  const p = new URLSearchParams(view ?? '')
-  const step = p.get('step')
-  const file = p.get('file')
-  return { step: step === null || step === '' ? null : step, file: file === null || file === '' ? null : file }
+  return { step: readParam('work/workflows', view, 'step'), file: readParam('work/workflows', view, 'file') }
 }
 
 /** `query` with `step` and `file` written from `at` (each dropped when null). */
 export function withChangesAt(query: string, at: ChangesAt): string {
-  const p = new URLSearchParams(query)
-  p.delete('step')
-  p.delete('file')
-  if (at.step !== null) p.set('step', at.step)
-  if (at.file !== null) p.set('file', at.file)
-  return p.toString()
+  const cleared = writeParam(writeParam(query, 'step', null), 'file', null)
+  return writeParam(writeParam(cleared, 'step', at.step), 'file', at.file)
 }
 
 /** One column of the matrix: a step, with its task when the read carried it. */

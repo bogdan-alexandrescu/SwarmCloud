@@ -61,6 +61,7 @@ import { rememberScheduleNames } from './scheduleNames'
 import { ScheduleSources, SourcesSwitch, proposesOf } from './ScheduleSources'
 import './styles/schedules.css'
 import './styles/automate-landing.css'
+import { readParam } from './routeParams'
 import './styles/automate-cards.css'
 
 export { InApp } from './InApp'
@@ -71,7 +72,7 @@ export { WaitingOnYouCard } from './WaitingOnYouCard'
 type Scope = 'mine' | 'all'
 
 function scopeOf(view: string | null): Scope {
-  return view !== null && new URLSearchParams(view).get('scope') === 'all' ? 'all' : 'mine'
+  return readParam('automate/schedules', view, 'scope')
 }
 
 /**
@@ -120,8 +121,7 @@ function ScopeSwitch({ scope, go }: { scope: Scope; go: (to: string) => void }) 
 /** The schedule a Schedules address names (`schedule=<id>`), or null for the list. */
 function scheduleOf(view: string | null): string | null {
   if (view === null || view === '') return null
-  const id = new URLSearchParams(view).get('schedule')
-  return id === null || id === '' ? null : id
+  return readParam('automate/schedules', view, 'schedule')
 }
 
 /** A dry-run schedule is not a real one, and says so wherever its state is drawn (AUT-3). */
@@ -1152,10 +1152,10 @@ async function loadListAndRepos(): Promise<Result<Landing>> {
 
 export function SchedulesScreen({ view, go }: { view: string | null; go: (to: string) => void }) {
   const scheduleId = scheduleOf(view)
-  if (scheduleId === NEW_SCHEDULE) return <NewSchedule go={go} type={scheduleTypeOf(new URLSearchParams(view ?? '').get('type'))} />
+  if (scheduleId === NEW_SCHEDULE) return <NewSchedule go={go} type={scheduleTypeOf(readParam('automate/schedules', view, 'type'))} />
   if (scheduleId !== null) {
-    const q = new URLSearchParams(view ?? '')
-    if (q.get('edit') === '1') return <ScheduleDetail scheduleId={scheduleId} go={go} tab={detailTabOf(q.get('tab'))} editing />
+    const tab = readParam('automate/schedules', view, 'tab')
+    if (readParam('automate/schedules', view, 'edit')) return <ScheduleDetail scheduleId={scheduleId} go={go} tab={detailTabOf(tab)} editing />
     // ONE SCHEDULE OPENS IN A SIDE SHEET OVER THE LIST (frame A2): the list
     // stays drawn and in view on the left at desktop width; on a phone the
     // sheet is the page (automate-sheet.css).
@@ -1164,7 +1164,7 @@ export function SchedulesScreen({ view, go }: { view: string | null; go: (to: st
         <div className="as-under">
           <ScheduleListScreen go={go} scopeSwitch={null} open={scheduleId} />
         </div>
-        <ScheduleDetail scheduleId={scheduleId} go={go} tab={detailTabOf(q.get('tab'))} />
+        <ScheduleDetail scheduleId={scheduleId} go={go} tab={detailTabOf(tab)} />
       </div>
     )
   }

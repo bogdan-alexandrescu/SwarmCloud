@@ -20,6 +20,7 @@
  */
 import { AGENT_TABS, RECENT_STATES, agentList, agentListQuery, listFlags, parseAgentList, type AgentList, type AgentTab, type RecentState } from './agentlist'
 import { HELP, HELP_GROUPS, HELP_ROUTE, type TopicId } from './help'
+import { decodeSegment, type LinkNoticeData } from './routeParams'
 
 /** The non-section addresses this file knows by name. */
 /**
@@ -817,6 +818,12 @@ export interface PathRoute {
    * `agentTab` alone.
    */
   list?: AgentList
+  /**
+   * What the link named that this console could not honour (issue 520): an id
+   * segment with a malformed percent escape opens the list that id would have
+   * opened, and says so. Absent for a link it reads in full.
+   */
+  notice?: LinkNoticeData
 }
 
 /**
@@ -839,6 +846,11 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   const query = search.replace(/^\?/, '')
   const seg = path.split('/').slice(1)
   const plain = (address: string): PathRoute => ({ address, agentTab: null })
+  // AN ID SEGMENT THAT WILL NOT DECODE (`/workflows/%E0`): a bare
+  // decode threw URIError inside App's `useState(fromLocation)`,
+  // and the whole console drew the error boundary. The list page opens
+  // instead, saying the thing the link named was not found.
+  const notFound = (address: string, thing: string): PathRoute => ({ address, agentTab: null, notice: { kind: 'not-found', thing } })
 
   if (path === '/') return plain('overview/now')
 
@@ -874,7 +886,9 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     const last = seg[seg.length - 1] ?? ''
     const pane = seg.length >= 3 && WORKFLOW_PANES.includes(last) ? last : null
     const idSegs = pane === null ? seg.slice(1) : seg.slice(1, -1)
-    const params = new URLSearchParams({ wf: decodeURIComponent(idSegs.join('/')) })
+    const wf = decodeSegment(idSegs.join('/'))
+    if (wf === null) return notFound('work/workflows', 'Workflow')
+    const params = new URLSearchParams({ wf })
     if (pane !== null) params.append('tab', pane)
     for (const [k, v] of new URLSearchParams(query)) if (k !== 'wf' && (pane === null || k !== 'tab')) params.append(k, v)
     return plain(`work/workflows?${params.toString()}`)
@@ -885,7 +899,9 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     const last = seg[seg.length - 1] ?? ''
     const pane = seg.length >= 3 && RUN_PANES.includes(last) ? last : null
     const idSegs = pane === null ? seg.slice(1) : seg.slice(1, -1)
-    const params = new URLSearchParams({ run: decodeURIComponent(idSegs.join('/')) })
+    const run = decodeSegment(idSegs.join('/'))
+    if (run === null) return notFound('work/runs', 'Run')
+    const params = new URLSearchParams({ run })
     if (pane !== null) {
       params.set('tab', pane)
       const given = new URLSearchParams(query)
@@ -898,7 +914,9 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   }
 
   if (seg[0] === 'automate' && seg[1] === 'schedules' && seg[2] !== undefined && seg[2] !== '' && (seg.length === 3 || (seg.length === 4 && seg[3] === 'edit'))) {
-    const q = new URLSearchParams({ schedule: decodeURIComponent(seg[2]) })
+    const schedule = decodeSegment(seg[2])
+    if (schedule === null) return notFound('automate/schedules', 'Schedule')
+    const q = new URLSearchParams({ schedule })
     const type = seg[2] === 'new' && seg.length === 3 ? scheduleTypeOf(new URLSearchParams(query).get('type')) : null
     if (type !== null) q.set('type', type)
     const tab = new URLSearchParams(query).get('tab')
@@ -912,7 +930,9 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   // saved link still opens the item, the bar rewritten once by App's normalise.
   const approvalId = seg[0] === 'automate' && seg[1] === 'approvals' && seg.length === 3 ? seg[2] : seg[0] === 'approvals' && seg.length === 2 ? seg[1] : undefined
   if (approvalId !== undefined && approvalId !== '') {
-    const q = new URLSearchParams({ approval: decodeURIComponent(approvalId) })
+    const approval = decodeSegment(approvalId)
+    if (approval === null) return notFound('automate/approvals', 'Approval')
+    const q = new URLSearchParams({ approval })
     const from = new URLSearchParams(query)
     for (const k of APPROVAL_PATH_KEYS) {
       const v = from.get(k)
@@ -921,7 +941,10 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     return plain(`automate/approvals?${q.toString()}`)
   }
 
-  if (seg[0] === 'qa-runs' && seg.length === 2 && seg[1] !== '') return plain(qaRunAddress(decodeURIComponent(seg[1]!)))
+  if (seg[0] === 'qa-runs' && seg.length === 2 && seg[1] !== '') {
+    const group = decodeSegment(seg[1]!)
+    return group === null ? notFound(QA_LINK_ADDRESS, 'QA run') : plain(qaRunAddress(group))
+  }
 
   // A repository's pages: `/config/repositories/<id>/...`, and the same tail
   // under `/repositories`, where they were until CONFIG-NAV.
@@ -933,7 +956,8 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
       return picked === null || picked === '' ? at({ page: 'register' }) : at({ page: 'register', repo: picked })
     }
     if (repoTail[0] === 'tokens') return repoTail[1] === 'permissions' ? at({ page: 'permissions' }) : at({ page: 'tokens' })
-    const repo = decodeURIComponent(repoTail[0] ?? '')
+    const repo = decodeSegment(repoTail[0] ?? '')
+    if (repo === null) return notFound('config/repositories', 'Repository')
     const tab = repoTail[1]
     if (tab === undefined || !REPO_TABS.includes(tab)) return at({ repo })
     const extra: Record<string, string> = {}
