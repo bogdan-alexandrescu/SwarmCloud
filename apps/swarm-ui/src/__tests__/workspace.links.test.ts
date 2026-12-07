@@ -14,7 +14,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { addressToPath, addressToPathIn, pathToAddress } from '../paths'
+import { addressToPath, addressToPathIn, pathToAddress, withQuery } from '../paths'
 import { classifiedTabs, isWorkspaceScoped, linkWorkspace, setLinkWorkspace, withoutWorkspace } from '../workspaceAddress'
 
 /** What `addressToPath(address)` wrote before this step, one row at least per section, captured from the code then. */
@@ -201,5 +201,17 @@ describe('addressToPathIn: a link that names its own workspace', () => {
   it('adds nothing to a page that is not scoped', () => {
     expect(addressToPathIn('admin/workspaces/ops', 'ops')).toBe('/admin/workspaces/ops')
     expect(addressToPathIn('help', 'ops')).toBe('/help')
+  })
+})
+
+describe('withQuery: a caller adding its own pairs to a written path', () => {
+  it('keeps the workspace last and the path byte for byte without one', () => {
+    expect(withQuery('/capacity/holders', 'pool=x')).toBe('/capacity/holders?pool=x')
+    expect(withQuery('/capacity/holders?a=1', 'pool=x')).toBe('/capacity/holders?a=1&pool=x')
+    expect(withQuery('/capacity/holders', '')).toBe('/capacity/holders')
+    // MUTATION: `${path}?${query}` -> '/capacity/holders?workspace=eng?pool=x' and this fails.
+    expect(withQuery('/capacity/holders?workspace=eng', 'pool=x')).toBe('/capacity/holders?pool=x&workspace=eng')
+    expect(withQuery('/agents/live/t_1/browser?workspace=eng', 'theater=1&wf=w')).toBe('/agents/live/t_1/browser?theater=1&wf=w&workspace=eng')
+    expect(withQuery('/automate/pipeline?workspace=eng#later', 'source=x')).toBe('/automate/pipeline?source=x&workspace=eng#later')
   })
 })

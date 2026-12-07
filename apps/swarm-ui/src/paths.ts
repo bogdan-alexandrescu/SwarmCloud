@@ -21,7 +21,7 @@
 import { AGENT_TABS, RECENT_STATES, agentList, agentListQuery, listFlags, parseAgentList, type AgentList, type AgentTab, type RecentState } from './agentlist'
 import { HELP, HELP_GROUPS, HELP_ROUTE, type TopicId } from './help'
 import { decodeSegment, type LinkNoticeData } from './routeParams'
-import { isWorkspaceScoped, linkWorkspace, withWorkspace } from './workspaceAddress'
+import { isWorkspaceScoped, linkWorkspace, withWorkspace, workspaceIn } from './workspaceAddress'
 
 /** The non-section addresses this file knows by name. */
 /**
@@ -715,6 +715,24 @@ export function pathIsWorkspaceScoped(path: string): boolean {
   const head = path.replace(/^\//, '').split(/[/?#]/)[0] ?? ''
   const at = Object.prototype.hasOwnProperty.call(PATH_SECTIONS, head) ? PATH_SECTIONS[head] : undefined
   return at !== undefined && isWorkspaceScoped(at[0], at[1])
+}
+
+/**
+ * `path` (as `addressToPath` wrote it) with `query` (no leading `?`) added to
+ * its query, the workspace key kept last and any fragment kept after: for a
+ * caller that adds its own pairs to a written path. Concatenating `?${query}`
+ * onto a path that names its workspace would write `?workspace=x?pool=y`.
+ */
+export function withQuery(path: string, query: string): string {
+  if (query === '') return path
+  const hashAt = path.indexOf('#')
+  const beforeHash = hashAt === -1 ? path : path.slice(0, hashAt)
+  const fragment = hashAt === -1 ? '' : path.slice(hashAt)
+  const ws = workspaceIn(beforeHash.includes('?') ? beforeHash.slice(beforeHash.indexOf('?')) : '')
+  // With no workspace named the path is kept byte for byte, as it always was.
+  const head = ws === null ? beforeHash : withWorkspace(beforeHash, null)
+  const joined = `${head}${head.includes('?') ? '&' : '?'}${query}${fragment}`
+  return ws === null ? joined : withWorkspace(joined, ws)
 }
 
 /** `addressToPath` naming no workspace, for App's `pathFor`, which names the route's own (workspaceRoute.ts). */
