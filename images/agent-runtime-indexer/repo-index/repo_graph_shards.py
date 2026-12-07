@@ -104,10 +104,30 @@ The manifest names its `compression`, so a later zstd writer is a new value,
 not a format break. Measured on this repository (lane RI9): gzip -9 holds
 the graph to about a seventh of its JSON-lines size.
 
-THE 256 MiB CEILING (§2.5). Over it, the context layers go first (they are
-advisory, and rebuilt from the clone on every run): history, co-change, test
-fixes and test runners (`context:history` in `truncated`), then rules
-(`context:rules`); `cannot_push` stays. Still over, symbol edges below confidence 0.4 are
+THE DOCUMENT LAYER (docs/design/document-layer.md, lane "Writer"). The
+manifest also carries `markdown_shards` and `markdown`: the Markdown sections
+and the edges that join them to files, symbols and each other, as
+`repo_index_markdown.extract` (beside this file) reads them from the clone, with
+no language model. `sections` by the doc's directory, `doc_edges` by the
+target's, `doc_out` by the source's (`MARKDOWN_LAYERS`); `markdown` says
+whether it is there, why not, its version, its counts, every cut, whether it
+was rebuilt in full or on the base, and `stability`, the share of the base's
+section ids that survived. A FIFTH key, not `document_shards`, whose checker
+refuses any layer but `document`: an older image would refuse every new
+manifest in `referenced_blobs`, and its sweep would stop. Rows are pointers
+and the author's own lead of at most 200 characters, never a copy of the text
+and never a summary (owner, 2026-12-06). One shard is held to 1 MiB raw and the
+layer to 32 MiB (heuristic edges, then all edges, then sections go); every cut
+is named in `markdown.truncated`. Without a clone, or when the pass fails, the
+graph is written exactly as before, with `markdown.available` false and why.
+
+THE 256 MiB CEILING (§2.5). Over it, the document layer goes first, the newest
+and least measured: its heuristic edges (`markdown:heuristic`, under 0.8),
+then every edge (`markdown:edges`), then its sections (`markdown:sections`).
+Then the context layers (they are advisory, and rebuilt from the clone on
+every run): history, co-change, test fixes and test runners
+(`context:history` in `truncated`), then rules (`context:rules`);
+`cannot_push` stays. Still over, symbol edges below confidence 0.4 are
 dropped first (`call_edges:below_0.4` in `truncated`); still over, every
 symbol edge goes and the module-level `import` edges stay
 (`call_edges:symbol`); still over, nothing is written and the run says why.
@@ -211,7 +231,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Protocol
+from collections.abc import Mapping
+from typing import Any, Callable, Iterable, Iterator, Protocol
 
 GRAPH_SCHEMA = "swarm.repo-graph/v1"
 MANIFEST_SCHEMA = "swarm.repo-graph-manifest/v1"
@@ -295,6 +316,38 @@ INDEX_SCHEMA = "swarm.repo-index/v1"
 MAX_DOCUMENT_BYTES = 512 * 1024
 #: The history module, beside this file in the image (/opt/repo-index/).
 HISTORY_MODULE = "repo_index_history"
+#: The document layer (docs/design/document-layer.md, lane "Writer"), under
+#: `markdown_shards`, and the version of its row shapes (`markdown.version`):
+#:
+#:   sections   one row per Markdown section, by `module_of` of the doc
+#:   doc_edges  every edge, by `module_of` of its target (a section's or a
+#:              symbol's file): "which sections name this file" reads one shard,
+#:              as `callers` is keyed by the callee
+#:   doc_out    the same edges, by `module_of` of where they start
+#:   overview   the overview lane's map and pages. Known to the checker before
+#:              that lane writes it, so an image of this lane still reads, and
+#:              sweeps, the manifests the next one writes; nothing here writes it.
+MARKDOWN_LAYERS = ("sections", "doc_edges", "doc_out", "overview")
+MARKDOWN_VERSION = 1
+#: The extractor, beside this file in the image (repo_index_markdown.extract).
+MARKDOWN_MODULE = "repo_index_markdown"
+#: The design's "Size bounds": the layer's raw bytes, and one shard's. The
+#: layer cap is enforced heuristic edges first, then all edges, then sections;
+#: a shard over its cap keeps its first rows in stored order and drops the rest.
+MAX_MARKDOWN_BYTES = 32 * 1024 * 1024
+MAX_MARKDOWN_SHARD_BYTES = 1024 * 1024
+#: An edge under this confidence is heuristic: the first group to go.
+MARKDOWN_HEURISTIC = 0.8
+#: Over a cap, the groups dropped in this order, each named in `truncated`.
+#: Over the commit ceiling they go before the context groups: the newest and
+#: least measured layer goes first.
+MARKDOWN_DROP = (("markdown:heuristic", "edges under 0.8"), ("markdown:edges", "every edge"),
+                 ("markdown:sections", "the sections"))
+#: More changed files than this and the layer is rebuilt in full. Restated
+#: from repo_index_extract.MAX_INCREMENTAL_CHANGES (that module needs the
+#: extractor's environment, and this one runs on the image's bare python3.11);
+#: a test holds the two equal.
+MAX_INCREMENTAL_CHANGES = 300
 #: Term buckets are the first TERM_BUCKET_CHARS hex characters of the term's
 #: sha256: 256 buckets. A query of a handful of terms reads that many shards,
 #: and a one-file change rewrites only the buckets of the terms it touched.
@@ -853,6 +906,15 @@ def _epoch(value: Any) -> int:
         return 0
 
 
+def _int(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _first_line(row: dict) -> int:
+    lines = row.get("lines")
+    return _int(lines[0]) if isinstance(lines, list) and lines else 0
+
+
 _ORDER: dict[str, Callable[[dict], tuple]] = {
     "symbols": lambda s: (str(s.get("path")), s.get("start_line") or 0, str(s.get("id"))),
     "callers": lambda e: (str(e.get("to")), str(e.get("from")), str(e.get("kind"))),
@@ -875,6 +937,14 @@ _ORDER: dict[str, Callable[[dict], tuple]] = {
                         str(r.get("evidence")), int(r.get("line") or 0)),
     "cannot_push": lambda r: (str(r.get("pattern")),),
     "test_runners": lambda r: (str(r.get("test")),),
+    # The document layer (docs/design/document-layer.md, "The shard format is
+    # the existing one"): sections by (path, first line); edges by (to, from,
+    # line) where they are keyed by target, and by (from, to, line) where they
+    # are keyed by source, as `callers` and `callees` are. Equal keys fall back
+    # to the canonical line (`encode_shard`), so the order is total.
+    "sections": lambda r: (str(r.get("path")), _first_line(r)),
+    "doc_edges": lambda e: (str(e.get("to")), str(e.get("from")), _int(e.get("line"))),
+    "doc_out": lambda e: (str(e.get("from")), str(e.get("to")), _int(e.get("line"))),
 }
 
 
@@ -983,10 +1053,12 @@ def _encode_layers(grouped: dict[str, dict[str, list[dict]]], blobs: dict[str, b
 
 
 def _shard_all(document: dict, edges: list[dict], context: dict[str, list[dict]],
-               sections: dict[str, list[dict]]
-               ) -> tuple[dict, dict, dict, dict, dict[str, bytes], int, int]:
-    """(manifest shards, index shards, context shards, document shards, blobs by
-    hex digest, stored bytes, raw bytes)."""
+               sections: dict[str, list[dict]],
+               markdown: dict[str, dict[str, list[dict]]] | None = None
+               ) -> tuple[dict, dict, dict, dict, dict, dict[str, bytes], int, int]:
+    """(manifest shards, index shards, context shards, document shards, markdown
+    shards, blobs by hex digest, stored bytes, raw bytes). `markdown` is
+    `_markdown_layers`' answer, already within its caps."""
     blobs: dict[str, bytes] = {}
     table = _encode_layers(_layers(document, edges), blobs)
     index_table = _encode_layers(_index_layers(document), blobs)
@@ -994,11 +1066,14 @@ def _shard_all(document: dict, edges: list[dict], context: dict[str, list[dict]]
     document_table = _encode_layers(
         {DOCUMENT_LAYER: {name: rows for name, rows in sections.items() if rows}}
         if sections else {}, blobs)
+    markdown_table = _encode_layers(markdown or {}, blobs)
     stored_total = sum(len(b) for b in blobs.values())
     raw_total = sum(entry["raw_bytes"]
-                    for tab in (table, index_table, context_table, document_table)
+                    for tab in (table, index_table, context_table, document_table,
+                                markdown_table)
                     for layer in tab.values() for entry in layer.values())
-    return table, index_table, context_table, document_table, blobs, stored_total, raw_total
+    return (table, index_table, context_table, document_table, markdown_table, blobs,
+            stored_total, raw_total)
 
 
 def _context_meta(context: dict | None) -> tuple[dict[str, list[dict]], dict]:
@@ -1053,18 +1128,106 @@ def _document_meta(index: Any, commit_sha: str) -> tuple[dict[str, list[dict]], 
                       if isinstance(truncated, list) else []}
 
 
+def _markdown_meta(markdown: dict | None) -> tuple[dict[str, list[dict]], dict]:
+    """(rows, the manifest's `markdown`) from `markdown_rows`' (or `mine_markdown`'s) answer.
+
+    Like `_context_meta`: without an answer, or with one that says the layer
+    is not available, nothing is stored and the block says why.
+    """
+    base: dict[str, Any] = {"version": MARKDOWN_VERSION, "available": False, "reason": None,
+                            "rebuilt": None, "full_reason": None, "truncated": [],
+                            "dropped": {}, "stability": None}
+    if markdown is None:
+        return {}, {**base, "reason": "no clone was given to the writer; the document layer "
+                                      "is not known"}
+    meta = {**base, **dict(markdown.get("meta") or {}), "version": MARKDOWN_VERSION}
+    rows = markdown.get("rows") or {}
+    sections, edges = rows.get("sections"), rows.get("edges")
+    if meta.get("available") is not True or not isinstance(sections, list) \
+            or not isinstance(edges, list):
+        meta["available"] = False
+        meta["reason"] = meta.get("reason") or "the document layer's rows are malformed"
+        return {}, meta
+    return {"sections": list(sections), "edges": list(edges)}, meta
+
+
+#: The layers still stored after the first n groups of `MARKDOWN_DROP` went.
+_MARKDOWN_KEPT = (("sections", "doc_edges", "doc_out"), ("sections", "doc_edges", "doc_out"),
+                  ("sections",), ())
+
+
+def _row_bytes(row: dict) -> int:
+    """A row's raw bytes in a shard: its canonical line and the newline."""
+    return len(canonical(row)) + 1
+
+
+def _markdown_layers(rows: dict[str, list[dict]], level: int, cuts: dict[str, int]
+                     ) -> dict[str, dict[str, list[dict]]]:
+    """The layer's shards with the first `level` groups of `MARKDOWN_DROP` dropped.
+
+    Each shard is held to `MAX_MARKDOWN_SHARD_BYTES` raw: it keeps its rows in
+    stored order (sections by path then line; edges by confidence, highest
+    first, then stored order) up to the cap, and each cut is added to `cuts`
+    as `markdown:shard:<layer>/<key>` with the rows it lost. A shard is never
+    split: a reader finds it by its key, and a second blob would be a second
+    lookup. A layer with no rows names no shard.
+    """
+    edges = [] if level >= 2 else rows.get("edges") or []
+    if level == 1:
+        edges = [e for e in edges if _confidence(e) >= MARKDOWN_HEURISTIC]
+    sections = [] if level >= 3 else rows.get("sections") or []
+    grouped: dict[str, dict[str, list[dict]]] = {}
+    for row in sections:
+        grouped.setdefault("sections", {}).setdefault(module_of(str(row.get("path"))),
+                                                      []).append(row)
+    for edge in edges:
+        grouped.setdefault("doc_edges", {}).setdefault(module_of(str(edge.get("to"))),
+                                                       []).append(edge)
+        grouped.setdefault("doc_out", {}).setdefault(module_of(str(edge.get("from"))),
+                                                     []).append(edge)
+    for layer, shards in grouped.items():
+        for key, shard in shards.items():
+            ordered = sorted(shard, key=lambda r, layer=layer: (
+                0.0 if layer == "sections" else -_confidence(r), _ORDER[layer](r),
+                canonical(r)))
+            kept, size = [], 0
+            for row in ordered:
+                size += _row_bytes(row)
+                if size > MAX_MARKDOWN_SHARD_BYTES:
+                    break
+                kept.append(row)
+            if len(kept) < len(ordered):
+                cuts[f"markdown:shard:{layer}/{key}"] = len(ordered) - len(kept)
+            shards[key] = kept
+    return grouped
+
+
+def _confidence(edge: dict) -> float:
+    value = edge.get("confidence")
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) \
+        else 0.0
+
+
+def _markdown_raw(grouped: dict[str, dict[str, list[dict]]]) -> int:
+    return sum(_row_bytes(row) for shards in grouped.values() for rows in shards.values()
+               for row in rows)
+
+
 def build(document: dict, *, tenant_id: str, repo_id: str,
           max_commit_bytes: int = MAX_COMMIT_BYTES,
           graph_digest: str | None = None,
           context: dict | None = None,
-          index: dict | None = None) -> tuple[str, bytes, dict[str, bytes]]:
+          index: dict | None = None,
+          markdown: dict | None = None) -> tuple[str, bytes, dict[str, bytes]]:
     """(manifest key, manifest bytes, blobs by hex digest). Writes nothing.
 
     `context` is `repo_index_history.build_context`'s answer, stored as
     `context_shards`; None stores none and says so in `context`. `index` is
     the commit's `swarm.repo-index/v1` document, stored as the `document`
     layer of `document_shards`; None, or one that cannot be stored, stores
-    none and says why in `document`.
+    none and says why in `document`. `markdown` is `markdown_rows`' answer,
+    stored as `markdown_shards` within its caps; None stores none and says so
+    in `markdown`.
 
     Raises ValueError for a document that is not a graph, an unsafe tenant or
     repo id, or a graph still over the ceiling with only module-level edges.
@@ -1075,28 +1238,54 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
     truncated = set(str(t) for t in document.get("truncated") or [])
     layers, context_meta = _context_meta(context)
     sections, document_meta = _document_meta(index, document["commit_sha"])
-    table, index_table, context_table, document_table, blobs, stored, raw = _shard_all(
-        document, edges, layers, sections)
-    # The context layers first: advisory, and mined again on every run.
+    md_rows, markdown_meta = _markdown_meta(markdown)
+    markdown_truncated = set(str(t) for t in markdown_meta.get("truncated") or [])
+    markdown_dropped = {str(k): v for k, v in dict(markdown_meta.get("dropped") or {}).items()}
+    # The layer's own 32 MiB cap, after each shard's 1 MiB cap: heuristic
+    # edges, then all edges, then the sections.
+    level, cuts = 0, {}
+    grouped = _markdown_layers(md_rows, level, cuts)
+    while level < len(MARKDOWN_DROP) and _markdown_raw(grouped) > MAX_MARKDOWN_BYTES:
+        markdown_truncated.add(MARKDOWN_DROP[level][0])
+        level, cuts = level + 1, {}
+        grouped = _markdown_layers(md_rows, level, cuts)
+
+    def shard() -> tuple[dict, dict, dict, dict, dict, dict[str, bytes], int, int]:
+        return _shard_all(document, edges, layers, sections, grouped)
+
+    table, index_table, context_table, document_table, markdown_table, blobs, stored, raw = \
+        shard()
+    # The document layer first, then the context layers: both advisory and
+    # rebuilt on every run, and the document layer the newest and least
+    # measured (docs/design/document-layer.md, "Where it lives").
+    while stored > max_commit_bytes and level < len(MARKDOWN_DROP) and grouped:
+        truncated.add(MARKDOWN_DROP[level][0])
+        markdown_truncated.add(MARKDOWN_DROP[level][0])
+        level, cuts = level + 1, {}
+        grouped = _markdown_layers(md_rows, level, cuts)
+        table, index_table, context_table, document_table, markdown_table, blobs, stored, \
+            raw = shard()
     for name, dropped in CONTEXT_DROP:
         if stored <= max_commit_bytes:
             break
         if any(layer in layers for layer in dropped):
             layers = {k: v for k, v in layers.items() if k not in dropped}
             truncated.add(name)
-            table, index_table, context_table, document_table, blobs, stored, raw = \
-                _shard_all(document, edges, layers, sections)
+            table, index_table, context_table, document_table, markdown_table, blobs, \
+                stored, raw = shard()
     if stored > max_commit_bytes:
         edges = [e for e in edges if e.get("kind") == "import"
                  or float(e.get("confidence") or 0) >= CEILING_MIN_CONFIDENCE]
         truncated.add("call_edges:below_0.4")
-        table, index_table, context_table, document_table, blobs, stored, raw = _shard_all(
-            document, edges, layers, sections)
+        table, index_table, context_table, document_table, markdown_table, blobs, stored, \
+            raw = shard()
     if stored > max_commit_bytes:
         edges = [e for e in edges if e.get("kind") == "import"]
         truncated.add("call_edges:symbol")
-        table, index_table, context_table, document_table, blobs, stored, raw = _shard_all(
-            document, edges, layers, sections)
+        table, index_table, context_table, document_table, markdown_table, blobs, stored, \
+            raw = shard()
+    markdown_truncated.update(cuts)
+    markdown_dropped.update(cuts)
     if stored > max_commit_bytes:
         raise ValueError(
             f"the graph of {document['commit_sha']} is {stored} bytes stored with only "
@@ -1134,6 +1323,15 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
         "context_shards": context_table,
         "document": document_meta,
         "document_shards": document_table,
+        # Counted after the caps and the ceiling, as `context` is: a dropped
+        # layer is absent, not zero.
+        "markdown": {**markdown_meta,
+                     "counts": {} if not markdown_meta["available"] else {
+                         layer: sum(len(rows) for rows in grouped.get(layer, {}).values())
+                         for layer in _MARKDOWN_KEPT[level]},
+                     "truncated": sorted(markdown_truncated),
+                     "dropped": {k: markdown_dropped[k] for k in sorted(markdown_dropped)}},
+        "markdown_shards": markdown_table,
     }
     return key, canonical(manifest) + b"\n", blobs
 
@@ -1205,7 +1403,8 @@ def _carried_shards(store: Store, manifest: bytes, *, tenant_id: str, repo_id: s
         return {}, set()
     ours = json.loads(manifest)
     counts: dict[str, tuple[int, int]] = {}
-    for key in ("shards", "index_shards", "context_shards", "document_shards"):
+    for key in ("shards", "index_shards", "context_shards", "document_shards",
+                "markdown_shards"):
         carried = rewritten = 0
         for layer, modules in (ours.get(key) or {}).items():
             before = (base.get(key) or {}).get(layer) or {}
@@ -1222,7 +1421,8 @@ def write_graph(document: dict, store: Store, *, tenant_id: str, repo_id: str,
                 max_commit_bytes: int = MAX_COMMIT_BYTES,
                 graph_digest: str | None = None, base_commit: str | None = None,
                 context: dict | None = None, index: dict | None = None,
-                measure_latency_hours: float | None = None) -> dict:
+                measure_latency_hours: float | None = None,
+                markdown: dict | None = None) -> dict:
     """Shard `document` into `store`: blobs first (never clobbered), manifest last.
 
     MEASURED (`measure_latency_hours`, archived issue 1840): after the manifest, the CI
@@ -1246,7 +1446,7 @@ def write_graph(document: dict, store: Store, *, tenant_id: str, repo_id: str,
     """
     key, manifest, blobs = build(document, tenant_id=tenant_id, repo_id=repo_id,
                                  max_commit_bytes=max_commit_bytes, graph_digest=graph_digest,
-                                 context=context, index=index)
+                                 context=context, index=index, markdown=markdown)
     blob_prefix = f"{graph_root(tenant_id, repo_id)}/blobs/"
     expected = {blob_key(tenant_id, repo_id, hexdigest): data
                 for hexdigest, data in blobs.items()}
@@ -1293,6 +1493,9 @@ def write_graph(document: dict, store: Store, *, tenant_id: str, repo_id: str,
     stored_document = json.loads(manifest)["document"]
     report["document"] = {"available": stored_document["available"],
                           "reason": stored_document["reason"]}
+    stored_markdown = json.loads(manifest)["markdown"]
+    report["markdown"] = {"available": stored_markdown["available"],
+                          "reason": stored_markdown["reason"]}
     if measure_latency_hours is not None:
         report["latency"] = write_latency(store, manifest, blobs, document, tenant_id=tenant_id,
                                           repo_id=repo_id, hours=measure_latency_hours)
@@ -1304,13 +1507,16 @@ def write_graph(document: dict, store: Store, *, tenant_id: str, repo_id: str,
         index_carried, index_rewritten = counts.get("index_shards", (0, 0))
         context_carried, context_rewritten = counts.get("context_shards", (0, 0))
         document_carried, document_rewritten = counts.get("document_shards", (0, 0))
+        markdown_carried, markdown_rewritten = counts.get("markdown_shards", (0, 0))
         report.update(base_commit=base_commit, shards_carried=carried,
                       shards_rewritten=rewritten, index_shards_carried=index_carried,
                       index_shards_rewritten=index_rewritten,
                       context_shards_carried=context_carried,
                       context_shards_rewritten=context_rewritten,
                       document_shards_carried=document_carried,
-                      document_shards_rewritten=document_rewritten)
+                      document_shards_rewritten=document_rewritten,
+                      markdown_shards_carried=markdown_carried,
+                      markdown_shards_rewritten=markdown_rewritten)
     return report
 
 
@@ -1507,6 +1713,74 @@ def read_document(store: Store, *, tenant_id: str, repo_id: str, commit_sha: str
     return sections
 
 
+class _Absent(Exception):
+    """A markdown blob the store does not hold: the layer is unknown, not an error."""
+
+
+def _markdown_rows(store: Store, manifest: dict, *, tenant_id: str, repo_id: str,
+                   layer: str, path: str | None) -> list[dict]:
+    """The rows of one markdown layer, or of those shards a reader of `path` reads.
+
+    Raises `_Absent` for a layer the manifest does not hold or a blob the
+    store does not, and ValueError for a blob that is not the bytes its name
+    is the digest of.
+    """
+    meta = manifest.get("markdown")
+    if not isinstance(meta, dict) or meta.get("available") is not True \
+            or meta.get("version") != MARKDOWN_VERSION:
+        # A version newer than this reader knows is the layer being absent.
+        raise _Absent("the manifest holds no markdown layer this reader knows")
+    entries = _markdown_shards(manifest).get(layer) or {}
+    keys = sorted(entries) if path is None else [k for k in [module_of(path)] if k in entries]
+    digests = [entries[k]["blob"].split(":", 1)[1] for k in keys]
+    try:
+        fetched = _get_many(store, [blob_key(tenant_id, repo_id, h) for h in digests])
+    except StoreError as exc:
+        raise _Absent(str(exc)) from None
+    rows: list[dict] = []
+    for hexdigest in digests:
+        data = fetched.get(blob_key(tenant_id, repo_id, hexdigest))
+        if data is None:
+            raise _Absent(f"blob {hexdigest} is not in the store")
+        if hashlib.sha256(data).hexdigest() != hexdigest:
+            raise ValueError(f"blob {hexdigest} does not hold the bytes its name is the "
+                             "digest of; the markdown layer is not read")
+        rows.extend(decode_shard(data))
+    if path is None:
+        return rows
+    if layer == "sections":
+        return [r for r in rows if r.get("path") == path]
+    name = "to" if layer == "doc_edges" else "from"
+    return [r for r in rows if str(r.get(name)) == path
+            or str(r.get(name)).startswith(path + "#")]
+
+
+def read_markdown(store: Store, *, tenant_id: str, repo_id: str, commit_sha: str,
+                  layer: str, path: str | None = None,
+                  manifest_digest: str | None = None) -> list[dict]:
+    """A document layer's rows (docs/design/document-layer.md): every row, or a path's.
+
+    For a path, the shard of its directory (`module_of`) is read, and keeps
+    the sections of that doc (`sections`), the edges into the path or a
+    section or symbol of it (`doc_edges`), or the edges out of it (`doc_out`).
+    Every blob is checked against its name before it is decompressed, as
+    `read_document` does, and one that is not its bytes raises. A manifest
+    without the layer, one whose `markdown` says it is not available or is a
+    version newer than this reader, or a blob the store no longer holds (an
+    older image's sweep deletes a layer it does not know) answers `[]`: the
+    layer is unknown, never an error that fails the answer.
+    """
+    if layer not in MARKDOWN_LAYERS:
+        raise ValueError(f"{layer!r} is not a markdown layer")
+    manifest = read_manifest(store, tenant_id=tenant_id, repo_id=repo_id,
+                             commit_sha=commit_sha, manifest_digest=manifest_digest)
+    try:
+        return _markdown_rows(store, manifest, tenant_id=tenant_id, repo_id=repo_id,
+                              layer=layer, path=path)
+    except _Absent:
+        return []
+
+
 def manifest_format(manifest: dict) -> int:
     """The shard format a manifest was written in: 2 when it does not say."""
     value = manifest.get("format_version")
@@ -1552,6 +1826,24 @@ def _document_shards(manifest: dict) -> dict[str, dict]:
     return table
 
 
+def _markdown_shards(manifest: dict) -> dict[str, dict]:
+    """The document layer (docs/design/document-layer.md), checked; `{}` without it.
+
+    Its own key and checker, NOT `document_shards`: that checker refuses any
+    layer but `document`, so an image from before this layer would refuse
+    every new manifest in `referenced_blobs`, and its sweep would stop.
+    """
+    table = manifest.get("markdown_shards")
+    if table is None:
+        return {}
+    if not isinstance(table, dict):
+        raise ValueError("the manifest's markdown_shards is not an object")
+    for layer, entries in table.items():
+        if layer not in MARKDOWN_LAYERS or not isinstance(entries, dict):
+            raise ValueError(f"the manifest names an unknown markdown layer {layer!r}")
+    return table
+
+
 # --- the sweep ----------------------------------------------------------------
 
 def referenced_blobs(manifest: dict) -> set[str]:
@@ -1562,10 +1854,11 @@ def referenced_blobs(manifest: dict) -> set[str]:
     if not isinstance(shards, dict):
         raise ValueError("the manifest has no shards")
     found: set[str] = set()
-    # The sweep deletes what no manifest names: an index, context or document
-    # layer's blob left out here would be deleted under a live manifest.
+    # The sweep deletes what no manifest names: an index, context, document or
+    # markdown layer's blob left out here would be deleted under a live manifest.
     for layer in [*shards.values(), *_index_shards(manifest).values(),
-                  *_context_shards(manifest).values(), *_document_shards(manifest).values()]:
+                  *_context_shards(manifest).values(), *_document_shards(manifest).values(),
+                  *_markdown_shards(manifest).values()]:
         if not isinstance(layer, dict):
             raise ValueError("a manifest layer is not an object")
         for entry in layer.values():
@@ -1775,23 +2068,289 @@ def sweep(store: Store, *, tenant_id: str, repo_id: str, now: datetime | None = 
 
 # --- the CLI ------------------------------------------------------------------
 
-def _history_module() -> Any:
-    """repo_index_history, from beside this file.
+def _sibling(name: str) -> Any:
+    """A module installed beside this file.
 
     Loaded by path: the image runs this file as `python3.11 -I`, which puts
     no script directory on `sys.path`.
     """
-    loaded = sys.modules.get(HISTORY_MODULE)
+    loaded = sys.modules.get(name)
     if loaded is not None:
         return loaded
-    path = Path(__file__).resolve().with_name(HISTORY_MODULE + ".py")
-    spec = importlib.util.spec_from_file_location(HISTORY_MODULE, path)
+    path = Path(__file__).resolve().with_name(name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None or not path.is_file():
         raise OSError(f"{path.name} is not installed beside the writer")
     module = importlib.util.module_from_spec(spec)
-    sys.modules[HISTORY_MODULE] = module
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _history_module() -> Any:
+    """repo_index_history, from beside this file."""
+    return _sibling(HISTORY_MODULE)
+
+
+def _markdown_module() -> Any:
+    """repo_index_markdown (the document layer's extractor), from beside this file."""
+    return _sibling(MARKDOWN_MODULE)
+
+
+class _Tree(Mapping):
+    """{path: bytes or None} over every tracked path, read when asked, never held.
+
+    The extractor takes the whole tree as a mapping; this one reads a file
+    each time it is looked up, so a pass holds one file at a time. A path
+    `read` is not given (`wanted` says no) is tracked but not read: it still
+    counts for link and path resolution.
+    """
+
+    def __init__(self, paths: list[str], read: Callable[[str], bytes | None],
+                 wanted: Callable[[str], bool]) -> None:
+        self._paths = paths
+        self._set = set(paths)
+        self._read = read
+        self._wanted = wanted
+
+    def __getitem__(self, path: str) -> bytes | None:
+        if path not in self._set:
+            raise KeyError(path)
+        return self._read(path) if self._wanted(path) else None
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._paths)
+
+    def __len__(self) -> int:
+        return len(self._paths)
+
+
+def _source_edge(edge: dict) -> bool:
+    """An edge from code that names a doc, not from a section."""
+    return edge.get("kind") in ("names_doc", "names_section")
+
+
+def _full_reason(base: Any, paths: list[str], blobs: dict[str, str]
+                 ) -> tuple[str | None, set[str], set[str], set[str]]:
+    """(why the layer is rebuilt in full or None, added, deleted, modified paths)."""
+    none: tuple[set[str], set[str], set[str]] = (set(), set(), set())
+    if base is None:
+        return "no base was given", *none
+    if not isinstance(base, dict) or base.get("version") != MARKDOWN_VERSION:
+        version = base.get("version") if isinstance(base, dict) else None
+        return (f"the base's markdown version {version!r} is not {MARKDOWN_VERSION}",
+                *none)
+    if base.get("available") is not True:
+        return "the base has no markdown layer", *none
+    if base.get("truncated"):
+        return "the base's markdown layer was cut, so it cannot be carried", *none
+    base_blobs = base.get("blobs")
+    if not isinstance(base.get("sections"), list) or not isinstance(base.get("edges"), list) \
+            or not isinstance(base_blobs, dict):
+        return "the base's markdown rows could not be read", *none
+    if not all(blobs.get(path) for path in paths) or not all(base_blobs.values()):
+        return "a file has no blob id to compare with the base's", *none
+    added = set(paths) - set(base_blobs)
+    deleted = set(base_blobs) - set(paths)
+    modified = {path for path in set(paths) & set(base_blobs)
+                if blobs[path] != base_blobs[path]}
+    changed = len(added) + len(deleted) + len(modified)
+    if changed >= MAX_INCREMENTAL_CHANGES:
+        return (f"{changed} files changed, at least the {MAX_INCREMENTAL_CHANGES} an "
+                "incremental run takes"), *none
+    return None, added, deleted, modified
+
+
+def markdown_rows(read: Callable[[str], bytes | None], paths: Iterable[str], *,
+                  symbols: Iterable[str], blobs: dict[str, str] | None = None,
+                  base: dict | None = None,
+                  withhold: Callable[[str], bool] | None = None) -> dict:
+    """{"rows": {"sections", "edges"}, "meta"} of the tracked tree, for `build(markdown=)`.
+
+    `read(path)` gives a tracked file's bytes (None: not read, a symlink);
+    `paths` is every tracked path; `symbols` the graph's symbol ids; `blobs`
+    each path's git blob id; `base` is `base_markdown`'s answer for the run's
+    base, or None. The rows are `repo_index_markdown.extract`'s.
+
+    INCREMENTAL (docs/design/document-layer.md, "Incremental rebuild"). The
+    Markdown is sectioned and its edges resolved again on every run, the way
+    `mine_context` mines the rules layer again: it is the cheap half (the
+    design's estimate is under 10 s for this repository's 282 docs), and it is
+    the only way a link into a renamed heading, a path or a symbol that came
+    or went, or a basename that turned ambiguous is re-resolved in every doc
+    that names it, without a list of which docs those are. An unchanged doc
+    gives the same rows, so its shards carry by content address; a changed one
+    replaces its rows; a deleted one's are gone, and every edge into it with
+    them. The code-names-doc scan, the other half, reads every tracked text
+    file, so with a usable base it reads only the files that can have changed
+    their answer -- a changed or added file, one whose base edges point into a
+    doc that changed or went, and one whose text holds the basename of a doc
+    that was added -- and carries the base's edges of every other file. With
+    no usable base, a base of another `markdown.version` or one that was cut,
+    or `MAX_INCREMENTAL_CHANGES` or more changed files, it is all rebuilt.
+
+    A section id that disappeared from a changed doc while a new id in the
+    same file has its digest gets that new row's `renamed_from`, so a pointer
+    held across one index version can still be followed once.
+    """
+    markdown = _markdown_module()
+    paths = sorted({str(p) for p in paths if p})
+    blobs = dict(blobs or {})
+    symbol_ids = sorted({str(s) for s in symbols})
+    reason, added, deleted, modified = _full_reason(base, paths, blobs)
+
+    def is_doc(path: str) -> bool:
+        return path.lower().endswith(markdown.DOC_SUFFIXES)
+
+    rescan: set[str] = set()
+    carried: list[dict] = []
+    if reason is None and base is not None:
+        changed_docs = {p for p in added | deleted | modified if is_doc(p)}
+        base_edges = [e for e in base["edges"] if isinstance(e, dict) and _source_edge(e)]
+        rescan = {p for p in added | modified if not is_doc(p)}
+        rescan |= {str(e.get("from")) for e in base_edges
+                   if str(e.get("to")).split("#", 1)[0] in changed_docs}
+        names = {posixpath.basename(p).encode("utf-8") for p in added if is_doc(p)}
+        if names:
+            for path in paths:
+                if is_doc(path) or path in rescan:
+                    continue
+                data = read(path)
+                if data is not None and any(name in data for name in names):
+                    rescan.add(path)
+        present = set(paths)
+        carried = [e for e in base_edges if str(e.get("from")) not in rescan
+                   and str(e.get("from")) in present]
+
+    def wanted(path: str) -> bool:
+        return reason is not None or is_doc(path) or path in rescan
+
+    result = markdown.extract(_Tree(paths, read, wanted), symbols=symbol_ids,
+                              withhold=withhold)
+    edges = result["edges"]
+    if reason is None:
+        merged = {markdown._edge_key(e): e for e in [*edges, *carried]}
+        edges = [merged[key] for key in sorted(merged)]
+        if len(edges) > markdown.MAX_EDGES or set(result["truncated"]) & {
+                "markdown:files", "markdown:sections", "markdown:edges"}:
+            # A cut that depends on the whole tree is only right when the whole
+            # tree was read.
+            full = markdown_rows(read, paths, symbols=symbol_ids, blobs=blobs, base=None,
+                                 withhold=withhold)
+            full["meta"]["full_reason"] = "the rows were cut, so the whole tree is read"
+            return full
+    sections = result["sections"]
+    stability = None
+    if reason is None and base is not None:
+        before = {str(r.get("id")): r for r in base["sections"] if isinstance(r, dict)}
+        now = {str(r["id"]) for r in sections}
+        stability = round(len(set(before) & now) / len(before), 4) if before else None
+        gone = {(str(r.get("path")), str(r.get("digest"))): i for i, r in before.items()
+                if i not in now}
+        for row in sections:
+            old = gone.get((row["path"], row["digest"]))
+            if old is not None and row["id"] not in before:
+                row["renamed_from"] = old
+    return {"rows": {"sections": sections, "edges": edges},
+            "meta": {"available": True, "reason": None,
+                     "rebuilt": "full" if reason is not None else "incremental",
+                     "full_reason": reason, "stability": stability,
+                     "truncated": list(result["truncated"]),
+                     "dropped": dict(result["dropped"])}}
+
+
+def base_markdown(store: Store, *, tenant_id: str, repo_id: str, base_commit: str
+                  ) -> dict | None:
+    """What `markdown_rows` builds on from a base commit's manifest, or None.
+
+    The base's `markdown` block, its sections, its edges (from `doc_out`) and
+    each file's blob id (from its `files` layer). Any blob that cannot be read
+    is None, and the layer is rebuilt in full: carrying half a base would
+    silently drop the other half's edges.
+    """
+    try:
+        manifest = read_manifest(store, tenant_id=tenant_id, repo_id=repo_id,
+                                 commit_sha=base_commit)
+        meta = manifest.get("markdown")
+        if not isinstance(meta, dict):
+            return None
+        rows = {layer: _markdown_rows(store, manifest, tenant_id=tenant_id, repo_id=repo_id,
+                                      layer=layer, path=None)
+                for layer in ("sections", "doc_out")}
+        digests = [entry["blob"].split(":", 1)[1]
+                   for entry in (manifest["shards"].get("files") or {}).values()]
+        fetched = _get_many(store, [blob_key(tenant_id, repo_id, h) for h in digests])
+        files: dict[str, str] = {}
+        for hexdigest in digests:
+            data = fetched.get(blob_key(tenant_id, repo_id, hexdigest))
+            if data is None or hashlib.sha256(data).hexdigest() != hexdigest:
+                return None
+            for row in decode_shard(data):
+                files[str(row.get("path"))] = str(row.get("blob") or "")
+    except (StoreError, ValueError, KeyError, TypeError, AttributeError, _Absent):
+        return None
+    return {"version": meta.get("version"), "available": meta.get("available"),
+            "truncated": list(meta.get("truncated") or []), "sections": rows["sections"],
+            "edges": rows["doc_out"], "blobs": files}
+
+
+def _withhold() -> Callable[[str], bool] | None:
+    """The shared redaction rules' check, when this interpreter has them.
+
+    `swarm_redaction` is not installed in the indexer image today, and
+    without a check the extractor stores every lead empty: an unchecked lead
+    never leaves it (repo_index_markdown, `lead`).
+    """
+    try:
+        rules = importlib.import_module("swarm_redaction.rules")
+    except ImportError:
+        return None
+    redact: Any = getattr(rules, "redact", None)
+    if not callable(redact):
+        return None
+    return lambda text: getattr(redact(text), "count", 1) > 0
+
+
+def mine_markdown(repo: Path, document: dict, *, base: dict | None = None) -> dict:
+    """The document layer of the clone at `repo`, or why there is none.
+
+    Never raises, as `mine_context`: a failed pass leaves `markdown.available`
+    false with its reason and the graph is written exactly as before.
+    """
+    if not repo.is_dir():
+        return {"rows": {}, "meta": {"available": False,
+                                     "reason": f"no clone at {repo}; the document layer is "
+                                               "not known"}}
+    rows = [row for row in document.get("files") or [] if isinstance(row, dict)]
+    paths = [str(row.get("path")) for row in rows if row.get("path")]
+    blobs = {str(row.get("path")): str(row.get("blob") or "") for row in rows}
+    try:
+        markdown = _markdown_module()
+        limit = markdown.MAX_SOURCE_BYTES
+        root = repo.resolve()
+
+        def read(path: str) -> bytes | None:
+            full = root / path
+            try:
+                if full.is_symlink() or not full.is_file():
+                    return None
+                if not path.lower().endswith(markdown.DOC_SUFFIXES) \
+                        and full.stat().st_size > limit:
+                    return None  # the scan reads text files of at most MAX_SOURCE_BYTES
+                return full.read_bytes()
+            except OSError:
+                return None
+
+        return markdown_rows(read, paths, symbols=[str(s.get("id")) for s in
+                                                   document.get("symbols") or []
+                                                   if isinstance(s, dict)],
+                             blobs=blobs, base=base, withhold=_withhold())
+    except (OSError, ImportError, LookupError, ValueError, TypeError, AttributeError,
+            RecursionError, StoreError) as exc:
+        # A document layer is never worth the graph.
+        return {"rows": {}, "meta": {"available": False,
+                                     "reason": f"the document layer failed: "
+                                               f"{type(exc).__name__}"}}
 
 
 def mine_context(repo: Path, document: dict) -> dict:
@@ -1837,22 +2396,29 @@ def self_test() -> int:
         (checkout / "README.md").write_text("Start at `a/b.py`.\n")
         context = mine_context(checkout, {**document, "files": [
             {"path": "a/b.py"}, {"path": "README.md"}]})
+        # The document layer's extractor is installed too: the README's
+        # section names a/b.py.
+        markdown = mine_markdown(checkout, {**document, "files": [
+            {"path": "a/b.py"}, {"path": "README.md"}]})
         store = LocalStore(str(Path(scratch) / "store"))
         index = {"schema": INDEX_SCHEMA, "commit_sha": commit,
                  "notes": [{"text": "c.py is the entry", "source": "README.md"}]}
         first = write_graph(document, store, tenant_id="t", repo_id="r", context=context,
-                            index=index)
+                            index=index, markdown=markdown)
         second = write_graph(document, store, tenant_id="t", repo_id="r", context=context,
-                             index=index)
+                             index=index, markdown=markdown)
         swept = sweep(store, tenant_id="t", repo_id="r", grace=timedelta(0))
         back = read_graph(store, tenant_id="t", repo_id="r", commit_sha=commit)
         rules = read_context(store, tenant_id="t", repo_id="r", commit_sha=commit,
                              layer="rules", path="a/b.py")
         notes = read_document(store, tenant_id="t", repo_id="r", commit_sha=commit,
                               section="notes")
+        named = read_markdown(store, tenant_id="t", repo_id="r", commit_sha=commit,
+                              layer="doc_edges", path="a/b.py")
     if (notes != {"notes": index["notes"]} or first["manifest_digest"] != second["manifest_digest"] or second["blobs_written"]
             or swept["deleted"] or swept["refused"] or back["terms"] != document["terms"]
-            or [r.get("source") for r in rules] != ["README.md"]):
+            or [r.get("source") for r in rules] != ["README.md"]
+            or [e.get("from") for e in named] != ["README.md#"]):
         print("repo-graph self-test: failed", file=sys.stderr)
         return 1
     print("repo-graph self-test: ok")
@@ -2131,6 +2697,13 @@ def main(argv: list[str] | None = None) -> int:
             _check_graph(document)
             repo = Path(args.repo) if args.repo else Path(args.graph).resolve().parent / "repo"
             context = mine_context(repo, document)
+            # Built on the base's layer when there is one (`base_markdown`
+            # answers None for a base it cannot use, and the layer is then
+            # rebuilt in full).
+            markdown = mine_markdown(repo, document, base=None if args.base_commit is None
+                                     else base_markdown(store, tenant_id=tenant,
+                                                        repo_id=args.repo_id,
+                                                        base_commit=args.base_commit))
             # Read before the write: its sections are the `document` layer. The
             # `graph` block it gains below is not one of them.
             index_path = Path(args.index) if args.index else None
@@ -2139,7 +2712,8 @@ def main(argv: list[str] | None = None) -> int:
                                  repo_id=args.repo_id, max_commit_bytes=args.max_commit_bytes,
                                  graph_digest=digest_of(raw), base_commit=args.base_commit,
                                  context=context, index=index,
-                                 measure_latency_hours=args.measure_latency_hours)
+                                 measure_latency_hours=args.measure_latency_hours,
+                                 markdown=markdown)
             report["context"] = {"available": bool(context["meta"].get("available")),
                                  "reason": context["meta"].get("reason")}
             if index_path is not None and isinstance(index, dict):
