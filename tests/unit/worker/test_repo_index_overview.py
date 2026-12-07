@@ -242,11 +242,15 @@ def test_rows_are_numbered_lines_of_one_page_each(ov, built):
 # --------------------------------------------------------------------------
 
 def _reversed_inputs(built: dict) -> dict:
-    def flip(value: Any) -> Any:
-        if isinstance(value, list):
+    """Every list of rows reversed, and each community's (unordered) files:
+    the order rows arrive in must not matter. Ordered fields inside a row (a
+    heading path, a line pair) keep their order."""
+    def flip(value: Any, key: str = "") -> Any:
+        if isinstance(value, list) and (key == "files" or all(isinstance(v, dict)
+                                                               for v in value)):
             return [flip(v) for v in reversed(value)]
         if isinstance(value, dict):
-            return {k: flip(value[k]) for k in reversed(list(value))}
+            return {k: flip(value[k], k) for k in reversed(list(value))}
         return value
     return {key: flip(value) for key, value in built.items()}
 
@@ -434,7 +438,8 @@ HOSTILE = [
     "evil | col | *strong* _em_ <b>",
 ]
 
-_SPAN = re.compile(r"(`+)( ?)(.*?)\2\1(?!`)")
+#: A CommonMark code span: a backtick run, then the first run of the same length.
+_SPAN = re.compile(r"(?<!`)(`+)(?!`)( ?)(.*?)\2(?<!`)\1(?!`)")
 _ALLOWED_LINE = ("# Overview of ", "# Community ", "## ", "- ", "Described by ",
                  "Cut to stay within ", "Nothing was cut ")
 

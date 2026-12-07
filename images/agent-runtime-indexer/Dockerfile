@@ -265,8 +265,11 @@ RUN /usr/local/bin/python3.11 -m venv --without-pip /opt/repo-index/venv \
 # the build when it is missing. repo_index_markdown.py (the document layer's
 # section and edge extractor) sits there too: the history module loads it at
 # import time for the link resolver, so without it the import fails.
-COPY images/agent-runtime-indexer/repo-index/repo_graph_shards.py images/agent-runtime-indexer/repo-index/repo_index_history.py images/agent-runtime-indexer/repo-index/repo_index_markdown.py /opt/repo-index/
-RUN chmod 0644 /opt/repo-index/repo_graph_shards.py /opt/repo-index/repo_index_history.py /opt/repo-index/repo_index_markdown.py \
+# repo_index_overview.py (the document layer's map and pages) is loaded by the
+# writer by path when it stores the layer; the self-test reads the map back,
+# so a build without it fails.
+COPY images/agent-runtime-indexer/repo-index/repo_graph_shards.py images/agent-runtime-indexer/repo-index/repo_index_history.py images/agent-runtime-indexer/repo-index/repo_index_markdown.py images/agent-runtime-indexer/repo-index/repo_index_overview.py /opt/repo-index/
+RUN chmod 0644 /opt/repo-index/repo_graph_shards.py /opt/repo-index/repo_index_history.py /opt/repo-index/repo_index_markdown.py /opt/repo-index/repo_index_overview.py \
  && printf '%s\n' '#!/bin/sh' \
       'exec /usr/local/bin/python3.11 -I /opt/repo-index/repo_graph_shards.py "$@"' \
       > /usr/local/bin/swarm-repo-graph \
