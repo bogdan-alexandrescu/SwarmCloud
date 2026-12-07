@@ -19,6 +19,22 @@ CONTEXT.md, in this order:
   5. PAGED OUT: per kind, how many rows did not fit and which swarm-graph tool
      pages them. Never a silent truncation (graphmcp's rule).
 
+THE DOCUMENT LAYER (docs/design/document-layer.md, "In the context pack, by
+pointer"), only when the staged snapshot has it (`retrieve.documents`):
+  * section POINTERS are `doc` and `rule` rows like any other, under the same
+    quotas (`rank.QUOTAS`: 5 docs, 12 for a design step), but fitted into the
+    budget LAST: every other ranked row is placed first, exactly as without
+    the layer, and the pointers take what room is left in rank order. So a
+    pointer is the first thing to drop over the budget and never pushes out a
+    row the pack carries without the layer. Past the budget, `doc` rows are
+    paged by the lookup's docs-for subcommand (`PAGED_BY_LAYER`).
+  * the OVERVIEW pointer is one header line, after the seeds
+    (`OVERVIEW_LINE`), printed only when the room left after every ranked row
+    holds it, so it never pushes out a row either; it names the map and the
+    seed's community page, never their text.
+A snapshot without the layer adds neither, and this file is byte for byte
+what it was before the layer.
+
 pack.json carries every row, shown or not, so nothing is ever lost to the cap.
 """
 
@@ -40,6 +56,18 @@ from .retrieve import Candidate
 PAGED_BY = {"symbol": "context", "caller": "impact", "callee": "context",
             "test": "tests_for", "guard": "rules_for", "rule": "rules_for",
             "doc": "rules_for", "similar_pr": "similar_changes"}
+#: What pages a kind instead when its rows are the document layer's section
+#: pointers: the terse lookup's docs-for subcommand lists every section that
+#: names a path (document-layer.md, "Overflow").
+PAGED_BY_LAYER = {"doc": "swarm-lookup docs-for"}
+#: The header's overview line (document-layer.md, "The overview" in "In the
+#: context pack, by pointer"): a pointer to the map, and to the community page
+#: of the step's files when there is one -- never the map itself, which would
+#: take a tenth of the budget on every step.
+OVERVIEW_LINE = "Overview: `swarm-lookup overview` (map, about 1,500 tokens)"
+OVERVIEW_PAGE = "; your files are in `{name}` (`swarm-lookup overview {name}`)"
+#: Characters of the community name in the overview line.
+OVERVIEW_NAME_CHARS = 120
 #: The never-cut section may use at most this much of the budget; past it, its
 #: rows are shown by reference only, and past that counted with pack.json named.
 ALWAYS_MAX_BYTES = 10 * 1024
@@ -70,6 +98,21 @@ def _row_line(cand: Candidate) -> str:
     if cand.stale:
         bits.append(f"STALE ({cand.stale})")
     return " ".join(bits)
+
+
+def _is_pointer(cand: Candidate) -> bool:
+    """A section pointer from the document layer (`retrieve.documents`)."""
+    return cand.kind in ("doc", "rule") and "section" in cand.extra
+
+
+def _overview_line(rows: list[Candidate]) -> str | None:
+    cand = next((c for c in rows if c.kind == "overview"), None)
+    if cand is None:
+        return None
+    name = cand.extra.get("community")
+    if not name:
+        return OVERVIEW_LINE
+    return OVERVIEW_LINE + OVERVIEW_PAGE.format(name=_clip(name, OVERVIEW_NAME_CHARS))
 
 
 def _size(lines: list[str]) -> int:
@@ -197,6 +240,8 @@ def render_markdown(header: dict[str, Any], rows: list[Candidate], ranked: list[
     if seeds.get("unknown"):
         lines.append("Not in the index (new since it, or misspelt): " + ", ".join(
             f"`{_clip(s, 120)}`" for s in seeds["unknown"][:8]))
+    # The overview line goes here once the rows are placed, if room is left.
+    overview_at = len(lines)
     lines.append("")
     lines += _notes(dropped or [])
     rest = _always(rows, in_flight)
@@ -217,13 +262,25 @@ def render_markdown(header: dict[str, Any], rows: list[Candidate], ranked: list[
     budget = BUDGET_BYTES - TAIL_RESERVE_BYTES
     shown: list[Candidate] = []
     size = head_size + _size(["## Ranked context (000 of 000 rows)", ""])
-    for cand in ranked:
+    # Every row the pack carries without the layer first, then the section
+    # pointers in what is left: they never push one out.
+    for cand in [c for c in ranked if not _is_pointer(c)] + \
+            [c for c in ranked if _is_pointer(c)]:
         line = _row_line(cand)
         piece = len(line.encode("utf-8")) + 1
         if size + piece > budget:
             continue
         shown.append(cand)
         size += piece
+    overview = _overview_line(rows)
+    if overview is not None:
+        fits = size + len(overview.encode("utf-8")) + 1 <= budget
+        if fits:
+            lines.insert(overview_at, overview)
+        # pack.json says whether the header carried it (`in_header`).
+        for cand in rows:
+            if cand.kind == "overview":
+                cand.extra["in_header"] = fits
     body = [_row_line(c) for c in ordered(shown)]
     lines += [f"## Ranked context ({len(shown)} of {sum(total.values())} rows)", ""] + body
     counts: dict[str, int] = {}
@@ -232,8 +289,11 @@ def render_markdown(header: dict[str, Any], rows: list[Candidate], ranked: list[
     paged = {kind: total[kind] - counts.get(kind, 0) for kind in sorted(total)
              if total[kind] - counts.get(kind, 0) > 0}
     lines += ["", "## Paged out", ""]
+    pointed = {c.kind for c in rows if _is_pointer(c)}
     if paged:
-        lines += [f"- {n} more {kind} rows: swarm-graph `{PAGED_BY[kind]}`"
+        lines += [f"- {n} more {kind} rows: `{PAGED_BY_LAYER[kind]}`"
+                  if kind in pointed and kind in PAGED_BY_LAYER
+                  else f"- {n} more {kind} rows: swarm-graph `{PAGED_BY[kind]}`"
                   for kind, n in paged.items()]
     else:
         lines.append("Nothing: every row is shown above.")
