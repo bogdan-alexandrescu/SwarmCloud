@@ -94,17 +94,10 @@ def built(tmp_path_factory) -> dict:
                                          markdown=markdown)
     with_layer = write(manifest, blobs, root / "with")
     # The same graph and markdown through the writer when its overview render
-    # cannot finish (the writer's own, documented route: it stores no `overview`
-    # key, names `markdown:overview` in `markdown.truncated`, and keeps every
-    # other layer). That is how an index looks whose writer predates the
-    # overview. The module is withheld only for this one `build` call.
-    def _no_overview_module():
-        raise ImportError("repo_index_overview is not installed")
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(writer, "_overview_module", _no_overview_module)
-        _k, no_ov_manifest, no_ov_blobs = writer.build(
-            graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID, markdown=copy.deepcopy(markdown))
+    # cannot finish (`gf.build_without_overview`, the writer's own documented
+    # route): how an index looks whose writer predates the overview.
+    _k, no_ov_manifest, no_ov_blobs = gf.build_without_overview(
+        graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID, markdown=copy.deepcopy(markdown))
     without_overview = write(no_ov_manifest, no_ov_blobs, root / "without-overview")
     # A manifest from before the layer existed: no `markdown` or
     # `markdown_shards` key at all, and none of its blobs.
