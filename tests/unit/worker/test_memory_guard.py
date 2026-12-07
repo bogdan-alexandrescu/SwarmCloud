@@ -21,8 +21,13 @@ What is pinned here:
   * against the real process table: a real `sleep` grandchild under a
     `start_new_session` child is killed, and only it.
 
-No real process is signalled except in the last test, which kills only the
-`sleep` it started. Imports are inside the tests so each one fails on its own.
+No real process is signalled except in the real-table test, which kills only
+the `sleep` it started and whose table and kill are confined to its own tree.
+
+And since issue 492, a same-uid process re-parented to pid 1 -- a Bash tool
+command that ran in its own session and outlived its CLI -- is a candidate
+too, as is anything under it; another uid, an unknown uid, pid 1, the worker's
+own children and the worker's own ancestors never are. Imports are inside the tests so each one fails on its own.
 """
 
 from __future__ import annotations
@@ -40,6 +45,9 @@ GIB = 1024**3
 LIMIT = 8 * GIB
 
 RUNNER, CLI, BASH, PYTEST, NODE, OUTSIDER = 1000, 1001, 1002, 1003, 1004, 2000
+ORPHAN, ORPHAN_CHILD = 4000, 4001
+UID = os.getuid()
+OTHER_UID = UID + 1
 
 
 class NoCpu:
@@ -73,15 +81,15 @@ def _tree(*, worker_rss: int = 300 << 20, runner_rss: int = 80 << 20, cli_rss: i
 
     worker = os.getpid()
     return [
-        ProcessInfo(pid=worker, ppid=1, pgid=worker, rss_bytes=worker_rss, name="python"),
+        ProcessInfo(pid=worker, ppid=1, pgid=worker, rss_bytes=worker_rss, name="python", uid=UID),
         # procman starts the runner with start_new_session: its own group.
-        ProcessInfo(pid=RUNNER, ppid=worker, pgid=RUNNER, rss_bytes=runner_rss, name="python"),
-        ProcessInfo(pid=CLI, ppid=RUNNER, pgid=RUNNER, rss_bytes=cli_rss, name="claude"),
-        ProcessInfo(pid=BASH, ppid=CLI, pgid=RUNNER, rss_bytes=4 << 20, name="bash"),
-        ProcessInfo(pid=PYTEST, ppid=BASH, pgid=RUNNER, rss_bytes=4 * GIB, name="pytest"),
-        ProcessInfo(pid=NODE, ppid=BASH, pgid=RUNNER, rss_bytes=1 * GIB, name="node"),
-        # Not the runner's: another session entirely, and the biggest of all.
-        ProcessInfo(pid=OUTSIDER, ppid=1, pgid=OUTSIDER, rss_bytes=10 * GIB, name="other"),
+        ProcessInfo(pid=RUNNER, ppid=worker, pgid=RUNNER, rss_bytes=runner_rss, name="python", uid=UID),
+        ProcessInfo(pid=CLI, ppid=RUNNER, pgid=RUNNER, rss_bytes=cli_rss, name="claude", uid=UID),
+        ProcessInfo(pid=BASH, ppid=CLI, pgid=RUNNER, rss_bytes=4 << 20, name="bash", uid=UID),
+        ProcessInfo(pid=PYTEST, ppid=BASH, pgid=RUNNER, rss_bytes=4 * GIB, name="pytest", uid=UID),
+        ProcessInfo(pid=NODE, ppid=BASH, pgid=RUNNER, rss_bytes=1 * GIB, name="node", uid=UID),
+        # Not the agent's: another uid, another session, and the biggest of all.
+        ProcessInfo(pid=OUTSIDER, ppid=1, pgid=OUTSIDER, rss_bytes=10 * GIB, name="other", uid=OTHER_UID),
     ]
 
 
@@ -153,16 +161,19 @@ def test_the_worker_the_runner_and_the_cli_are_never_chosen(biggest):
 
 
 def test_a_process_outside_the_runners_tree_and_group_is_never_chosen():
+    """What is still never the agent's: another uid under pid 1, a process
+    whose uid could not be read, and the worker's own children (its git)."""
     from agent_worker.metrics import ProcessInfo
 
     worker = os.getpid()
     table = [
-        ProcessInfo(pid=worker, ppid=1, pgid=worker, rss_bytes=1 * GIB, name="python"),
-        ProcessInfo(pid=RUNNER, ppid=worker, pgid=RUNNER, rss_bytes=1 * GIB, name="python"),
-        ProcessInfo(pid=CLI, ppid=RUNNER, pgid=RUNNER, rss_bytes=1 * GIB, name="claude"),
-        ProcessInfo(pid=OUTSIDER, ppid=1, pgid=OUTSIDER, rss_bytes=10 * GIB, name="other"),
+        ProcessInfo(pid=worker, ppid=1, pgid=worker, rss_bytes=1 * GIB, name="python", uid=UID),
+        ProcessInfo(pid=RUNNER, ppid=worker, pgid=RUNNER, rss_bytes=1 * GIB, name="python", uid=UID),
+        ProcessInfo(pid=CLI, ppid=RUNNER, pgid=RUNNER, rss_bytes=1 * GIB, name="claude", uid=UID),
+        ProcessInfo(pid=OUTSIDER, ppid=1, pgid=OUTSIDER, rss_bytes=10 * GIB, name="other", uid=OTHER_UID),
+        ProcessInfo(pid=OUTSIDER + 2, ppid=1, pgid=OUTSIDER + 2, rss_bytes=11 * GIB, name="unknown", uid=None),
         # A sibling of the runner, in the worker's group: not the agent's.
-        ProcessInfo(pid=OUTSIDER + 1, ppid=worker, pgid=worker, rss_bytes=9 * GIB, name="git"),
+        ProcessInfo(pid=OUTSIDER + 1, ppid=worker, pgid=worker, rss_bytes=9 * GIB, name="git", uid=UID),
     ]
     kills = Kills()
     sampler = _sampler(fraction_of_max=0.99, table=lambda: table, kill=kills)
@@ -173,12 +184,120 @@ def test_a_process_outside_the_runners_tree_and_group_is_never_chosen():
     assert sampler.drain_guard_kills() == []
 
 
+def _orphan(pid: int = ORPHAN, *, ppid: int = 1, rss: int = 7 * GIB, uid: int | None = UID, name: str = "tsc"):
+    """A Bash tool command that ran in its own session and outlived its CLI:
+    re-parented to pid 1, its own group, the worker's uid (issue 492)."""
+    from agent_worker.metrics import ProcessInfo
+
+    return ProcessInfo(pid=pid, ppid=ppid, pgid=pid if ppid == 1 else ppid, rss_bytes=rss, name=name, uid=uid)
+
+
+def test_an_orphan_under_pid_1_of_this_uid_is_the_victim():
+    kills = Kills()
+    table = _tree() + [_orphan()]
+    sampler = _sampler(fraction_of_max=0.97, table=lambda: table, kill=kills)
+
+    sampler.sample_once()
+
+    assert kills.sent == [(ORPHAN, signal.SIGKILL)]
+    assert sampler.drain_guard_kills()[0]["name"] == "tsc"
+
+
+def test_a_descendant_of_an_orphan_is_a_candidate_too():
+    from agent_worker.metrics import memory_guard_victim
+
+    table = _tree() + [_orphan(rss=10 << 20, name="sh"), _orphan(ORPHAN_CHILD, ppid=ORPHAN, rss=8 * GIB, name="node")]
+
+    victim = memory_guard_victim(table, RUNNER)
+
+    assert victim is not None and victim.pid == ORPHAN_CHILD
+
+
+@pytest.mark.parametrize(
+    ("orphan_rss", "expected"),
+    [(7 * GIB, ORPHAN), (2 * GIB, PYTEST)],
+    ids=["orphan-largest", "runner-tree-largest"],
+)
+def test_the_largest_of_the_runners_tree_and_the_orphans_wins(orphan_rss, expected):
+    from agent_worker.metrics import memory_guard_victim
+
+    victim = memory_guard_victim(_tree() + [_orphan(rss=orphan_rss)], RUNNER)
+
+    assert victim is not None and victim.pid == expected
+
+
+@pytest.mark.parametrize(
+    "who",
+    ["worker", "runner", "cli", "pid-1", "other-uid", "unknown-uid", "worker-child"],
+)
+def test_never_chosen_however_large_even_with_orphans_considered(who):
+    """Each protected or foreign process is made the largest of all, beside a
+    small same-uid orphan: the orphan is chosen, never it."""
+    from agent_worker.metrics import ProcessInfo, memory_guard_victim
+
+    huge = 50 * GIB
+    worker = os.getpid()
+    extra: list[ProcessInfo] = [_orphan(rss=100 << 20)]
+    sizes: dict[str, int] = {}
+    if who == "worker":
+        sizes["worker_rss"] = huge
+    elif who == "runner":
+        sizes["runner_rss"] = huge
+    elif who == "cli":
+        sizes["cli_rss"] = huge
+    elif who == "pid-1":
+        extra.append(ProcessInfo(pid=1, ppid=0, pgid=1, rss_bytes=huge, name="tini", uid=UID))
+    elif who == "other-uid":
+        extra.append(_orphan(5000, rss=huge, uid=OTHER_UID, name="other"))
+    elif who == "unknown-uid":
+        extra.append(_orphan(5000, rss=huge, uid=None, name="unknown"))
+    else:
+        extra.append(ProcessInfo(pid=5000, ppid=worker, pgid=worker, rss_bytes=huge, name="git", uid=UID))
+    # The runner's own tree is kept small so only the orphan can win.
+    table = [p for p in _tree(**sizes) if p.pid not in (PYTEST, NODE)] + extra
+
+    victim = memory_guard_victim(table, RUNNER)
+
+    assert victim is not None and victim.pid == ORPHAN
+
+
+def test_the_workers_own_ancestors_under_pid_1_and_their_trees_are_never_chosen():
+    """An orphan whose tree holds the worker is the worker's own launcher
+    (a shell, a supervisor): neither it nor anything under it is the agent's."""
+    from agent_worker.metrics import ProcessInfo, memory_guard_victim
+
+    worker = os.getpid()
+    table = [
+        ProcessInfo(pid=6000, ppid=1, pgid=6000, rss_bytes=9 * GIB, name="supervisor", uid=UID),
+        ProcessInfo(pid=6001, ppid=6000, pgid=6000, rss_bytes=8 * GIB, name="sibling", uid=UID),
+        ProcessInfo(pid=worker, ppid=6000, pgid=6000, rss_bytes=1 * GIB, name="python", uid=UID),
+        ProcessInfo(pid=RUNNER, ppid=worker, pgid=RUNNER, rss_bytes=1 * GIB, name="python", uid=UID),
+        ProcessInfo(pid=CLI, ppid=RUNNER, pgid=RUNNER, rss_bytes=1 * GIB, name="claude", uid=UID),
+    ]
+
+    assert memory_guard_victim(table, RUNNER) is None
+
+
+def test_when_the_worker_is_pid_1_its_children_are_not_orphans():
+    """Without an init the worker's own helpers are the children of pid 1."""
+    from agent_worker.metrics import ProcessInfo, memory_guard_victim
+
+    table = [
+        ProcessInfo(pid=1, ppid=0, pgid=1, rss_bytes=1 * GIB, name="python", uid=UID),
+        ProcessInfo(pid=RUNNER, ppid=1, pgid=RUNNER, rss_bytes=1 * GIB, name="python", uid=UID),
+        ProcessInfo(pid=CLI, ppid=RUNNER, pgid=RUNNER, rss_bytes=1 * GIB, name="claude", uid=UID),
+        ProcessInfo(pid=7000, ppid=1, pgid=1, rss_bytes=9 * GIB, name="git", uid=UID),
+    ]
+
+    assert memory_guard_victim(table, RUNNER, worker_pid=1) is None
+
+
 def test_a_process_in_the_runners_group_but_reparented_away_is_still_a_candidate():
     from agent_worker.metrics import ProcessInfo
 
     table = _tree() + [
         # A daemonised dev server: double-forked to init, still in the group.
-        ProcessInfo(pid=3000, ppid=1, pgid=RUNNER, rss_bytes=6 * GIB, name="next-server"),
+        ProcessInfo(pid=3000, ppid=1, pgid=RUNNER, rss_bytes=6 * GIB, name="next-server", uid=UID),
     ]
     kills = Kills()
     sampler = _sampler(fraction_of_max=0.97, table=lambda: table, kill=kills)
@@ -340,6 +459,18 @@ def test_the_proc_table_reads_pid_ppid_pgid_rss_and_name_of_this_process():
     assert mine.pgid == os.getpgid(0)
     assert mine.rss_bytes > 0
     assert mine.name
+    assert mine.uid == os.getuid()
+
+
+def test_the_proc_table_gives_no_uid_when_status_cannot_be_read(monkeypatch):
+    if not Path("/proc/self/stat").exists():
+        pytest.skip("no procfs")
+    from agent_worker import metrics
+
+    monkeypatch.setattr(metrics, "_proc_uid", lambda entry: None)
+    mine = {p.pid: p for p in metrics.proc_process_table()}[os.getpid()]
+
+    assert mine.uid is None
 
 
 def _children_of(pid: int) -> list[int]:
@@ -364,10 +495,27 @@ def _alive(pid: int) -> bool:
     return raw[raw.rindex(")") + 2 :].split()[0] != "Z"
 
 
+def _tree_of(root: int) -> set[int]:
+    """`root` and every live descendant of it by parent pid."""
+    out, stack = set(), [root]
+    while stack:
+        pid = stack.pop()
+        if pid not in out:
+            out.add(pid)
+            stack.extend(_children_of(pid))
+    return out
+
+
 def test_a_real_sleep_grandchild_is_killed_and_only_it():
+    """Confined to the tree it starts (issue 492): the guard now also weighs
+    same-uid processes under pid 1, and in a container where the worker running
+    this test is one of them, the real table and the real `os.kill` could take
+    that worker. So the table is the real rows of this test's runner tree plus
+    fabricated ones, and the kill refuses any pid outside that tree.
+    Pull request 531 (issue 518) supersedes this confinement."""
     if not Path("/proc/self/stat").exists():
         pytest.skip("no procfs")
-    from agent_worker.metrics import ResourceSampler
+    from agent_worker.metrics import ProcessInfo, ResourceSampler, proc_process_table
 
     # runner (own session) -> sh, the "CLI" -> sleep, the agent's process.
     # `; sleep 60` after the first keeps sh from exec'ing into it.
@@ -390,6 +538,24 @@ def test_a_real_sleep_grandchild_is_killed_and_only_it():
                 time.sleep(0.05)
         assert cli and sleeper, "the tree did not come up"
 
+        def confined_table() -> list[ProcessInfo]:
+            tree = _tree_of(runner.pid)
+            mine = [p for p in proc_process_table() if p.pid in tree]
+            # Fabricated, never signalled: this worker, and a huge process of
+            # another uid under pid 1 that must not be chosen.
+            return mine + [
+                ProcessInfo(pid=os.getpid(), ppid=1, pgid=os.getpid(), rss_bytes=1 << 20, name="python", uid=UID),
+                ProcessInfo(pid=2**22 + 1, ppid=1, pgid=2**22 + 1, rss_bytes=100 * GIB, name="other", uid=OTHER_UID),
+            ]
+
+        refused: list[int] = []
+
+        def confined_kill(pid: int, sig: int) -> None:
+            if pid == runner.pid or pid not in _tree_of(runner.pid):
+                refused.append(pid)
+                raise PermissionError(pid)
+            os.kill(pid, sig)
+
         sampler = ResourceSampler(
             pid_provider=lambda: runner.pid,
             disk_provider=lambda: 0,
@@ -401,9 +567,12 @@ def test_a_real_sleep_grandchild_is_killed_and_only_it():
             # from a scripted `memory.current`.
             memory_stat_reader=dict,
             memory_max_reader=lambda: LIMIT,
+            process_table=confined_table,
+            kill=confined_kill,
         )
         sampler.sample_once()
 
+        assert refused == []
         kills = sampler.drain_guard_kills()
         assert [k["pid"] for k in kills] == [sleeper[0]]
         deadline = time.monotonic() + 5
