@@ -1079,7 +1079,12 @@ def _run_watched(
                 reason=stop,
                 turns=watcher.turns,
             )
-            child.terminate(limits.grace_seconds, reason=f"account swap ({stop})")
+            # The commands the session left running in their own sessions are
+            # stopped with it (issue 492): the resumed session would find them
+            # holding their memory, re-parented to pid 1.
+            child.terminate(
+                limits.grace_seconds, reason=f"account swap ({stop})", sweep_descendants=True
+            )
             break
         if full:
             assert ceiling is not None
@@ -1091,7 +1096,12 @@ def _run_watched(
                 context_tokens=ceiling.context_tokens,
                 tool_calls=ceiling.tool_calls,
             )
-            child.terminate(limits.grace_seconds, reason=f"context ceiling ({ceiling.stopped_for})")
+            # As for a swap (issue 492): the fresh session starts without them.
+            child.terminate(
+                limits.grace_seconds,
+                reason=f"context ceiling ({ceiling.stopped_for})",
+                sweep_descendants=True,
+            )
             break
         if ctx.stop_requested:
             child.terminate(limits.grace_seconds, reason="runner asked to stop")
