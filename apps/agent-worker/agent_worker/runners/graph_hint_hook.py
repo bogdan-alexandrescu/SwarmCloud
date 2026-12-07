@@ -30,6 +30,12 @@ cannot:
 WARN, NEVER BLOCK. `hookSpecificOutput.additionalContext` or
 `updatedInput`, exit 0, no permission decision: the call runs as asked.
 
+THE TERSE SHAPE (`graphstage.SHAPE_TERSE`, 2026-12-06). Run as `python -I
+<this file> <state> terse`, the hint names the shell command instead of the
+skill: `swarm-lookup callers <name>` (`graphmcp.lookup`, on the agent's PATH
+in that shape), and the subagent line names the command, never the skill or
+the slice tool, which that shape does not load.
+
 FAIL OPEN. Input it cannot read, a state file it cannot write: exit 0,
 nothing written, and the call runs unchanged.
 """
@@ -55,6 +61,22 @@ HINT = (
     "Code graph: `{name}` looks like a symbol. The `" + SKILL + "` skill answers "
     "who calls it, through imports and methods that grep misses, in one call: "
     + SLICE_TOOL + " {{\"symbols\": [\"{name}\"], \"include\": [\"callers\", \"tests\"]}}."
+)
+#: The second argument that selects the terse shape's words.
+MODE_TERSE = "terse"
+#: The terse shape's command (`agent_worker.graphmcp.lookup.COMMAND`; not
+#: imported, as above; a test holds the two equal).
+LOOKUP_COMMAND = "swarm-lookup"
+TERSE_SUBAGENT_LINE = (
+    f"Code graph: the shell command `{LOOKUP_COMMAND}` answers from this "
+    f"repository's code graph: `{LOOKUP_COMMAND} callers NAME`, `def NAME`, "
+    "`tests FILE`, `outline FILE`, `section FILE NAME`. Run it before grepping "
+    "for an identifier and before opening a large file."
+)
+TERSE_HINT = (
+    "Code graph: `{name}` looks like a symbol. `" + LOOKUP_COMMAND + " callers {name}` "
+    "lists who calls it, through imports and methods that grep misses (`"
+    + LOOKUP_COMMAND + " def {name}` for where it is defined)."
 )
 SEARCH_COMMANDS = frozenset({"grep", "egrep", "fgrep", "rg", "ag"})
 SUBAGENT_TOOLS = frozenset({"Task", "Agent"})
@@ -171,6 +193,9 @@ def main():
         if len(sys.argv) < 2:
             return 0
         state = sys.argv[1]
+        terse = len(sys.argv) > 2 and sys.argv[2] == MODE_TERSE
+        subagent_line = TERSE_SUBAGENT_LINE if terse else SUBAGENT_LINE
+        hint = TERSE_HINT if terse else HINT
         call = json.load(sys.stdin)
         if not isinstance(call, dict):
             return 0
@@ -178,9 +203,9 @@ def main():
         tool_input = call.get("tool_input")
         if tool_name in SUBAGENT_TOOLS and isinstance(tool_input, dict):
             prompt = tool_input.get("prompt")
-            if isinstance(prompt, str) and prompt.strip() and SUBAGENT_LINE not in prompt:
+            if isinstance(prompt, str) and prompt.strip() and subagent_line not in prompt:
                 _emit({"updatedInput": dict(tool_input,
-                                            prompt=f"{prompt.rstrip()}\n\n{SUBAGENT_LINE}")})
+                                            prompt=f"{prompt.rstrip()}\n\n{subagent_line}")})
             return 0
         name = searched_symbol(tool_name, tool_input)
         if name is None:
@@ -189,7 +214,7 @@ def main():
         if name in hinted or len(hinted) >= MAX_HINTS:
             return 0
         _write_state(state, [*hinted, name])
-        _emit({"additionalContext": HINT.format(name=name)})
+        _emit({"additionalContext": hint.format(name=name)})
     except Exception:  # noqa: BLE001
         return 0
     return 0

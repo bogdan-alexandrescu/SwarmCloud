@@ -107,7 +107,7 @@ def test_an_unknown_switch_is_refused_with_the_accepted_switches_named(client, d
 
 # --- graph_shape (SKILL-ON-DEMAND, the owner's pick of 3 November 2026) -------
 
-@pytest.mark.parametrize("shape", ["skill", "tools", "off"])
+@pytest.mark.parametrize("shape", ["skill", "tools", "off", "terse"])
 def test_each_graph_shape_is_stored_exactly_on_every_step(client, db, shape):
     baseline = _blocks(db, _workflow(client))
     blocks = _blocks(db, _workflow(client, dispatch={"code_intelligence": "on",
@@ -116,13 +116,13 @@ def test_each_graph_shape_is_stored_exactly_on_every_step(client, db, shape):
         assert after == {**before, "code_intelligence": "on", "graph_shape": shape}
 
 
-@pytest.mark.parametrize("bad", ["on", "SKILL", "mcp", "", True, None])
-def test_a_graph_shape_outside_its_three_words_is_refused_naming_them(client, db, bad):
+@pytest.mark.parametrize("bad", ["on", "SKILL", "mcp", "", True, None, "TERSE", "lookup"])
+def test_a_graph_shape_outside_its_words_is_refused_naming_them(client, db, bad):
     response = _workflow(client, dispatch={"graph_shape": bad})
     assert response.status_code == 422, response.text
     body = response.json()
     assert body["code"] == "invalid_dispatch"
-    assert body["detail"]["accepted_switch_values"] == ["skill", "tools", "off"]
+    assert body["detail"]["accepted_switch_values"] == ["skill", "tools", "off", "terse"]
     assert not [key for key in db.docs if key.startswith("tasks/")]
 
 
