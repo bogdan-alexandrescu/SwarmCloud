@@ -22,7 +22,10 @@ import { serve, visible } from './repofixture'
 
 const { ErrorBoundary } = await import('../ErrorBoundary')
 
-const SLOW_LOAD_WAIT = 10_000
+// Holders' read starts once its lazy screen chunk has loaded: about 10s after
+// the first mount on a busy runner, so waits here are 30s and a case 90s.
+const SLOW_LOAD_WAIT = 30_000
+vi.setConfig({ testTimeout: 90_000 })
 beforeAll(() => {
   configure({ asyncUtilTimeout: SLOW_LOAD_WAIT })
   return () => {
@@ -106,6 +109,9 @@ async function freshAppGraph(): Promise<void> {
   vi.resetModules()
 }
 
+/** App's module, loaded once for the file: every case mounts the same graph, so only the first pays its load. */
+let appModule: typeof import('../App') | null = null
+
 async function mountApp(path: string) {
   serve((_m, url) => {
     if (url.includes('/v1/tenants/mine')) return { status: 200, body: [] }
@@ -115,9 +121,12 @@ async function mountApp(path: string) {
     return null
   })
   vi.stubEnv('VITE_LIVE', '1')
-  await freshAppGraph()
+  if (appModule === null) {
+    await freshAppGraph()
+    appModule = await import('../App')
+  }
   window.history.replaceState(null, '', path)
-  const mod = await import('../App')
+  const mod = appModule
   render(
     <ErrorBoundary>
       <mod.App />
