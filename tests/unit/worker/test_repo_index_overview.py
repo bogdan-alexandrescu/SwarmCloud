@@ -368,6 +368,50 @@ def test_each_part_is_capped_and_says_how_many_it_left_out(ov):
     assert lines[-1] == "Nothing was cut to stay within 1,500 tokens."
 
 
+def _crowded() -> dict:
+    """One community (two files) holding five symbols called by 1..5 callers
+    each, and five tests covering 1..5 of those symbols."""
+    graph = _synthetic(1)
+    home = "pkg/mod0001/file0.py"
+    graph["symbols"] = [{"id": f"{home}#s{i}", "kind": "function", "path": home,
+                         "start_line": i + 1} for i in range(1, 6)]
+    graph["call_edges"] = [{"from": f"ext/c.py#k{i}_{j}", "to": f"{home}#s{i}",
+                            "kind": "call"} for i in range(1, 6) for j in range(i)]
+    graph["symbol_test_map"] = [{"symbol": f"{home}#s{s}", "test": f"tests/t{t}.py"}
+                                for t in range(1, 6) for s in range(1, t + 1)]
+    return graph
+
+
+def test_the_map_caps_entry_points_and_routes_at_ten_lines(ov):
+    entries = [{"path": f"app/e{n:02d}.py", "kind": "cli"} for n in range(8)]
+    routes = [{"file": f"app/r{n}.py", "method": "GET", "path": f"/r{n}", "name": "r"}
+              for n in range(4)]
+    lines = _pages(ov.render(repo=REPO, graph=_synthetic(1),
+                             index={"entry_points": entries, "routes": routes}))[ov.MAP_KEY]
+    assert ov.MAX_ENTRY_LINES == 10
+    assert "## Entry points and routes (10 of 12)" in lines
+    assert sum(1 for line in lines if line.startswith(("- entry ", "- route "))) == 10
+
+
+def test_the_map_names_only_a_communitys_two_most_called_symbols(ov):
+    lines = _pages(ov.render(repo=REPO, graph=_crowded()))[ov.MAP_KEY]
+    line = next(line for line in lines if line.startswith("- `pkg/mod0001` "))
+    assert ov.MAP_MOST_CALLED == 2
+    assert "most called `s5` (5), `s4` (4)" in line
+    assert "`s3`" not in line
+
+
+def test_a_page_lists_only_the_three_tests_that_cover_the_most(ov):
+    lines = _pages(ov.render(repo=REPO, graph=_crowded()))["c0001"]
+    assert ov.MAX_TEST_LINES == 3
+    assert "## Tests (3 of 5)" in lines
+    listed = [line for line in lines if line.startswith("- `tests/")]
+    assert listed == ["- `tests/t5.py` (covers 5 symbols)",
+                      "- `tests/t4.py` (covers 4 symbols)",
+                      "- `tests/t3.py` (covers 3 symbols)"]
+    assert lines[-1] == "Nothing was cut to stay within 1,500 tokens."
+
+
 def test_the_page_count_is_bounded_largest_first(ov, monkeypatch):
     graph = _synthetic(4)
     graph["communities"][3] = {**graph["communities"][3],
