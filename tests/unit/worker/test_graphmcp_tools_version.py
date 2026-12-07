@@ -34,6 +34,9 @@ FINGERPRINTS = {
     "2": "31f36ea32a94b3f95ffccb28b6575d597f0613228e95e49272624d3831905c86",
     #: The terse lookup command's handler, `lookup` (graph_shape `terse`).
     "3": "ae02b20621fbb3fad3c6517e107b7daed8a26cc5c38e77ba50bd0a837b078297",
+    #: The reader fix (docs/design/document-layer.md): the context and document
+    #: layers read from `context_shards` and `document_shards`, the writer's rows.
+    "4": "e715158c46684134a3ac34f59ad42bab1fb9702b139f99e8892344af91e639aa",
 }
 
 HANDLE = f"{APP}#handle"

@@ -41,10 +41,18 @@ def graph_of(repo: Path) -> dict:
     return json.loads(extract.dumps(extract.graph_document(facts)))
 
 
-def write_snapshot(document: dict, dest: Path) -> Path:
-    """`dest` laid out as a staged snapshot: manifest.json and blobs/."""
+def write_snapshot(document: dict, dest: Path, *, context: dict | None = None,
+                   index: dict | None = None) -> Path:
+    """`dest` laid out as a staged snapshot: manifest.json and blobs/.
+
+    `context` (`repo_index_history.build_context`'s answer) and `index` (the
+    commit's `swarm.repo-index/v1` document) go to the writer as the indexer
+    passes them, so the manifest carries `context_shards` and
+    `document_shards` exactly where and how the indexer writes them.
+    """
     shards = load_tool("repo_graph_shards")
-    _key, manifest, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID)
+    _key, manifest, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
+                                         context=context, index=index)
     (dest / "blobs").mkdir(parents=True, exist_ok=True)
     (dest / "manifest.json").write_bytes(manifest)
     for hexdigest, data in blobs.items():
