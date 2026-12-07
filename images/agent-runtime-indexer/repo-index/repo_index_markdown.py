@@ -98,7 +98,9 @@ DETAILS THE DESIGN LEAVES OPEN, decided the stricter way:
     give no heading, lead or edge.
   * `anchor` is the renderer's: lowercased, punctuation dropped, each space a
     `-`, duplicates `-1`, `-2` over the whole document. The id's slugs are the
-    same text, made unique among siblings with `-2`, `-3`, as the design says.
+    same text, made unique among siblings with `-2`, `-3`, as the design says;
+    the empty slug at the top is the preamble's, so a top-level heading with
+    no slug text is `-2`.
   * `number` is a leading `2.3`, `2.3.` or `§2.3` in the heading.
   * `lead` is the first sentence of the first paragraph, list item or quote
     after the heading, at most MAX_LEAD_CHARS (clipped with an ellipsis). It
@@ -145,7 +147,6 @@ import hashlib
 import posixpath
 import re
 from bisect import bisect_right
-from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import unquote
 
@@ -202,7 +203,9 @@ _TABLE_DELIMITER = re.compile(
     r" {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
 _DEFINITION = re.compile(r" {0,3}\[([^\[\]]+)\]:[ \t]*(\S+)")
 _LIST_MARK = re.compile(r"[ \t]*(?:>[ \t]?)*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?")
-_SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
+#: A sentence ends at . ! or ? (and any closing emphasis, quote or bracket) before a
+#: space, never right after a digit: `**1. x` is a list number, not a sentence.
+_SENTENCE_END = re.compile(r"(?<=[^\d\s])[.!?][*_`'\")\]]*(?=\s|$)")
 _NUMBER = re.compile(r"(?:§[ \t]*)?(\d+(?:\.\d+)*)\.?(?=\s|$)")
 _TICKS = re.compile(r"`+")
 _INLINE_LINK = re.compile(
@@ -228,6 +231,10 @@ _CHANGELOG_DIRS = frozenset({"changelog", "changelogs", "release-notes", "releas
                              "releasenotes"})
 
 Withhold = Callable[[str], bool]
+#: What one file's pass may raise on input no test foresaw: that file then gives
+#: fewer rows, and the rest of the layer is built (a document is never worth an index).
+_FILE_FAILURES = (LookupError, ValueError, TypeError, AttributeError, RecursionError,
+                  MemoryError)
 
 
 # --- the shared path resolver ---------------------------------------------------
@@ -304,38 +311,54 @@ class PathIndex:
 
 # --- one document, parsed ----------------------------------------------------------
 
-@dataclass
 class _Line:
-    """One line of a document, as the block pass saw it."""
+    """One line of a document, as the block pass saw it.
 
-    kind: str  # "text", "fence" (a fence line or inside one), "front" (front matter)
-    plain: str = ""  # the text with HTML comments removed
-    prose: str = ""  # `plain` with every code span replaced by a space
-    codes: list[str] = field(default_factory=list)
-    starts_in_comment: bool = False
-    definition: bool = False
-    table_row: bool = False
-    fence_open: bool = False
+    Plain classes, not dataclasses: a dataclass needs its module registered in
+    `sys.modules`, and this file is loaded by path.
+    """
+
+    __slots__ = ("kind", "plain", "prose", "codes", "starts_in_comment", "definition",
+                 "table_row", "fence_open")
+
+    def __init__(self, kind: str, plain: str = "", prose: str = "",
+                 codes: list[str] | None = None, starts_in_comment: bool = False,
+                 fence_open: bool = False) -> None:
+        self.kind = kind  # "text", "fence" (a fence line or inside one), "front"
+        self.plain = plain  # the text with HTML comments removed
+        self.prose = prose  # `plain` with every code span replaced by a space
+        self.codes = codes or []
+        self.starts_in_comment = starts_in_comment
+        self.definition = False
+        self.table_row = False
+        self.fence_open = fence_open
 
 
-@dataclass
 class _Heading:
-    start: int  # 1-based first line (a setext heading's paragraph start)
-    body: int  # 1-based first line after the heading's own line(s)
-    level: int
-    text: str
+    __slots__ = ("start", "body", "level", "text")
+
+    def __init__(self, start: int, body: int, level: int, text: str) -> None:
+        self.start = start  # 1-based first line (a setext heading's paragraph start)
+        self.body = body  # 1-based first line after the heading's own line(s)
+        self.level = level
+        self.text = text
 
 
-@dataclass
 class _Doc:
-    path: str
-    data: bytes
-    offsets: list[int]
-    lines: list[_Line]
-    headings: list[_Heading]
-    front_end: int  # 1-based last front-matter line, 0 when none
-    title: str
-    definitions: dict[str, str]
+    __slots__ = ("path", "data", "offsets", "lines", "headings", "front_end", "title",
+                 "definitions")
+
+    def __init__(self, path: str, data: bytes, offsets: list[int], lines: list[_Line],
+                 headings: list[_Heading], front_end: int, title: str,
+                 definitions: dict[str, str]) -> None:
+        self.path = path
+        self.data = data
+        self.offsets = offsets
+        self.lines = lines
+        self.headings = headings
+        self.front_end = front_end  # 1-based last front-matter line, 0 when none
+        self.title = title
+        self.definitions = definitions
 
 
 def _split(data: bytes) -> tuple[list[str], list[int]]:
@@ -535,15 +558,28 @@ def _slug(text: str) -> str:
     return _SLUG_DROP.sub("", text.strip().lower()).replace(" ", "-")
 
 
-def _unique(base: str, used: set[str], first: int) -> str:
-    """`base`, or `base-<n>` from `first` up, whichever is not yet in `used`."""
-    candidate = base
-    number = first
-    while candidate in used:
-        candidate = f"{base}-{number}"
-        number += 1
-    used.add(candidate)
-    return candidate
+class _Names:
+    """Unique names in one scope: `base`, then `base-<n>` counting up from `first`.
+
+    The next number per base is remembered, so a file of 200,000 equal headings
+    numbers them in linear time.
+    """
+
+    def __init__(self, first: int) -> None:
+        self.first = first
+        self.used: set[str] = set()
+        self.next: dict[str, int] = {}
+
+    def take(self, base: str) -> str:
+        candidate = base
+        if candidate in self.used:
+            number = self.next.get(base, self.first)
+            while f"{base}-{number}" in self.used:
+                number += 1
+            self.next[base] = number + 1
+            candidate = f"{base}-{number}"
+        self.used.add(candidate)
+        return candidate
 
 
 def _clip(text: str) -> str:
@@ -619,29 +655,42 @@ def _sections(doc: _Doc, withhold: Withhold | None) -> list[dict[str, Any]]:
             "number": "", "lines": [1, end], "subtree_end": end,
             "lead": _lead(doc, doc.front_end + 1, end, withhold),
         })
-    anchors: set[str] = set()
+    anchors = _Names(1)
     stack: list[tuple[int, str, list[str]]] = []  # (level, slug path, heading path)
-    siblings: dict[str, set[str]] = {}
+    # The empty slug path at the top is the preamble's id (`<path>#`), whether or not
+    # the file has one, so a top-level heading that slugs to nothing is `-2`.
+    siblings: dict[str, _Names] = {"": _Names(2)}
+    siblings[""].used.add("")
+    # Each heading's subtree ends before the next heading of its level or higher:
+    # one pass from the end with a stack of the headings still open.
+    subtree_ends = [total] * len(headings)
+    later: list[_Heading] = []
+    for position in range(len(headings) - 1, -1, -1):
+        heading = headings[position]
+        while later and later[-1].level > heading.level:
+            later.pop()
+        if later:
+            subtree_ends[position] = later[-1].start - 1
+        later.append(heading)
     for position, heading in enumerate(headings):
         while stack and stack[-1][0] >= heading.level:
             stack.pop()
         parent_slugs = stack[-1][1] if stack else ""
         parent_heading = stack[-1][2] if stack else []
         base = _slug(heading.text)
-        slug = _unique(base, siblings.setdefault(parent_slugs, set()), 2)
+        scope = siblings.get(parent_slugs)
+        if scope is None:
+            scope = siblings[parent_slugs] = _Names(2)
+        slug = scope.take(base)
         slug_path = f"{parent_slugs}/{slug}" if stack else slug
         heading_path = parent_heading + [_clip(heading.text)]
         stack.append((heading.level, slug_path, heading_path))
         end = headings[position + 1].start - 1 if position + 1 < len(headings) else total
-        subtree_end = total
-        for later in headings[position + 1:]:
-            if later.level <= heading.level:
-                subtree_end = later.start - 1
-                break
+        subtree_end = subtree_ends[position]
         number = _NUMBER.match(heading.text.strip())
         rows.append({
             "id": f"{doc.path}#{slug_path}", "path": doc.path, "heading": heading_path,
-            "level": heading.level, "anchor": _unique(base, anchors, 1),
+            "level": heading.level, "anchor": anchors.take(base),
             "number": number.group(1) if number else "", "lines": [heading.start, end],
             "subtree_end": subtree_end,
             "lead": _lead(doc, heading.body, end, withhold),
@@ -698,13 +747,15 @@ class _Symbols:
 
 # --- edges ------------------------------------------------------------------------
 
-@dataclass
 class _Tally:
     """What one section's edge pass counted."""
 
-    broken: int = 0
-    ambiguous: int = 0
-    names: list[str] = field(default_factory=list)
+    __slots__ = ("broken", "ambiguous", "names")
+
+    def __init__(self) -> None:
+        self.broken = 0
+        self.ambiguous = 0
+        self.names: list[str] = []
 
     def ambiguity(self, name: str) -> None:
         self.ambiguous += 1
@@ -932,7 +983,7 @@ def extract(files: Mapping[str, bytes | None], *, symbols: Iterable[str] = (),
             continue
         try:
             rows = _sections(_parse(path, data), withhold)
-        except (ValueError, IndexError, RecursionError, MemoryError):
+        except _FILE_FAILURES:
             continue  # a file this pass cannot read gives no rows, never a failed index
         sections.extend(rows)
         parsed_ok.append(path)
@@ -961,7 +1012,7 @@ def extract(files: Mapping[str, bytes | None], *, symbols: Iterable[str] = (),
         try:
             tallies.update(extractor.document(_parse(path, files.get(path) or b""),
                                               by_doc[path]))
-        except (ValueError, IndexError, RecursionError, MemoryError):
+        except _FILE_FAILURES:
             continue
     doc_set = set(by_doc)
     for path in index.files:
@@ -971,7 +1022,7 @@ def extract(files: Mapping[str, bytes | None], *, symbols: Iterable[str] = (),
             continue
         try:
             extractor.source(path, data, doc_set, numbers)
-        except (ValueError, IndexError, RecursionError, MemoryError):
+        except _FILE_FAILURES:
             continue
 
     edges = _bounded_edges(extractor.edges, kept, truncated, dropped)

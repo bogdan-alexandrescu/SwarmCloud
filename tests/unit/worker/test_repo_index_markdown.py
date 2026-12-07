@@ -123,6 +123,7 @@ def test_setext_and_atx_headings(md):
         ([""], 1, 14),
     ]
     assert rows[1]["lines"] == [5, 9]
+    assert rows[4]["id"] == "s.md#-2"  # the empty slug at the top is the preamble's id
 
 
 def test_setext_underline_after_a_list_item_or_table_row_is_not_a_heading(md):
@@ -254,6 +255,12 @@ def test_lead_is_empty_when_the_section_opens_with_code_or_a_table(md):
     text = "# A\n```\nx\n```\nprose after.\n# B\n| a |\n|---|\n# C\n\n> Quoted lead. More.\n"
     rows = _sections(_run(md, {"l.md": text.encode()}), "l.md")
     assert [r["lead"] for r in rows] == ["", "", "Quoted lead."]
+
+
+def test_a_lead_does_not_end_at_a_number(md):
+    text = "# A\n**1. `apps/x/` is frozen.** Import from it.\n# B\nStep 2. Then more.\n"
+    rows = _sections(_run(md, {"l.md": text.encode()}), "l.md")
+    assert [r["lead"] for r in rows] == ["**1. `apps/x/` is frozen.**", "Step 2. Then more."]
 
 
 def test_lead_is_at_most_200_characters(md):
@@ -608,6 +615,41 @@ def test_non_utf8_bytes_yield_rows_not_an_exception(md):
 def test_malformed_files_never_raise(md, data):
     result = _run(md, {"m.md": data, "docs/x.md": b"x\n"})
     assert isinstance(result["sections"], list)
+
+
+FRAGMENTS = ["#", "# ", "## ", "\n", "\r\n", "`", "``", "```", "~~~", "<!--", "-->", "[", "]",
+             "(", ")", "![", "]:", "|", "---", "===", " ", "    ", "a/b.md", "../", "x.md#a",
+             "\u00a71.2", "> ", "- ", "1. ", "\x00", "::", "http://", "<", ">", "title: ",
+             "word_fn", ".", "docs/x.md"]
+
+
+def test_random_documents_never_raise(md):
+    import random
+
+    rng = random.Random(20261207)
+    for _ in range(300):
+        text = "".join(rng.choice(FRAGMENTS) for _ in range(rng.randint(0, 120)))
+        data = text.encode() + bytes([rng.randint(0x80, 0xff)])
+        files = {"docs/a.md": data, "docs/x.md": b"# A\n## 1.2 B\n", "a/b.md": data[::-1],
+                 "src/c.py": data}
+        result = _run(md, files, symbols=["src/c.py#word_fn"])
+        assert len({s["id"] for s in result["sections"]}) == len(result["sections"])
+
+
+def test_many_equal_headings_get_unique_ids_and_anchors(md):
+    result = _run(md, {"h.md": b"# h\n" * 20_000 + b"## h\n" * 3})
+    rows = result["sections"]
+    assert len({r["id"] for r in rows}) == len({r["anchor"] for r in rows}) == 20_003
+    assert rows[1]["id"] == "h.md#h-2" and rows[1]["anchor"] == "h-1"
+    assert rows[-1]["id"] == "h.md#h-20000/h-3" and rows[-1]["anchor"] == "h-20002"
+
+
+def test_the_module_loads_by_path_without_being_registered():
+    spec = importlib.util.spec_from_file_location("markdown_unregistered", MARKDOWN)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.extract({"a.md": b"# A\n"}, withhold=_never)["sections"][0]["id"] == "a.md#a"
 
 
 def test_bom_does_not_hide_the_first_heading(md):
