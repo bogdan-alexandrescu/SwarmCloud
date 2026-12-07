@@ -1,3 +1,4 @@
+# source-text: contract - the indexer Dockerfile must COPY the writer and every module it loads by path (repo_index_history, repo_index_markdown, repo_index_overview) beside it
 """The graph shard writer and the blob sweep (docs/repo-index.md §2.5, lane RI9).
 
 RI3's extractor writes the graph as one document (`--graph-out`, schema

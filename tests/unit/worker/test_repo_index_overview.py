@@ -1,3 +1,4 @@
+# source-text: forbidden-pattern - repo_index_overview.py must import nothing impure (no network, subprocess, clock or randomness), read by ast.parse
 """The overview of the document layer: a map and one page per community.
 
 docs/design/document-layer.md, "The overview", lane "Overview".
