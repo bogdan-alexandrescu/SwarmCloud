@@ -32,9 +32,11 @@ FINGERPRINTS = {
     "1": "6e49f1dcd02131125fcac182ae7ecbd1dfa1b0317a325fdaaf0b36b99141875d",
     #: SKILL-ON-DEMAND: `slice`, and an ambiguous name's best match.
     "2": "31f36ea32a94b3f95ffccb28b6575d597f0613228e95e49272624d3831905c86",
+    #: The terse lookup command's handler, `lookup` (graph_shape `terse`).
+    "3": "ae02b20621fbb3fad3c6517e107b7daed8a26cc5c38e77ba50bd0a837b078297",
     #: The reader fix (docs/design/document-layer.md): the context and document
     #: layers read from `context_shards` and `document_shards`, the writer's rows.
-    "3": "d441a2f7f2b6870ce1c2856d948f88bf9e513ad4f37027f5518eaffe66d5e33a",
+    "4": "e715158c46684134a3ac34f59ad42bab1fb9702b139f99e8892344af91e639aa",
 }
 
 HANDLE = f"{APP}#handle"
@@ -63,6 +65,16 @@ def battery(snap: Snapshot) -> list[tuple[str, dict]]:
         ("slice", {"files": [APP, STORE], "depth": 3,
                    "include": ["callers", "callees", "tests", "docs"]}),
         ("slice", {"symbols": ["nothing_named_this"], "include": ["callees"]}),
+        # "3": the terse lookup command's handler (graph_shape `terse`).
+        ("lookup", {"op": "def", "target": HANDLE}),
+        ("lookup", {"op": "callers", "target": SAVE, "depth": 3}),
+        ("lookup", {"op": "callees", "target": HANDLE}),
+        ("lookup", {"op": "tests", "target": APP}),
+        ("lookup", {"op": "importers", "target": STORE}),
+        ("lookup", {"op": "outline", "target": APP}),
+        ("lookup", {"op": "section", "target": APP, "name": "handle"}),
+        ("lookup", {"op": "affected", "targets": [APP, STORE]}),
+        ("lookup", {"op": "def", "target": "nothing_named_this"}),
         ("nope", {}),
     ]
     for layer in ALL_LAYERS:

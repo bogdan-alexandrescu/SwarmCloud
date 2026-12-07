@@ -1420,7 +1420,7 @@ DISPATCH_SWITCHES = ("code_intelligence", "quality_gates", "jev_judgments", "gra
 DISPATCH_SWITCH_VALUES = ("on", "off")
 #: The accepted words of each switch that is not on/off.
 DISPATCH_SWITCH_CHOICES: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {"graph_shape": ("skill", "tools", "off")})
+    {"graph_shape": ("skill", "tools", "off", "terse")})
 
 
 def dispatch_switch_values(name: str) -> tuple[str, ...]:

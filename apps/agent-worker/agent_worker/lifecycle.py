@@ -1048,7 +1048,7 @@ class Worker(
         #: at the end of `_prepare`; it remembers it ran, so no later session
         #: runs it again.
         self._python_env = pythonenv_mod.PythonEnvWarmup(
-            redact=lambda text: redact_text(self.log.scrub_text(text)),
+            redact=lambda text: redact_text(self.log.scrub_text(text)).text,
             emit=self._note_python_env,
         )
         #: The pull request this step works on (`_requested_pull_request`),
@@ -6283,10 +6283,7 @@ class Worker(
         # onto the existing one's branch instead, derived from the signed
         # task id. A contributor still pushes its own branch: the
         # integrator merges it, as without the field.
-        onto_pr = (
-            self._publish_to_pr()
-            if not pr_role and self._opens_pull_request() else None
-        )
+        onto_pr = self._publish_to_pr() if not pr_role and self._opens_pull_request() else None
         if onto_pr is not None:
             branch = onto_pr.branch(self.cfg.git_branch_prefix)
         return branch, onto_pr
@@ -6940,7 +6937,7 @@ class Worker(
         """
         block = self._dispatch_block()
         declared = (task.get("metadata") or {}).get("input_from")
-        input_from = {
+        input_from: dict[str, str] = {
             key.strip(): value
             for key, value in (declared.items() if isinstance(declared, dict) else ())
             if isinstance(key, str) and isinstance(value, str) and _TASK_ID_RE.match(key.strip())
@@ -6960,7 +6957,7 @@ class Worker(
             [t for t in self._dispatch_integrates() if _TASK_ID_RE.match(t)]
             if self._integration_is_pending() else []
         )
-        upstream = list(dict.fromkeys(
+        upstream: list[str] = list(dict.fromkeys(
             [*input_from, *branch_from, *([builds_on] if builds_on else []), *integrates]
         ))
         if not upstream:
@@ -8643,7 +8640,7 @@ class Worker(
         if not self._expected_outputs:
             return []
         produced = [
-            entry.get("name")
+            str(entry.get("name"))
             for entry in summary.get("artifacts") or []
             if isinstance(entry, dict) and isinstance(entry.get("name"), str)
         ]
@@ -9587,7 +9584,7 @@ class Worker(
         for a step with a brief (a `prompt`) to name the file in. Worked out once.
         """
         if self._pull_request_number is not False:
-            return self._pull_request_number  # type: ignore[return-value]
+            return self._pull_request_number
         number: int | None = None
         task = self._task or {}
         if pull_request_mod.takes_brief(task.get("input")):
@@ -9783,7 +9780,7 @@ class Worker(
             raise GitError(f"branch {branch} not pushed (401 twice): {FORGE_REFUSED_TWICE}; "
                            f"the push said: {str(exc)[:200]}") from None
 
-    def _write_token_read_again(self, branch: str, reason: str, failed: str, error=GitError) -> str:
+    def _write_token_read_again(self, branch: str, reason: str, failed: str, error: type[Exception] = GitError) -> str:
         """The ONE re-read after a 401 at a pull request's open, a push or the read before
         it (issue 284), gates and all (`_forge_write_refusal`, `_git_token_refusal`, then
         this task's own `_git_token(write=True)`): the fresh token, or `error` with no token.
@@ -10146,6 +10143,8 @@ class Worker(
         # (`cliagent.step_publishes`). Set by the worker, never from `input`.
         if self._repo_url:
             base[STEP_PUBLISHES_ENV] = "1" if self._deliverable_branch() else "0"
+            if self._onto_pr_target() is not None:  # why: publishpr.ONTO_PR_ENV, issue 472
+                base[publishpr_mod.ONTO_PR_ENV] = "1"
         # WHICH OF swarm-git AND swarm-state THIS STEP'S AGENT IS HANDED
         # (ONE-PLACE, 2026-11-03; the owner's `explicit-list` on archived pull request 3113),
         # from the signed step facts `stepservers.step_servers` reads. Set on
@@ -14817,7 +14816,7 @@ def _terminal_write_contended(exc: BaseException) -> bool:
     try:
         from google.api_core import exceptions as core
     except ImportError:
-        core = None  # type: ignore[assignment]
+        core = None
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
@@ -15101,7 +15100,7 @@ def _refusal_cause(exc: BaseException) -> BaseException | None:
     try:
         from google.auth import exceptions as auth
     except ImportError:
-        auth = None  # type: ignore[assignment]
+        auth = None
     if auth is not None:
         refusals = refusals + tuple(
             kind
