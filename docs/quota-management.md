@@ -151,6 +151,18 @@ counts for 7 days and the last 50 events
 `GET /v1/accounts/{id}/health` and summarised (24 h counts, one-word status)
 on every row of `GET /v1/accounts`.
 
+**A provider error ends the attempt, not the task** (issue 625). An overloaded
+529, a 5xx or a network failure reaches the runner only after the CLI has
+retried it itself and given up, so the run is over — but the outage is the
+provider's, not the task's, and the next attempt may well not meet it. The
+runner carries the kind in result.json, held pool account or not, and the
+worker ends the attempt retryably: the task goes back to `READY`, eligible again
+after 60 s (an immediate re-admit would meet the same outage; `READY` reserves
+no capacity, so the wait costs nothing), and resumes from its checkpoint while
+`max_attempts` lasts; the last attempt ends `FAILED` with the end cause
+`runner_error`. It is not a rate limit: nothing parks, nothing moves accounts,
+and AIMD is untouched.
+
 **The whole pool's records are one read**, `GET /v1/accounts/health`
 (ACCOUNT-HEALTH-PAGE): every account the caller's tenant may run on, owned or
 lent, each record the per-account read's, shown by the same viewer rule (owner,
