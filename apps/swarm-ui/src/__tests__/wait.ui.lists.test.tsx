@@ -183,7 +183,7 @@ describe('the Agents Waiting tab says each task’s own reason', () => {
     // MUTATION: title the line with the short form: the whole summary is lost to a pointer.
     expect(whyOf(c, A).getAttribute('title')).toBe(CI.summary)
     // MUTATION: name the opener with the short form (`why.text`) rather than the whole summary.
-    const opener = screen.getByRole('button', { name: new RegExp(`^merge-a · ${A}`) })
+    const opener = screen.getByRole('link', { name: new RegExp(`^merge-a · ${A}`) })
     expect(opener.getAttribute('aria-label')).toContain(CI.summary)
     expect(rowOf(c, R).querySelector('.cr-open')!.getAttribute('aria-label')).toContain(CAPACITY.summary)
   })

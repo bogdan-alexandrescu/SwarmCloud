@@ -3,6 +3,8 @@ import { Em } from './AgentDetail'
 import { Button, ToneMark } from './components'
 import { loadCheckpoints } from './api'
 import { CheckpointBrowser } from './CheckpointBrowser'
+import { RouteParamsContext, useRouteParam } from './routeParam'
+import { prefixedKey, writeRaw } from './routeParams'
 import { Absent, Mark } from './primitives'
 import { FailedPanel } from './Shell'
 import { LivenessBadge, livenessOf } from './Liveness'
@@ -728,11 +730,38 @@ function CheckpointTable({
   rows: readonly CheckpointRecord[]
   now: number | null
 }) {
-  const [open, setOpen] = useState<readonly string[]>([])
+  // THE OPEN CHECKPOINT IS THE ROUTE'S (issue 522, row 15): `ckpt.open=
+  // <attempt>/<id>`, a history entry, so a link opens that checkpoint's
+  // browser and Back closes it. Several can be open at once: the address
+  // names the last opened, and the others stay this table's own. Opening or
+  // closing it takes the file open in it (`ckpt.file`) out with it, in the
+  // same write. Drawn where no route is, every one is this table's own.
+  const route = useContext(RouteParamsContext)
+  const [named] = useRouteParam<string | null>('open', { prefix: 'ckpt', fallback: null })
+  const routed = route === null ? null : named
+  const [local, setLocal] = useState<readonly string[]>([])
+  const open = routed !== null && !local.includes(routed) ? [...local, routed] : local
   const [listed, setListed] = useState<readonly string[]>([])
   const keyOf = (c: CheckpointRecord) => `${c.attempt_id}/${c.checkpoint_id}`
   const flip = (k: string) => (o: readonly string[]) => (o.includes(k) ? o.filter((x) => x !== k) : [...o, k])
-  const toggle = (k: string) => setOpen(flip(k))
+  const writeOpen = (k: string | null) => {
+    if (route === null) return
+    route.onView(writeRaw(writeRaw(route.view, prefixedKey('ckpt', 'open'), k), prefixedKey('ckpt', 'file'), null), { push: true })
+  }
+  const toggle = (k: string) => {
+    if (route === null) {
+      setLocal(flip(k))
+      return
+    }
+    if (open.includes(k)) {
+      setLocal((o) => o.filter((x) => x !== k))
+      if (k === routed) writeOpen(null)
+      return
+    }
+    // The one the address named stays open, as this table's own.
+    if (routed !== null) setLocal((o) => (o.includes(routed) ? o : [...o, routed]))
+    writeOpen(k)
+  }
   return (
     <>
       <div className="ctl-table is-stacked">
@@ -772,6 +801,7 @@ function CheckpointTable({
             taskId={taskId}
             attemptId={c.attempt_id}
             checkpointId={c.checkpoint_id}
+            routed={keyOf(c) === routed}
             onClose={() => toggle(keyOf(c))}
           />
         ))}

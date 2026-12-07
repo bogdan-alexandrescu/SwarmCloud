@@ -18,9 +18,9 @@
  * THE SERVER MUST SERVE index.html FOR EVERY PATH. images/swarm-ui/nginx.conf
  * already does (`try_files $uri $uri/ /index.html`); `/v1/*` never reaches it.
  */
-import { AGENT_TABS, RECENT_STATES, agentList, agentListQuery, listFlags, parseAgentList, type AgentList, type AgentTab, type RecentState } from './agentlist'
+import { AGENT_TABS, RECENT_STATES, agentList, agentListQuery, listFlags, parseAgentList, withoutListAddress, type AgentList, type AgentTab, type RecentState } from './agentlist'
 import { HELP, HELP_GROUPS, HELP_ROUTE, type TopicId } from './help'
-import { decodeSegment, type LinkNoticeData } from './routeParams'
+import { decodeSegment, splitQuery, type LinkNoticeData } from './routeParams'
 import { isWorkspaceScoped, linkWorkspace, withWorkspace, workspaceIn } from './workspaceAddress'
 
 /** The non-section addresses this file knows by name. */
@@ -614,6 +614,20 @@ export function agentListSearch(list: AgentList): string {
   return q.toString()
 }
 
+/**
+ * THE AGENTS ROUTE'S VIEW off a path's query (issue 522): every key but the
+ * list address's own (state and toggles) and the reserved sign-in and
+ * one-time link keys, in the order written. The same on the list and on an
+ * open agent's pane (agentRoute.tsx).
+ */
+export function agentRouteView(query: string): string {
+  return splitQuery('work/running', withoutListAddress(query)).kept
+}
+
+function joinQuery(...parts: string[]): string {
+  return parts.filter((p) => p !== '').join('&')
+}
+
 /** The list a path's query names, with the tab the path carries. */
 function listFromQuery(tab: AgentTab, query: string): AgentList {
   const state = new URLSearchParams(query).get('state')
@@ -767,15 +781,17 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
   const seg = bare.split('/')
 
   // One agent: `work/task/<id>[/<pane>]` -> `/agents/<tab>/<id>[/<pane>]`.
+  // Its view (the Agents route's query, issue 522) rides after it.
   if (seg[0] === 'work' && seg[1] === 'task' && seg.length > 2) {
-    return `/agents/${agentTab}/${seg.slice(2).join('/')}`
+    return withQuery(`/agents/${agentTab}/${seg.slice(2).join('/')}`, agentRouteView(query))
   }
   // The agent list: `work/running/recent/failed?group=wf` ->
   // `/agents/recent?state=failed&group=wf`.
   if (seg[0] === 'work' && seg[1] === 'running' && isAgentTab(seg[2])) {
     const list = parseAgentList(seg.slice(2), query)
     if (list === null) return seg[3] === undefined ? `/agents/${seg[2]}` : `/agents/${seg[2]}?state=${seg[3]}`
-    const search = agentListSearch(list)
+    // The list's own query, then the route's view (issue 522).
+    const search = joinQuery(agentListSearch(list), agentRouteView(query))
     return search === '' ? `/agents/${list.tab}` : `/agents/${list.tab}?${search}`
   }
   // One workflow rides on the list's query as `wf=<id>`; the rest is its filters.
@@ -957,24 +973,26 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     if (isAgentTab(tab)) {
       const rest = seg.slice(2)
       const list = listFromQuery(tab, query)
+      // THE ROUTE'S VIEW (issue 522): every other key the query names -- the
+      // list's filters, the pane's own keys, the theater
+      // (`/agents/<tab>/<id>/browser?theater=1`, live-browser.md §6) and the
+      // workflow it follows -- rides on the address after the list's.
+      const view = agentRouteView(query)
       if (rest.length > 0) {
         const named = list.state !== null || agentListQuery(list) !== ''
-        // THE THEATER RIDES ON THE BROWSER TAB'S QUERY (live-browser.md §6):
-        // the graph card, the hand-off banner and a shared link open
-        // `/agents/<tab>/<id>/browser?theater=1`. The rest of the query is
-        // the list's, read above.
-        const theater = rest[rest.length - 1] === 'browser' && new URLSearchParams(query).get('theater') === '1'
         const address = `work/task/${rest.join('/')}`
-        return { address: theater ? `${address}?theater=1` : address, agentTab: tab, ...(named ? { list } : {}) }
+        return { address: view === '' ? address : `${address}?${view}`, agentTab: tab, ...(named ? { list } : {}) }
       }
-      // The state is kept as written, as it always was: a misspelt one lands
-      // on the plain list through `parseAgentList`, not here.
+      // The state is kept as written, as it always was: a misspelt one opens
+      // Recent with its notice through `parseAgentList`, not here.
       const state = new URLSearchParams(query).get('state')
-      const flags = agentListQuery(list)
+      const flags = joinQuery(agentListQuery(list), view)
       const at = state === null || tab !== 'recent' ? `work/running/${tab}` : `work/running/${tab}/${state}`
       return plain(flags === '' ? at : `${at}?${flags}`)
     }
-    return seg.length === 1 ? plain('work/running') : null
+    if (seg.length !== 1) return null
+    const view = agentRouteView(query)
+    return plain(view === '' ? 'work/running' : `work/running?${view}`)
   }
 
   if (seg[0] === 'workflows' && seg.length >= 2) {

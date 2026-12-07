@@ -90,6 +90,22 @@ export function useRouteParam<T>(name: string, opts: RouteParamOptions<T>): [T, 
 }
 
 /**
+ * `useRouteParam` for a component also drawn where no route is (issue 522:
+ * the checkpoint browser, the Logs pane): inside a RouteParamsProvider the
+ * key is the route's, as `useRouteParam` reads and writes it; with none it is
+ * the component's own state, which starts at the fallback, so the control
+ * still works.
+ */
+export function useRouteParamOrLocal<T>(name: string, opts: RouteParamOptions<T>): [T, (value: T | null) => void] {
+  const ctx = useContext(RouteParamsContext)
+  const routed = useRouteParam(name, opts)
+  const fallback = opts.fallback
+  const [local, setLocal] = useState<T>(fallback)
+  const setOwn = useCallback((next: T | null) => setLocal(next === null ? fallback : next), [fallback])
+  return ctx === null ? [local, setOwn] : routed
+}
+
+/**
  * THE ONE LINK NOTICE: 'Ignored x=y' or '<Thing> in this link not found.',
  * drawn as the Pools and Pool limits link notices are (`warn-text`, a status).
  * Its notice is the one given, else the provider's.
