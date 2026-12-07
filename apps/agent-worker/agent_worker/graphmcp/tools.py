@@ -86,7 +86,11 @@ from agent_worker.graphmcp.snapshot import (
 #: The version of every handler's output (graph-service.md §5.2): part of the
 #: shared service's result-cache key. Bump it in the same change as any edit
 #: that changes an answer; a test holds the two together.
-TOOLS_VERSION = "3"
+#: "3": the terse `lookup` command's handler (graph_shape `terse`).
+#: "4" (the document layer's reader fix): `rules_for`, `similar_changes` and
+#: `index` read the context and document layers where the indexer writes them
+#: (`context_shards`, `document_shards`), so the same manifest answers differently.
+TOOLS_VERSION = "4"
 #: §7.7: an answer is capped at 4 KiB, paged beyond.
 ANSWER_CAP = 4096
 #: `search`'s default and largest result count.

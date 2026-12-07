@@ -6,8 +6,8 @@ THE LAYERS, and where each is read from today:
 |---|---|
 | S symbols and edges | the staged snapshot: callers N hops, callees 1 hop, the module's siblings |
 | T test map | the snapshot's `tests` layer and its file-level test edges |
-| H history | the snapshot's `history` index layer when the indexer wrote one (lane CTXQ-H), and the checkout's own `git log` |
-| R rules | the snapshot's `rules` index layer when there is one, and the checkout's tracked Markdown and test files that NAME a seed path |
+| H history | the snapshot's `history` and `co_change` context layers when the indexer wrote them (lane CTXQ-H), and the checkout's own `git log` |
+| R rules | the snapshot's `rules` and `cannot_push` context layers when there are some, and the checkout's tracked Markdown and test files that NAME a seed path |
 | I in-flight | the stager's `inflight.json` (phase 2's route); absent is UNKNOWN |
 | cannot-push | `.github/workflows/**` always, the stager's `cannot_push` and `hard_stop_paths`, and R rows marked so |
 
@@ -18,13 +18,27 @@ they are never older than the checkout. The clone is usually shallow, so
 `git log` finds little history in production: the indexer's H layer is what
 carries it there, and this reads both.
 
-THE H AND R SHARD ROWS this reader takes (one shard per module, as KG2's
-layers are keyed, or one keyed `*`); unknown fields are ignored:
+THE H AND R SHARD ROWS this reader takes are the indexer's, read where it
+writes them: under the manifest key `context_shards` (never `index_shards`:
+`repo_graph_shards.build` writes them there and nothing ever wrote them
+elsewhere, so there is no older shape to read), each layer sharded by
+`repo_graph_shards.context_key`. The rows are `repo_index_history`'s; unknown
+fields are ignored:
 
-    history: {"path", "changes": [{"pr", "sha", "title", "at", "fix", "files"}],
-              "co_change": [{"path", "support", "confidence"}]}
-    rules:   {"path", "docs": [{"path", "section"}], "guards": [{"test", "support"}],
-              "cannot_push": bool, "why"}
+    history:     {"path", "changes": [{"pr", "sha", "title", "date", "fix", "files"}]},
+                 by the module of "path"
+    co_change:   {"path", "partner", "partner_kind", "commits", "support"}, likewise
+    rules:       one FLAT row per mention, {"path", "target": "file"|"dir",
+                 "kind": "house_rule"|"guard"|"doc", "source", "section",
+                 "evidence", "commits"}: a file's rules under its directory, a
+                 directory rule under the directory it names, so a seed path
+                 reads its directory, every ancestor and "." (`context_keys`)
+                 and keeps the rows that reach it (`rule_reaches`)
+    cannot_push: {"pattern", "why", "source", "line"}, one shard keyed "*"
+
+What they add is still bounded by the pack's own limits: the writer keeps at
+most 20 rules a path, and every row goes through the same quotas
+(`rank.QUOTAS`), byte budget and never-cut section as the checkout's.
 
 Every walk is bounded and none recurses: tracked files come from
 `git ls-files`, which never follows a link, and each read is capped.
@@ -36,7 +50,6 @@ import posixpath
 import re
 import subprocess
 from dataclasses import asdict, dataclass, field
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -398,50 +411,68 @@ def rules(pool: Pool, checkout: Path, seeds: Seeds, extra_paths: Iterable[str],
             break
 
 
-def _index_rows(snap: Snapshot, layer: str, paths: Iterable[str]) -> list[dict]:
-    """Rows of an H or R index layer for `paths`, when the indexer wrote it."""
-    table = ((snap.manifest.get("index_shards") or {}).get(layer) or {}) \
-        if snap.format_version >= 3 else {}
-    if not isinstance(table, dict) or not table:
+def context_keys(path: str) -> list[str]:
+    """`repo_graph_shards.context_keys`: the shard keys a reader of `path` reads --
+    its directory, each ancestor, then `.`."""
+    keys = []
+    current = posixpath.dirname(path.strip("/"))
+    while current:
+        keys.append(current)
+        current = posixpath.dirname(current)
+    return keys + ["."]
+
+
+def rule_reaches(row: dict, path: str) -> bool:
+    """`repo_graph_shards.rule_reaches`: a `rules` row's own file, or a directory above it."""
+    if row.get("target") != "dir":
+        return row.get("path") == path
+    root = str(row.get("path") or ".")
+    return root == "." or path == root or path.startswith(root + "/")
+
+
+def _context_rows(snap: Snapshot, layer: str, keys: Iterable[str]) -> list[dict]:
+    """The rows of a context layer's shards named `keys`, when the indexer wrote it.
+
+    A shard that cannot be read is skipped: the checkout's own scan and
+    `git log` still stand, and the pack never fails on an advisory layer.
+    """
+    if not snap.has_layer(layer):
         return []
-    wanted = set(paths)
     rows: list[dict] = []
-    for key in sorted({module_of(p) for p in wanted} | {WHOLE}):
-        entry = table.get(key)
-        if not isinstance(entry, dict):
-            continue
+    for key in sorted(set(keys)):
         try:
-            shard = snap._decode(entry)  # noqa: SLF001 -- the same checked reader
+            rows.extend(snap.shard(layer, key).rows)
         except SnapshotError:
             continue
-        rows.extend(r for r in shard.rows if str(r.get("path")) in wanted
-                    or any(fnmatchcase(p, str(r.get("path"))) for p in wanted))
     return rows
 
 
 def index_rules(pool: Pool, snap: Snapshot, seeds: Seeds) -> list[dict]:
     """Layer R from the snapshot. Returns its cannot-push rows for `cannot_push`."""
+    paths = seeds.paths()
+    keys = {key for path in paths for key in context_keys(path)}
+    for row in _context_rows(snap, "rules", keys):
+        source = str(row.get("source") or "")
+        target = next((p for p in paths if rule_reaches(row, p)), None)
+        if not source or target is None:
+            continue
+        if row.get("kind") == "guard":
+            commits = row.get("commits")
+            pool.add(Candidate(kind="guard", ref=source, path=path_of(source),
+                               why=f"polices {target}", evidence="index",
+                               support=commits if isinstance(commits, int) else None))
+            continue
+        section = str(row.get("section") or "")
+        rule = row.get("kind") == "house_rule" or posixpath.basename(source) in RULE_DOCS
+        pool.add(Candidate(kind="rule" if rule else "doc",
+                           ref=f"{source} § {section}" if section else source, path=source,
+                           why=f"names {target}: keep it true", evidence="index"))
     blocked: list[dict] = []
-    for row in _index_rows(snap, "rules", seeds.paths()):
-        target = str(row.get("path"))
-        for doc in row.get("docs") or []:
-            if not isinstance(doc, dict) or not doc.get("path"):
-                continue
-            rel, section = str(doc["path"]), str(doc.get("section") or "")
-            rule = posixpath.basename(rel) in RULE_DOCS
-            pool.add(Candidate(kind="rule" if rule else "doc",
-                               ref=f"{rel} § {section}" if section else rel, path=rel,
-                               why=f"names {target}: keep it true", evidence="index"))
-        for guard in row.get("guards") or []:
-            if isinstance(guard, dict) and guard.get("test"):
-                test = str(guard["test"])
-                support = guard.get("support")
-                pool.add(Candidate(kind="guard", ref=test, path=path_of(test),
-                                   why=f"polices {target}", evidence="index",
-                                   support=support if isinstance(support, int) else None))
-        if row.get("cannot_push"):
-            blocked.append({"glob": target, "why": str(row.get("why") or "a lane cannot "
-                                                                         "push this path")})
+    for row in _context_rows(snap, "cannot_push", [WHOLE]):
+        pattern = str(row.get("pattern") or "").strip()
+        if pattern:
+            blocked.append({"glob": pattern,
+                            "why": str(row.get("why") or "a lane cannot push this path")})
     return blocked
 
 
@@ -451,8 +482,12 @@ def history(pool: Pool, snap: Snapshot, checkout: Path, seeds: Seeds) -> None:
     paths = seeds.paths()
     if not paths:
         return
-    for row in _index_rows(snap, "history", paths):
+    wanted = set(paths)
+    keys = {module_of(p) for p in paths} | {WHOLE}
+    for row in _context_rows(snap, "history", keys):
         target = str(row.get("path"))
+        if target not in wanted:
+            continue
         for change in row.get("changes") or []:
             if isinstance(change, dict):
                 _similar(pool, target, change.get("pr"), str(change.get("sha") or ""),
@@ -460,13 +495,13 @@ def history(pool: Pool, snap: Snapshot, checkout: Path, seeds: Seeds) -> None:
                          bool(change.get("fix")) or bool(_FIX.search(str(change.get("title")
                                                                          or ""))),
                          evidence="index")
-        for pair in row.get("co_change") or []:
-            if isinstance(pair, dict) and pair.get("path") and is_test_path(str(pair["path"])):
-                support = pair.get("support")
-                pool.add(Candidate(kind="guard", ref=str(pair["path"]),
-                                   path=str(pair["path"]), evidence="co-change",
-                                   why=f"changed together with {target} before",
-                                   support=support if isinstance(support, int) else 1))
+    for row in _context_rows(snap, "co_change", keys):
+        target, partner = str(row.get("path")), str(row.get("partner") or "")
+        if target in wanted and partner and is_test_path(partner):
+            commits = row.get("commits")
+            pool.add(Candidate(kind="guard", ref=partner, path=partner, evidence="co-change",
+                               why=f"changed together with {target} before",
+                               support=commits if isinstance(commits, int) else 1))
     _git_history(pool, checkout, paths)
 
 
