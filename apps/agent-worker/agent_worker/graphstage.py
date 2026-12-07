@@ -278,9 +278,23 @@ SWITCH_CODE_INTELLIGENCE = "code_intelligence"
 #: tools loaded on every turn) or `off` (no graph, as `code_intelligence:
 #: off`). Unset is `DEFAULT_SHAPE`. It only chooses a shape: whether a step
 #: is staged at all is still the setting, the A/B and `code_intelligence`.
+#: `terse` (2026-12-06): no skill and no tool schemas; the agent gets the
+#: shell command `swarm-lookup` (`graphmcp.lookup`) over the same handlers and
+#: the same delivery, because agents measured here called the graph tool in
+#: 62 of 903 steps while text searches were 53-71% of their tool calls. OFF by
+#: default: nothing changes until a workflow sets it.
+#: `terse-hooks` (2026-12-06): everything `terse` does, plus two PreToolUse
+#: hooks that attach the index's answer to a grep for an identifier and an
+#: outline to a whole-file read of a large file (`graphmcp.lookup_hooks`): a
+#: command the agent must remember to run is still skipped. Its own value so
+#: the experiment has lookups alone and lookups plus hooks as separate arms;
+#: OFF by default like `terse`.
 SWITCH_GRAPH_SHAPE = "graph_shape"
-SHAPE_SKILL, SHAPE_TOOLS = "skill", "tools"
-SHAPES = (SHAPE_SKILL, SHAPE_TOOLS, "off")
+SHAPE_SKILL, SHAPE_TOOLS, SHAPE_TERSE = "skill", "tools", "terse"
+SHAPE_TERSE_HOOKS = "terse-hooks"
+SHAPES = (SHAPE_SKILL, SHAPE_TOOLS, "off", SHAPE_TERSE, SHAPE_TERSE_HOOKS)
+#: The shapes that put `swarm-lookup` on the agent's PATH.
+TERSE_SHAPES = (SHAPE_TERSE, SHAPE_TERSE_HOOKS)
 #: The owner's pick: the skill on demand, with the nudge.
 DEFAULT_SHAPE = SHAPE_SKILL
 #: The runner's reading of the shape (`claude_code.graph_shape`), set beside
@@ -364,7 +378,7 @@ def switch_of(dispatch: Mapping[str, Any] | None, name: str) -> str | None:
 
 
 def shape_of(dispatch: Mapping[str, Any] | None) -> str | None:
-    """`skill`, `tools` or `off` from the signed block's `graph_shape`; None
+    """`skill`, `tools`, `off`, `terse` or `terse-hooks` from the signed block's `graph_shape`; None
     when absent or another word."""
     value = dispatch.get(SWITCH_GRAPH_SHAPE) if isinstance(dispatch, Mapping) else None
     return value if value in SHAPES else None
@@ -374,7 +388,7 @@ def shape_env(shape: str | None) -> dict[str, str]:
     """`{SHAPE_ENV: shape}` for a shape the switch chose, else nothing: the
     runner reads an absent variable as `DEFAULT_SHAPE`, so a step that chose
     none hands the runner exactly the variables it did before."""
-    return {SHAPE_ENV: shape} if shape in (SHAPE_SKILL, SHAPE_TOOLS) else {}
+    return {SHAPE_ENV: shape} if shape in (SHAPE_SKILL, SHAPE_TOOLS, *TERSE_SHAPES) else {}
 
 
 def graph_switch(dispatch: Mapping[str, Any] | None) -> str | None:
@@ -1603,7 +1617,8 @@ __all__ = [
     "REPOSITORY_CONTEXT_FIELD", "REPOS_CONTEXT_DIR_NAME", "REPOS_DIR_NAME", "SERVER_NAME",
     "SETTINGS_COLLECTION", "SHIM_MODULE", "SOURCE_SWITCH", "SWITCHES_FIELD",
     "SWITCH_CODE_INTELLIGENCE", "SWITCH_GRAPH_SHAPE", "SHAPES", "SHAPE_ENV", "SHAPE_SKILL",
-    "SHAPE_TOOLS", "DEFAULT_SHAPE", "shape_of", "shape_env", "graph_switch",
+    "SHAPE_TOOLS", "SHAPE_TERSE", "SHAPE_TERSE_HOOKS", "TERSE_SHAPES", "DEFAULT_SHAPE",
+    "shape_of", "shape_env", "graph_switch",
     "SNAPSHOT_DIR_NAME", "SNAPSHOT_ENV", "STAGE_RECORD_NAME", "STAGING_BACKENDS",
     "ServiceRoute", "StageResult", "TICKET_FILE_ENV", "UNSTAGED_ENV", "URL_ENV",
     "assign_arm", "checked_manifest", "decide", "delivery_of", "history_fetcher",
