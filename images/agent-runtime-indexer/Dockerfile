@@ -262,9 +262,11 @@ RUN /usr/local/bin/python3.11 -m venv --without-pip /opt/repo-index/venv \
 # with the step's own account; root-owned and read-only to the agent.
 # repo_index_history.py beside it mines the clone for the history and rules
 # layers (lane CTXQ-H); the writer loads it by path, and its self-test fails
-# the build when it is missing.
-COPY images/agent-runtime-indexer/repo-index/repo_graph_shards.py images/agent-runtime-indexer/repo-index/repo_index_history.py /opt/repo-index/
-RUN chmod 0644 /opt/repo-index/repo_graph_shards.py /opt/repo-index/repo_index_history.py \
+# the build when it is missing. repo_index_markdown.py (the document layer's
+# section and edge extractor) sits there too: the history module loads it at
+# import time for the link resolver, so without it the import fails.
+COPY images/agent-runtime-indexer/repo-index/repo_graph_shards.py images/agent-runtime-indexer/repo-index/repo_index_history.py images/agent-runtime-indexer/repo-index/repo_index_markdown.py /opt/repo-index/
+RUN chmod 0644 /opt/repo-index/repo_graph_shards.py /opt/repo-index/repo_index_history.py /opt/repo-index/repo_index_markdown.py \
  && printf '%s\n' '#!/bin/sh' \
       'exec /usr/local/bin/python3.11 -I /opt/repo-index/repo_graph_shards.py "$@"' \
       > /usr/local/bin/swarm-repo-graph \
