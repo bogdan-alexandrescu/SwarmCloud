@@ -14,6 +14,7 @@ import {
 import { createPortal } from 'react-dom'
 import { agentList, agentListPath, agentListQuery, parseAgentList, useAgentName, type AgentList, type AgentTab } from './agentlist'
 import { AgentSplit } from './AgentSplit'
+import { AgentRouteContext, carryView, type NotFoundThing } from './agentRoute'
 import { tellEmbedderReady } from './embedHandshake'
 import { watchEmbedderEdgeColour } from './embedEdgeColour'
 import { ChunkBoundary } from './ChunkBoundary'
@@ -35,7 +36,7 @@ import {
 } from './fetch'
 import { useCardBridge, useHelpDisclosure, useEdgeSafePlacement } from './HelpCard'
 import { HELP as HELP_TOPICS, HELP_GROUPS, HELP_ROUTE, TOPIC_IDS, type TopicId } from './help'
-import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, bareAddressToPath, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress } from './paths'
+import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, agentRouteView, bareAddressToPath, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress, withQuery } from './paths'
 import { GitHubCallbackScreen } from './GitHubConnect'
 import { ADMIN_PLUGINS_PATH, catalogueCards, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
 import { PluginSettingsForm } from './PluginSettingsForm'
@@ -1088,9 +1089,18 @@ export interface Route {
   /** A path this console has no page for: drawn as not-found, kept in the bar (NotFound.tsx). */
   missing?: string | null
   /**
+   * The staged (upstream) file open in the Artifacts pane's viewer:
+   * `/agents/<tab>/<id>/artifacts/staged/<key>`, the key ONE encoded segment
+   * (issue 522). OPTIONAL like `artifact`.
+   */
+  staged?: string | null
+  /**
    * The Browser tab opens in the theater (`/agents/<tab>/<id>/browser?theater=1`,
-   * live-browser.md §6). Read on arrival only: the bar is rewritten without it,
-   * so Esc out of the theater and a reload land on the tab, not back in it.
+   * live-browser.md §6). THE ROUTE'S `view` IS ITS ONE SOURCE (issue 522): the
+   * key rides there with the theater's workflow (`wf`), so a later route
+   * write (onGroup, onList) and a reload keep it, and App hands AgentSplit the
+   * view's value. This field is that value as `fromAddress` read it, for a
+   * reader of a parsed route; nothing writes the bar from it.
    */
   theater?: boolean
   /**
@@ -1300,10 +1310,17 @@ export function fromAddress(full: string): Route {
   // already aliased, so `#work/task/<id>` reaches here too.
   if (head === WORK && tail[0] === 'task' && tail.length > 1) {
     let rest = tail.slice(1)
+    // ONE STAGED (UPSTREAM) FILE IN THE ARTIFACTS PANE'S VIEWER:
+    // `<id>/artifacts/staged/<key>`, the key one encoded segment (issue 522).
+    let staged: string | null = null
+    if (rest.length >= 4 && rest[rest.length - 3] === 'artifacts' && rest[rest.length - 2] === 'staged') {
+      staged = segmentAsWritten(rest[rest.length - 1]!)
+      rest = rest.slice(0, -2)
+    }
     // ONE OUTPUT OF THE ARTIFACTS PANE: `<id>/artifacts/<name>`, the name one
     // encoded segment. Read before the pane, so `artifacts` is still the pane.
     let artifact: string | null = null
-    if (rest.length >= 3 && rest[rest.length - 2] === 'artifacts') {
+    if (staged === null && rest.length >= 3 && rest[rest.length - 2] === 'artifacts') {
       artifact = segmentAsWritten(rest[rest.length - 1]!)
       rest = rest.slice(0, -1)
     }
@@ -1324,15 +1341,20 @@ export function fromAddress(full: string): Route {
     // An id that will not decode (`%E0`) opens the Agents list, saying so.
     if (id && taskId === null) return { sectionId: WORK, tab: 'running', ...blank, notice: notFound('Agent') }
     if (taskId) {
+      // THE AGENTS ROUTE'S VIEW (issue 522): the list's keys it was opened
+      // with and the pane's own, the theater and its workflow among them.
+      const view = agentRouteView(query)
       return {
         sectionId: WORK,
         tab: 'running',
         taskId,
         taskPane: pane ?? 'detail',
-        ...(pane === 'browser' && readParam('work/running', query, 'theater') ? { theater: true } : {}),
+        ...(view !== '' ? { view } : {}),
+        ...(pane === 'browser' && readParam('work/running', view, 'theater') ? { theater: true } : {}),
         ...(pane === 'detail' ? { detailNamed: true } : {}),
         ...(artifact !== null && artifact !== '' ? { artifact } : {}),
         ...(file !== null && file !== '' ? { file } : {}),
+        ...(staged !== null && staged !== '' ? { staged } : {}),
       }
     }
   }
@@ -1345,10 +1367,18 @@ export function fromAddress(full: string): Route {
   // is the plain list, never a drawer and never a guessed tab.
   if (head === WORK && tail[0] === 'running' && tail.length > 1) {
     // The list's toggles ride on its query (G2-22): `running/recent?group=wf`.
-    const list = parseAgentList(tail.slice(1), query)
+    // Its filters and every other key the route carries ride in `view`
+    // (issue 522). A state Recent does not have opens Recent, saying so.
+    let refused: string | null = null
+    const list = parseAgentList(tail.slice(1), query, (state) => {
+      refused = state
+    })
+    const view = agentRouteView(query)
+    const viewed = view === '' ? {} : { view }
+    const notice: { notice?: LinkNoticeData } = refused === null ? {} : ignoredNotice([['state', refused]])
     return list === null
-      ? { sectionId: WORK, tab: 'running', ...blank }
-      : { sectionId: WORK, tab: 'running', ...blank, list }
+      ? { sectionId: WORK, tab: 'running', ...blank, ...viewed }
+      : { sectionId: WORK, tab: 'running', ...blank, list, ...viewed, ...notice }
   }
 
   // ONE WORKSPACE'S PAGE (admin routes lane): `admin/workspaces/<tenant>`,
@@ -1403,6 +1433,11 @@ export function fromAddress(full: string): Route {
     // its address the same way: `/workflows/<id>?owner=me` (paths.ts).
     if (tab && ((section.id === WORK && (tab.id === 'workflows' || tab.id === 'runs')) || (section.id === CONFIG && tab.id === 'repositories')) && query !== '') {
       return { sectionId: section.id, tab: tab.id, ...blank, view: query }
+    }
+    // The Agents list that names no tab keeps its view too (issue 522).
+    if (tab && section.id === WORK && tab.id === 'running' && query !== '') {
+      const view = agentRouteView(query)
+      return view === '' ? { sectionId: WORK, tab: 'running', ...blank } : { sectionId: WORK, tab: 'running', ...blank, view }
     }
     // THE ROW A LINK NAMED rides on Pool limits' address (archived issue 134): the Tenants
     // roster links each Enforced figure to `#admin/limits?pool=tenant:<id>`.
@@ -1494,10 +1529,13 @@ function ignoredNotice(ignored: Array<[string, string]>): { notice?: LinkNoticeD
 /** The one spelling of a route. What the address bar is rewritten to. */
 export function canonical(r: Route): string {
   if (r.taskId !== null) {
+    // The Agents route's view rides after the agent's address (issue 522).
+    const q = r.view ? `?${r.view}` : ''
     const base = `${WORK}/task/${encodeURIComponent(r.taskId)}`
-    if (r.taskPane === 'artifacts' && r.artifact) return `${base}/artifacts/${encodeURIComponent(r.artifact)}`
-    if (r.taskPane === 'changes' && r.file) return `${base}/changes/${encodeURIComponent(r.file)}`
-    return r.taskPane === 'detail' ? base : `${base}/${r.taskPane}`
+    if (r.taskPane === 'artifacts' && r.staged) return `${base}/artifacts/staged/${encodeURIComponent(r.staged)}${q}`
+    if (r.taskPane === 'artifacts' && r.artifact) return `${base}/artifacts/${encodeURIComponent(r.artifact)}${q}`
+    if (r.taskPane === 'changes' && r.file) return `${base}/changes/${encodeURIComponent(r.file)}${q}`
+    return (r.taskPane === 'detail' ? base : `${base}/${r.taskPane}`) + q
   }
   if (r.sectionId === SUBMIT) return SUBMIT
   if (r.sectionId === GITHUB_CALLBACK) return GITHUB_CALLBACK
@@ -1512,9 +1550,11 @@ export function canonical(r: Route): string {
   // A list address is written only while no drawer is open: the drawer's own
   // address wins above, and the list it was opened from is kept by App.
   if (r.sectionId === WORK && r.tab === 'running' && r.list) {
-    const flags = agentListQuery(r.list)
+    // The toggles, then the route's view (issue 522).
+    const flags = [agentListQuery(r.list), r.view ?? ''].filter((p) => p !== '').join('&')
     return `${WORK}/running/${agentListPath(r.list)}${flags === '' ? '' : `?${flags}`}`
   }
+  if (r.sectionId === WORK && r.tab === 'running' && r.view) return `${WORK}/running?${r.view}`
   // The Timeline's view rides on its address, so a copied link reproduces the
   // page (archived issue 185). Written only for that route: no other screen reads a query.
   if (r.sectionId === WORK && r.tab === 'timeline' && (r.view || r.page === 'outcomes')) {
@@ -1569,12 +1609,32 @@ export function readsKey(r: Route): string {
   // Opening an output in the Artifacts pane is not a new screen either: the
   // pane's reads carry on under the viewer. So is opening a file of the
   // Changes tab.
-  return canonical({ ...r, list: null, view: null, artifact: null, file: null })
+  // Nor is a staged file's viewer, or any key of the Agents route's view
+  // (issue 522): a filter, a sort or a pane's own key re-reads nothing.
+  return canonical({ ...r, list: null, view: null, artifact: null, file: null, staged: null })
 }
 
 /** One address segment, decoded; a malformed escape is kept as written rather than thrown (an artifact, a file, a workspace, a plugin). */
 function segmentAsWritten(seg: string): string {
   return decodeSegment(seg) ?? seg
+}
+
+/**
+ * A route's path with no workspace named, an open agent sitting under `list`'s
+ * tab. AN OPEN AGENT KEEPS ITS LIST'S STATE AND TOGGLES in its query (G2-22),
+ * so a reload or a shared link closes to the same filtered list; the Agents
+ * route's view follows them (issue 522): `/agents/recent/<id>/logs?state=failed&q=x`.
+ * Exported for the route tests: App's `pathFor` is this plus the workspace.
+ */
+export function routePathWith(r: Route, list: AgentList | null): string {
+  const path = bareAddressToPath(canonical(r.taskId === null ? r : { ...r, view: null }), list?.tab ?? 'live')
+  if (r.taskId === null) return path
+  return withQuery(withQuery(path, list !== null ? agentListSearch(list) : ''), r.view ?? '')
+}
+
+/** Whether a route is Work › Agents: the list, or an agent open on it. */
+function onAgentsRoute(r: Route): boolean {
+  return r.sectionId === WORK && r.tab === 'running' && r.missing == null
 }
 
 export function App() {
@@ -1665,13 +1725,8 @@ export function App() {
       }
       if (r.sectionId === SETUP_LINK) return SETUP_LINK_PATH
       if (r.sectionId === HOME) return HOME_PATH
-      const list = r.list ?? lastList.current
       // Bare: `pathFor` names the route's workspace once, after the list's query.
-      const path = bareAddressToPath(canonical(r), list?.tab ?? 'live')
-      // AN OPEN AGENT KEEPS ITS LIST'S STATE AND TOGGLES in its query (G2-22),
-      // so a reload or a shared link closes to the same filtered list.
-      const search = r.taskId !== null && list !== null ? agentListSearch(list) : ''
-      return search === '' ? path : `${path}?${search}`
+      return routePathWith(r, r.list ?? lastList.current)
     },
     [],
   )
@@ -1681,6 +1736,9 @@ export function App() {
   // REAL ROUTES (rebrand 2026-10-01). Back and forward are `popstate`; an
   // old `#...` address -- typed, pasted, or an in-app `href="#..."` -- is
   // resolved by the hash router's grammar and then rewritten to its path.
+  // The route in force, which a push updates before its render.
+  const atNow = useRef(at)
+  atNow.current = at
   const go = useCallback(
     (to: string) => {
       let r: Route
@@ -1693,6 +1751,15 @@ export function App() {
         })
       } else {
         r = fromAddress(to.replace(/^#/, ''))
+      }
+      // WITHIN WORK › AGENTS THE LIST'S KEYS RIDE ALONG (issue 522): a link
+      // that names none carries the current filters into an opened agent and
+      // back to the list; the pane's own keys go when the agent, pane,
+      // artifact, file or staged file changes. The link's own query wins.
+      const was = atNow.current
+      if (onAgentsRoute(r) && onAgentsRoute(was)) {
+        const view = carryView(was, r)
+        r = { ...r, view, ...(r.taskId !== null && r.taskPane === 'browser' ? { theater: readParam('work/running', view, 'theater') } : {}) }
       }
       const path = pathFor(r)
       if (here() !== path) window.history.pushState(null, '', path)
@@ -1789,12 +1856,28 @@ export function App() {
     beginScreenReads(screenKey, pageKey)
   }, [screenKey, pageKey])
 
-  // A TAB OR SEGMENT CLICK IS A ROUTE CHANGE, written by the normalise effect
-  // with `replaceState`, so list clicks add no history entries.
-  const onList = useCallback((list: AgentList) => {
+  // A SEGMENT OR TOGGLE CLICK IS A ROUTE CHANGE IN PLACE, written by the
+  // normalise effect with `replaceState`, so it adds no history entry.
+  const replaceList = useCallback((list: AgentList) => {
     lastList.current = list
     setAt((r) => ({ ...r, list }))
   }, [])
+  // A TAB CLICK IS A NAVIGATION (issue 522): Live, Waiting and Recent are tabs,
+  // so a new tab's path is pushed as `go` pushes, and Back returns to the tab
+  // it left. The Recent state and the toggles still replace.
+  const onList = useCallback((list: AgentList) => {
+    const was = lastList.current ?? atNow.current.list ?? null
+    if (was === null || was.tab === list.tab) {
+      replaceList(list)
+      return
+    }
+    lastList.current = list
+    const next: Route = { ...atNow.current, list, notice: null }
+    const path = pathFor(next)
+    if (here() !== path) window.history.pushState(null, '', path)
+    atNow.current = next
+    setAt(next)
+  }, [replaceList, pathFor])
 
   // THE LIST FOLLOWS THE OPEN AGENT'S GROUP (QA12-26, live-browser QA p12):
   // a task opened under Live that parks belongs to Waiting, and the back link
@@ -1805,8 +1888,8 @@ export function App() {
   const onGroup = useCallback((tab: AgentTab) => {
     const was = lastList.current
     if (was?.tab === tab) return
-    onList(agentList(tab, null, { grouped: was?.grouped === true, failedFirst: was?.failedFirst === true }))
-  }, [onList])
+    replaceList(agentList(tab, null, { grouped: was?.grouped === true, failedFirst: was?.failedFirst === true }))
+  }, [replaceList])
 
   // THE TIMELINE'S AND THE WORKFLOWS LIST'S FILTERS ARE A ROUTE CHANGE TOO
   // (archived issue 185), written the same way.
@@ -1814,8 +1897,6 @@ export function App() {
   // view is a navigation: its path is pushed exactly as `go` pushes, so Back
   // returns to the previous view through the popstate handler. Without it the
   // route changes in place and the normalise effect replaces the bar.
-  const atNow = useRef(at)
-  atNow.current = at
   const onView = useCallback((view: string, opts?: { push?: boolean }) => {
     if (opts?.push !== true) {
       setAt((r) => ({ ...r, view: view === '' ? null : view }))
@@ -1837,6 +1918,18 @@ export function App() {
   // THE LINK'S NOTICE IS DISMISSED IN PLACE (issue 520): no navigation, no history.
   const dismissNotice = useCallback(() => {
     setAt((r) => (r.notice == null ? r : { ...r, notice: null }))
+  }, [])
+
+  // A NAME IN AN AGENT PANE'S LINK THAT IS NOT THERE (issue 522): the same
+  // pane without the artifact, file or staged file, written in place by the
+  // normalise effect (so one Back leaves the page), with one notice. The
+  // pane's own keys go with the thing they described; the list's stay.
+  const paneNotFound = useCallback((thing: NotFoundThing) => {
+    setAt((r) => {
+      if (r.taskId === null) return r
+      const next: Route = { ...r, artifact: null, file: null, staged: null }
+      return { ...next, view: carryView(r, next), notice: notFound(thing) }
+    })
   }, [])
 
   // API READS' FILTER RIDES ON ITS ADDRESS (QA1 capacity-10, archived issue 2596):
@@ -1876,21 +1969,31 @@ export function App() {
     taskPane: 'detail',
     list: lastList.current,
   })
+  // THE INSPECTOR READS AND WRITES THE AGENTS ROUTE (issue 522): its own
+  // provider keyed `work/running`, with the page's view, writer and notice,
+  // wherever it is drawn (hosted in the page, or the column beside another),
+  // and the staged file and the one not-found the pane's links can name.
   const split =
     at.taskId !== null ? (
-      <AgentSplit
-        taskId={at.taskId}
-        pane={at.taskPane}
-        artifact={at.artifact ?? null}
-        file={at.file ?? null}
-        theater={at.theater === true}
-        detailNamed={at.detailNamed === true}
-        closeTo={listAddress}
-        go={go}
-        onGroup={onGroup}
-        base={`${WORK}/task/${encodeURIComponent(at.taskId)}`}
-        hosted={hosted}
-      />
+      <RouteParamsProvider
+        value={{ routeKey: `${WORK}/running`, view: at.view ?? '', onView: onRouteView, notice: at.notice ?? null, onDismissNotice: dismissNotice }}
+      >
+        <AgentRouteContext.Provider value={{ staged: at.staged ?? null, notFound: paneNotFound }}>
+          <AgentSplit
+            taskId={at.taskId}
+            pane={at.taskPane}
+            artifact={at.artifact ?? null}
+            file={at.file ?? null}
+            theater={at.taskPane === 'browser' && readParam('work/running', at.view, 'theater')}
+            detailNamed={at.detailNamed === true}
+            closeTo={listAddress}
+            go={go}
+            onGroup={onGroup}
+            base={`${WORK}/task/${encodeURIComponent(at.taskId)}`}
+            hosted={hosted}
+          />
+        </AgentRouteContext.Provider>
+      </RouteParamsProvider>
     ) : null
   const hostedView: HostedAgentView | null =
     hosted && at.taskId !== null ? { taskId: at.taskId, view: split } : null

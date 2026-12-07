@@ -104,6 +104,17 @@ export function agentListQuery(list: AgentList): string {
   return q.toString()
 }
 
+/**
+ * A query without the list address's own keys (the Recent state and the
+ * toggles), which the path and `list` carry: what is left is the Agents
+ * route's view (issue 522, agentRoute.tsx).
+ */
+export function withoutListAddress(query: string): string {
+  const q = new URLSearchParams(query.replace(/^\?/, ''))
+  for (const k of ['state', GROUP_KEY, FIRST_KEY, BROWSER_KEY]) q.delete(k)
+  return q.toString()
+}
+
 /** The toggles a query names. Any other value of either key is not the toggle. */
 export function listFlags(query: string): { grouped: boolean; failedFirst: boolean; browserUnused: boolean } {
   const q = new URLSearchParams(query)
@@ -137,13 +148,22 @@ function isRecentState(s: string | undefined): s is RecentState {
  * state that does not exist; reading either as its nearest neighbour would
  * make a mistyped link look like a working one, which is worse than landing
  * on the plain list.
+ *
+ * EXCEPT AN UNKNOWN STATE ON RECENT (issue 522): `recent/bogus` (the path
+ * `/agents/recent?state=bogus`) names the tab plainly and only the filter
+ * wrongly, so it opens Recent with no state, and `onRefused` hears the value
+ * so the page can say 'Ignored state=bogus' rather than land on Live.
  */
-export function parseAgentList(rest: readonly string[], query = ''): AgentList | null {
+export function parseAgentList(rest: readonly string[], query = '', onRefused?: (state: string) => void): AgentList | null {
   const [tab, state, ...more] = rest
   if (more.length > 0 || !isTab(tab)) return null
   const flags = listFlags(query)
   if (state === undefined) return agentList(tab, null, flags)
   if (tab === 'recent' && isRecentState(state)) return agentList(tab, state, flags)
+  if (tab === 'recent' && state !== '') {
+    onRefused?.(state)
+    return agentList(tab, null, flags)
+  }
   return null
 }
 
