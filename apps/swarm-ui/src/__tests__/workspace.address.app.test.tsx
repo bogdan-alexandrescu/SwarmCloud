@@ -21,6 +21,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { issueRun, task } from './runfixture'
+import { DEFAULT_CARRIER, DEFAULT_STRATEGY } from '../types'
 
 type Json = Record<string, unknown>
 
@@ -74,9 +75,32 @@ const workflowRow = (tenant: string) => ({
   rollup: { state: 'SUCCEEDED', complete: true, reason: null, counts: { SUCCEEDED: 1 }, unreadable_steps: [], unstarted_steps: [], steps_read: 1 },
   created_at: '2026-10-02T09:00:00Z', updated_at: '2026-10-02T09:30:00Z', submitted_by: 'ana.b@example.com',
   paused: false, paused_at: null, paused_by: null, priority: 0, on_step_failure: 'FAIL_WORKFLOW', cancel_requested: false,
-  steps: [{ step_id: 'plan', runner_profile: 'claude-code', resource_class: 'standard', depends_on: [], input_from: {}, task_id: 'task_wf_1_plan' }],
+  links: { console: null },
+  steps: [{
+    step_id: 'plan', runner_profile: 'claude-code', resource_class: 'standard', depends_on: [], input_from: {},
+    timeout_seconds: null, max_turns: null, task_id: 'task_wf_1_plan',
+    model_class: 'opus', model_class_defaulted: true, budget: null, links: { console: null }, waiting: null,
+    // `step_task_summary`: get_workflow passes the attempt totals, so every read step carries one.
+    task_summary: {
+      state: 'SUCCEEDED', title: null, unit: null, started_at: null, completed_at: null,
+      attempts: 1, attempts_with_cost: 0, cost_usd_total: null, cost_incomplete: true,
+      duration_s_total: null, duration_incomplete: true, first_started_at: null,
+      last_attempt_cost_usd: null, last_attempt_duration_s: null, attempts_read: 'ok',
+      last_error_line: null,
+      needs: {
+        park_reason: null, next_eligible_at: null, updated_at: null, human_wait: null, owner_questions: null,
+        question_wait: false, questions: [], questions_unread: [], question_text_digests: null,
+        pull_request: null, plugin_ask: null,
+      },
+    },
+  }],
 })
-const workflowEnvelope = (tenant: string) => ({ workflow: workflowRow(tenant), tasks: [stepTask(tenant)], dispatch: null })
+/** `workflow_dispatch(page.items)`: always an object, never null; its defaults are DEFAULT_STRATEGY / DEFAULT_CARRIER (types.ts). */
+const workflowEnvelope = (tenant: string) => ({
+  workflow: workflowRow(tenant),
+  tasks: [stepTask(tenant)],
+  dispatch: { strategy: DEFAULT_STRATEGY, carrier: DEFAULT_CARRIER, integrator_task_id: null },
+})
 /** `GET /v1/workflows?limit=..` (`list_workflows`): the page reads the workflows around it once it is up. */
 const workflowList = (tenant: string) => ({ workflows: [workflowRow(tenant)], next_page_token: null, tenant_id: tenant })
 
