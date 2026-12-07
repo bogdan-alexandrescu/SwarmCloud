@@ -1,0 +1,1147 @@
+#!/usr/bin/env python3
+"""Sections and edges of the document layer (docs/design/document-layer.md).
+
+The lane "Section and edge extractor" of that design's build plan. This module
+turns the tracked tree into the rows of the `sections` layer and the edge rows
+the `doc_edges` and `doc_out` layers are keyed from. It also holds the path
+resolver the history miner (`repo_index_history.py`) used to keep to itself:
+"Resolution is shared, not re-implemented", so "this inline code is a path"
+means one thing in the rules layer and here.
+
+IT IS PURE. `extract` reads only its arguments: no file, network, subprocess,
+language model, clock or randomness, and its rows come out in one sorted order,
+so the same tree gives the same bytes. The caller reads the tree; the writer
+lane shards, bounds by bytes and stores what this returns. Nothing here is
+wired into the indexer's build yet: other lanes do that.
+
+THE INPUT.
+
+  files     {path: bytes or None} for EVERY tracked path. None means "tracked
+            but not read": a symlink (skipped, as `Tree.text` skips it, so a link
+            cannot pull a file from outside the tree) or a file the caller could
+            not read. Every path counts for link and path resolution.
+  symbols   the indexed symbol ids, `path#qualname` (an extractor duplicate
+            carries `@line`, which is ignored for names).
+  generated the repository's generated-file globs (`fnmatch`, where `*` also
+            crosses `/`). This tree keeps no such list today, so it is a
+            parameter and defaults to none.
+  withhold  the credential check: True when a text holds anything credential-
+            shaped. The writer passes `swarm_redaction.rules.redact(text).count
+            > 0` (the design's shared rules, which this image does not install,
+            so they are injected rather than restated here).
+
+THE OUTPUT: {"sections", "edges", "truncated", "dropped"}.
+
+  A section row, the design's table: `id` (`<path>#<slug path>`), `path`,
+  `heading` (outermost first, each part clipped to MAX_HEADING_CHARS), `level`
+  (1-6; 0 for the text before the first heading), `anchor`, `number`, `lines`
+  ([first, last] of its own body), `subtree_end`, `digest`, `lead`, `counts`
+  ({lines, fences, table_rows, edges, ambiguous, broken_links}) and
+  `ambiguous` (at most MAX_AMBIGUOUS names, no candidates). A row is a pointer:
+  no body text and no summary is ever stored (owner, 2026-12-06: no
+  model-written summary is produced).
+
+  An edge row: `kind`, `from`, `to`, `line`, `evidence`, `confidence`.
+
+    kind           from         to                     evidence (confidence)
+    links_file     section id   tracked file or dir    link (1.0)
+    links_section  section id   section id             link-anchor (1.0)
+    names_file     section id   tracked file or dir    code-path (0.95 file, 0.8 dir),
+                                                       code-relative (0.85),
+                                                       bare-path (0.8),
+                                                       code-basename (0.5)
+    names_symbol   section id   symbol id              code-symbol-id (0.95),
+                                                       code-qualname (0.75),
+                                                       code-name (0.5)
+    names_doc      source file  Markdown file          code-text (0.9)
+    names_section  source file  section id             code-text-section (0.8)
+
+  Sections come in (path, first line) order, edges in (to, from, line, kind,
+  evidence) order. `truncated` names every cut, sorted (`markdown:files`,
+  `markdown:sections`, `markdown:edges`, `markdown:file:<path>`); `dropped`
+  gives the rows each lost.
+
+BOUNDS (the design's "Size bounds"): MAX_FILES Markdown files read, in path
+order; MAX_SECTIONS sections, the first in stored order kept (the edges of a
+cut section go with it); MAX_EDGES edges, cut lowest confidence first; a file
+over MAX_FILE_BYTES is one node with no sections, `lines` [0, 0], named in
+`truncated`; the code-names-doc scan reads tracked text files of at most
+MAX_SOURCE_BYTES. The 32 MiB layer and 1 MiB shard bounds are on stored bytes,
+so they are the writer's.
+
+DOCUMENTS ARE UNTRUSTED TEXT. Nothing in one is executed, fetched or followed:
+a link is resolved against the set of tracked paths and nothing else, a path
+that leaves the tree is dropped before it is looked up, and a malformed file
+(bad bytes, broken markup, an unclosed fence or comment) gives fewer rows,
+never an exception.
+
+DETAILS THE DESIGN LEAVES OPEN, decided the stricter way:
+
+  * Lines end at LF; a CR before it is dropped, so CRLF gives the same rows as
+    LF except `digest`, which is sha256 of the section's own raw bytes, line
+    ends included (what the checkout holds). Bytes that are not UTF-8 decode
+    as U+FFFD. A UTF-8 BOM is ignored.
+  * The preamble (level 0, id `<path>#`) exists only when a line before the
+    first heading is not blank. Its `heading` is [front matter title] when
+    there is one, else []; its `subtree_end` is its own end.
+  * Front matter is `---` on line 1 closed by `---` or `...`; unclosed, line 1
+    is a thematic break. Its lines belong to the preamble but give no heading,
+    lead or edge.
+  * Headings follow CommonMark: ATX with at most three spaces of indent; setext
+    only under a paragraph, never under a list item, quote, table row, HTML or
+    link definition. A line that starts inside a fence or an HTML comment is
+    not a heading. Fences open with three or more backticks or tildes and close
+    with the same character at least as long; an unclosed fence runs to the end
+    of the file. A fence inside a block quote or a list item counts too (any
+    indent, after `>` markers): it ends with its quote, or, opened four or more
+    spaces in, at a less indented line. Indented code is not recognised as code
+    (only fences are, as the design names only fences), but four spaces of
+    indent is never a heading.
+  * HTML is not Markdown. A comment block (a line opening `<!--`, to the line
+    holding `-->`), a raw block (`<script>`, `<pre>`, `<style>`, `<textarea>`,
+    to its end tag) and a block-level tag block (CommonMark's type 6, such as
+    `<details>` or `<p>`, to a blank line) give no heading, lead or edge. Inside
+    a line, a comment closed on that line is removed; an unclosed `<!--` there
+    is literal text, so one stray marker cannot hide the rest of a file.
+  * `anchor` is the renderer's: lowercased, punctuation dropped, each space a
+    `-`, duplicates `-1`, `-2` over the whole document. The id's slugs are the
+    same text, made unique among siblings with `-2`, `-3`, as the design says;
+    the empty slug at the top is the preamble's, so a top-level heading with
+    no slug text is `-2`.
+  * `number` is a leading `2.3`, `2.3.` or `§2.3` in the heading.
+  * `lead` is the first sentence of the first paragraph, list item or quote
+    after the heading, at most MAX_LEAD_CHARS (clipped with an ellipsis). It
+    is empty when the section opens with a fence, a table or indented text, and
+    ALWAYS empty when no credential check is given: an unchecked lead never
+    leaves this module. A lead is checked with its whole paragraph, so no part
+    of a matched paragraph is stored.
+  * Images are not links. A site-absolute link (`/x`), a URL (any scheme, `//`
+    or an autolink) and a link that leaves the tree are dropped, never counted
+    as broken. A link's `?query` is ignored and its path percent-decoded. A
+    link to an existing file whose anchor matches no section is a `link` edge
+    to the file; a bare `#anchor` that matches nothing is a broken link. Only
+    the count of broken links is stored (the lookup re-reads the checkout to
+    list them). A reference definition line makes no edge: its uses do.
+  * Inline code resolves, first match wins: `path::qualname`, then the shared
+    resolver without its dotted-module rung (exact file, directory, relative
+    to the doc, unique basename: at least MIN_NAME_CHARS long, with a dot, not
+    in DOC_GENERIC_BASENAMES, which is `scripts/changed-guards.sh`'s list, held
+    equal by the tests), then a dotted qualified name, then a bare identifier
+    of at least MIN_NAME_CHARS (a trailing `()` is ignored). A qualified name is
+    the symbol's qualname, or it prefixed by a dotted module name of its `.py`
+    file (`util.helper`, `pkg.util.helper`). An ambiguous match is counted on
+    every occurrence and listed once.
+  * A bare path in prose must contain `/` and be exactly a tracked file or
+    directory; URLs, code spans and link syntax are removed first.
+  * Code that names a doc: a tracked text file that is not Markdown (no NUL
+    byte, at most MAX_SOURCE_BYTES, not left out as vendored, generated or
+    fixture input) names a sectioned doc by its exact path, or by a path with
+    a `/` relative to the source that stays inside the tree. A directly
+    following `#anchor` or `§N.N` that resolves to exactly one section makes
+    the edge `names_section` instead of `names_doc`.
+  * A changelog is a doc named CHANGELOG* , CHANGES, HISTORY, NEWS, RELEASES or
+    RELEASE-NOTES (any case, any separator), or under a `changelog` or
+    `release-notes` directory. It keeps its sections and makes no outgoing
+    edge, so its `counts.edges`, `ambiguous` and `broken_links` stay 0 (owner
+    decision recommended in the design: sections kept, edges dropped). Code
+    that names a changelog still points at it.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import posixpath
+import re
+from bisect import bisect_right
+from typing import Any, Callable, Iterable, Mapping
+from urllib.parse import unquote
+
+#: Markdown files read per repository: about 18 times this repository's 282.
+MAX_FILES = 5_000
+#: Sections per repository: about 8 times this repository's 6,126 headings.
+MAX_SECTIONS = 50_000
+#: Edges per repository, cut lowest confidence first.
+MAX_EDGES = 100_000
+#: One Markdown file: over it, one node with no sections. The history miner's
+#: 1 MiB would soon drop this repository's largest doc; this pass keeps rows only.
+MAX_FILE_BYTES = 4 * 1024 * 1024
+#: One source file scanned for doc names (the design's code-names-doc scan).
+MAX_SOURCE_BYTES = 1024 * 1024
+#: The lead: contextpack/render.py's field clip.
+MAX_LEAD_CHARS = 200
+#: One part of the heading path.
+MAX_HEADING_CHARS = 120
+#: Ambiguous names listed per section.
+MAX_AMBIGUOUS = 20
+#: A bare identifier or basename shorter than this names nothing.
+MIN_NAME_CHARS = 6
+#: Inline code longer than this is not a name (the resolver's own bound).
+MAX_TOKEN_CHARS = 300
+#: Paragraph text gathered for a lead before its first sentence is taken.
+MAX_LEAD_SOURCE_CHARS = 2_000
+
+DOC_SUFFIXES = (".md", ".mdx")
+#: Someone else's text, text a build wrote, or test input with made-up names.
+EXCLUDED_DIRS = frozenset({"node_modules", "vendor", "third_party", "dist", "build",
+                           "fixtures", "testdata", "__snapshots__"})
+#: scripts/changed-guards.sh's GENERIC_BASENAMES: basenames many files share.
+DOC_GENERIC_BASENAMES = frozenset({
+    "__init__.py", "conftest.py", "README.md", "main.py", "app.py", "config.py",
+    "models.py", "utils.py", "index.ts", "index.tsx", "types.ts", "package.json",
+    "pyproject.toml", "Makefile", "Dockerfile",
+})
+
+CONFIDENCE = {
+    "link": 1.0, "link-anchor": 1.0, "code-path": 0.95, "code-path-dir": 0.8,
+    "code-relative": 0.85, "bare-path": 0.8, "code-basename": 0.5,
+    "code-symbol-id": 0.95, "code-qualname": 0.75, "code-name": 0.5,
+    "code-text": 0.9, "code-text-section": 0.8,
+}
+
+_DOTTED = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$")
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ATX = re.compile(r" {0,3}(#{1,6})(?=[ \t]|$)")
+_SETEXT = re.compile(r" {0,3}(=+|-+)[ \t]*$")
+_THEMATIC = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+_FENCE = re.compile(r"(`{3,}|~{3,})(.*)$")
+_TABLE_CELL = re.compile(r":?-+:?")
+_HTML_OPEN = re.compile(r" {0,3}<(?:(!--)|/?([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$))")
+_HTML_RAW = frozenset({"script", "pre", "style", "textarea"})
+#: CommonMark's type-6 block tags: such a block runs to the next blank line.
+_HTML_BLOCK_TAGS = frozenset({
+    "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption",
+    "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt",
+    "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2",
+    "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe", "legend", "li", "link",
+    "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option", "p", "param",
+    "search", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title",
+    "tr", "track", "ul",
+})
+_NOT_PARAGRAPH = re.compile(r" {0,3}(?:[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|>|\||<)")
+_DEFINITION = re.compile(r" {0,3}\[([^\[\]]+)\]:[ \t]*(\S+)")
+_LIST_MARK = re.compile(r"[ \t]*(?:>[ \t]?)*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?")
+#: A sentence ends at . ! or ? (and any closing emphasis, quote or bracket) before a
+#: space, never right after a digit: `**1. x` is a list number, not a sentence.
+_SENTENCE_END = re.compile(r"(?<=[^\d\s])[.!?][*_`'\")\]]*(?=\s|$)")
+_NUMBER = re.compile(r"(?:§[ \t]*)?(\d+(?:\.\d+)*)\.?(?=\s|$)")
+_TICKS = re.compile(r"`+")
+_INLINE_LINK = re.compile(
+    r"(!?)\[([^\[\]]*)\]\([ \t]*(<[^<>]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()]*)*)"
+    r"(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?[ \t]*\)")
+_FULL_REFERENCE = re.compile(r"(!?)\[([^\[\]]+)\]\[([^\[\]]*)\]")
+_SHORTCUT_REFERENCE = re.compile(r"(!?)\[([^\[\]]+)\](?![\[(:])")
+_AUTOLINK = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>")
+_URL = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://[^\s<>()]*")
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_BARE_PATH = re.compile(r"(?<![\w./`-])((?:[\w.-]+/)+[\w.-]*)")
+#: A Markdown path in a source line. `[\w.-]` already covers `.` and `..`, so a
+#: `../` has one way to match and the pattern stays linear.
+_DOC_NAME = re.compile(r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.mdx?)(?![\w/])")
+_DOC_ANCHOR = re.compile(r"#([\w-]+)")
+_DOC_NUMBER = re.compile(r"[ \t]*§[ \t]*(\d+(?:\.\d+)*)")
+_SLUG_DROP = re.compile(r"[^\w\- ]")
+_IMAGE_TEXT = re.compile(r"!\[([^\[\]]*)\]\([^()]*\)")
+_LINK_TEXT = re.compile(r"\[([^\[\]]*)\](?:\([^()]*\)|\[[^\[\]]*\])")
+_HTML_TAG = re.compile(r"<[^<>]*>")
+_LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
+_CHANGELOG_STEM = re.compile(
+    r"^(?:changelog(?:[-_.].*)?|changes|history|news|releases|release[-_ ]?notes)$")
+_CHANGELOG_DIRS = frozenset({"changelog", "changelogs", "release-notes", "release_notes",
+                             "releasenotes"})
+
+Withhold = Callable[[str], bool]
+#: What one file's pass may raise on input no test foresaw: that file then gives
+#: fewer rows, and the rest of the layer is built (a document is never worth an index).
+_FILE_FAILURES = (LookupError, ValueError, TypeError, AttributeError, RecursionError,
+                  MemoryError)
+
+
+# --- the shared path resolver ---------------------------------------------------
+
+class PathIndex:
+    """The tracked paths, with what a mention resolves against.
+
+    Moved here from the history miner's `Tree`, which now subclasses it, so the
+    rules layer and the document layer read a path the same way.
+    """
+
+    def __init__(self, paths: Iterable[str]) -> None:
+        self.files = sorted({path for path in paths if path})
+        self.file_set = set(self.files)
+        dirs: set[str] = set()
+        for path in self.files:
+            parent = posixpath.dirname(path)
+            while parent and parent not in dirs:
+                dirs.add(parent)
+                parent = posixpath.dirname(parent)
+        self.dirs = dirs
+        self.by_basename: dict[str, list[str]] = {}
+        for path in self.files:
+            self.by_basename.setdefault(posixpath.basename(path), []).append(path)
+        # Every dotted name a `.py` file is importable as, from its last two
+        # parts up: `swarm_api.refusals` -> apps/swarm-api/swarm_api/refusals.py.
+        self.modules: dict[str, list[str]] = {}
+        for path in self.files:
+            if path.endswith(".py"):
+                parts = path[:-3].split("/")
+                for start in range(len(parts) - 2, -1, -1):
+                    self.modules.setdefault(".".join(parts[start:]), []).append(path)
+
+    def resolve(self, token: str, near: str, *, modules: bool = True,
+                generic: frozenset[str] = frozenset()) -> tuple[str, str, str] | None:
+        """(path, target, how) for a mention, or None when it names nothing tracked.
+
+        `target` is `file` or `dir`; `how` is `file`, `dir`, `relative` (a path
+        relative to `near`'s directory), `module` (a dotted module, only with
+        `modules`) or `basename` (unique, not in `generic`).
+        """
+        token = token.strip().strip("'\"()[]{}<>,;").rstrip(".:")
+        token = _LINE_SUFFIX.sub("", token)  # path:line
+        if token.startswith("./"):
+            token = token[2:]
+        if not token or len(token) > MAX_TOKEN_CHARS or token.startswith(
+                ("http:", "https:", "/")):
+            return None
+        bare = token.rstrip("/")
+        if bare in self.file_set and not token.endswith("/"):
+            return bare, "file", "file"
+        if bare in self.dirs:
+            return bare, "dir", "dir"
+        # Relative to the mentioning file's own directory.
+        here = posixpath.normpath(posixpath.join(posixpath.dirname(near), bare))
+        if here in self.file_set and "/" in bare:
+            return here, "file", "relative"
+        if _DOTTED.match(token) and token not in self.by_basename:
+            if not modules:
+                return None
+            # The module itself, or a symbol in it (`swarm_api.refusals.SWITCHES`).
+            parts = token.split(".")
+            for name in (token, ".".join(parts[:-1]) if len(parts) > 2 else ""):
+                hits = self.modules.get(name) or []
+                if len(hits) == 1:
+                    return hits[0], "file", "module"
+            return None
+        if "/" not in bare and bare not in generic:
+            hits = self.by_basename.get(bare) or []
+            if len(hits) == 1 and "." in bare:
+                return hits[0], "file", "basename"
+        return None
+
+
+# --- one document, parsed ----------------------------------------------------------
+
+class _Line:
+    """One line of a document, as the block pass saw it.
+
+    Plain classes, not dataclasses: a dataclass needs its module registered in
+    `sys.modules`, and this file is loaded by path.
+    """
+
+    __slots__ = ("kind", "plain", "prose", "codes", "definition", "table_row", "fence_open")
+
+    def __init__(self, kind: str, plain: str = "", prose: str = "",
+                 codes: list[str] | None = None, fence_open: bool = False) -> None:
+        self.kind = kind  # "text", "fence" (a fence line or inside one), "html", "front"
+        self.plain = plain  # the text with HTML comments removed
+        self.prose = prose  # `plain` with every code span replaced by a space
+        self.codes = codes or []
+        self.definition = False
+        self.table_row = False
+        self.fence_open = fence_open
+
+
+class _Heading:
+    __slots__ = ("start", "body", "level", "text")
+
+    def __init__(self, start: int, body: int, level: int, text: str) -> None:
+        self.start = start  # 1-based first line (a setext heading's paragraph start)
+        self.body = body  # 1-based first line after the heading's own line(s)
+        self.level = level
+        self.text = text
+
+
+class _Doc:
+    __slots__ = ("path", "data", "offsets", "lines", "headings", "front_end", "title",
+                 "definitions")
+
+    def __init__(self, path: str, data: bytes, offsets: list[int], lines: list[_Line],
+                 headings: list[_Heading], front_end: int, title: str,
+                 definitions: dict[str, str]) -> None:
+        self.path = path
+        self.data = data
+        self.offsets = offsets
+        self.lines = lines
+        self.headings = headings
+        self.front_end = front_end  # 1-based last front-matter line, 0 when none
+        self.title = title
+        self.definitions = definitions
+
+
+def _split(data: bytes) -> tuple[list[str], list[int]]:
+    """The decoded lines (no line ends) and the byte offset each line starts at, plus the end."""
+    raw = data.split(b"\n")
+    if raw and raw[-1] == b"":
+        raw.pop()
+    offsets = [0]
+    texts: list[str] = []
+    for chunk in raw:
+        offsets.append(min(offsets[-1] + len(chunk) + 1, len(data)))
+        if chunk.endswith(b"\r"):
+            chunk = chunk[:-1]
+        texts.append(chunk.decode("utf-8", errors="replace"))
+    if texts and texts[0].startswith("﻿"):
+        texts[0] = texts[0][1:]
+    return texts, offsets
+
+
+def _inline(text: str) -> tuple[str, str, list[str]]:
+    """(plain, prose, code spans) for one line.
+
+    An inline HTML comment is one that closes on the same line (`<!-->` and
+    `<!--->` close themselves); an unclosed `<!--` is literal text, so one stray
+    marker cannot hide the rest of the file.
+    """
+    runs = [(m.start(), m.end()) for m in _TICKS.finditer(text)] if "`" in text else []
+    by_length: dict[int, list[int]] = {}
+    for index, (start, end) in enumerate(runs):
+        by_length.setdefault(end - start, []).append(index)
+    plain: list[str] = []
+    prose: list[str] = []
+    codes: list[str] = []
+    size = len(text)
+    at = 0
+    run = 0
+    comment = -2  # cached position of the next closed "<!--"; -2 = not looked up
+    comment_end = -1
+    while at < size:
+        if comment != -1 and comment < at:
+            comment = text.find("<!--", at)
+            comment_end = text.find("-->", comment + 2) if comment >= 0 else -1
+            if comment_end < 0:
+                comment = -1  # no "-->" after it: no later "<!--" closes either
+        while run < len(runs) and runs[run][0] < at:
+            run += 1
+        tick = runs[run][0] if run < len(runs) else -1
+        if tick < 0 and comment < 0:
+            plain.append(text[at:])
+            prose.append(text[at:])
+            break
+        if comment >= 0 and (tick < 0 or comment < tick):
+            plain.append(text[at:comment])
+            prose.append(text[at:comment])
+            at = comment_end + 3
+            continue
+        start, end = runs[run]
+        same = by_length[end - start]
+        later = bisect_right(same, run)
+        if later >= len(same):  # no closing run of the same length: literal backticks
+            plain.append(text[at:end])
+            prose.append(text[at:end])
+            at = end
+            run += 1
+            continue
+        closing = same[later]
+        close_start, close_end = runs[closing]
+        content = text[end:close_start]
+        if len(content) >= 2 and content.startswith(" ") and content.endswith(" ") \
+                and content.strip():
+            content = content[1:-1]
+        codes.append(content)
+        plain.append(text[at:close_end])
+        prose.append(text[at:start] + " ")
+        at = close_end
+        run = closing + 1
+    return "".join(plain), "".join(prose), codes
+
+
+def _container(text: str) -> tuple[int, bool]:
+    """(where the content starts, whether a block quote marker came before it)."""
+    at = 0
+    quoted = False
+    while at < len(text) and text[at] in " \t>":
+        quoted = quoted or text[at] == ">"
+        at += 1
+    return at, quoted
+
+
+def _fence_mark(text: str) -> tuple[str, int, str, int, bool] | None:
+    """(character, length, info, indent, quoted) when `text` is a fence line."""
+    at, quoted = _container(text)
+    match = _FENCE.match(text, at)
+    if match is None:
+        return None
+    mark = match.group(1)
+    return mark[0], len(mark), match.group(2), at, quoted
+
+
+def _is_delimiter(text: str) -> bool:
+    """A table's delimiter row (`|---|:--:|`), checked cell by cell in linear time."""
+    if "|" not in text or "-" not in text:
+        return False
+    body = text.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|"):
+        body = body[:-1]
+    return all(_TABLE_CELL.fullmatch(cell.strip()) for cell in body.split("|"))
+
+
+def _html_block(text: str) -> str:
+    """The HTML block `text` opens: "" for none, else the marker its end is found by."""
+    match = _HTML_OPEN.match(text)
+    if match is None:
+        return ""
+    if match.group(1):  # a comment, CommonMark type 2: ends at the line holding -->
+        return "-->"
+    name = match.group(2).lower()
+    if name in _HTML_RAW:  # type 1: ends at the line holding its end tag
+        return f"</{name}>"
+    if name in _HTML_BLOCK_TAGS:  # type 6: ends at a blank line
+        return "\n"
+    return ""
+
+
+def _atx(text: str) -> tuple[int, str] | None:
+    match = _ATX.match(text)
+    if match is None:
+        return None
+    content = text[match.end():].strip(" \t")
+    closed = content.rstrip("#")
+    if not closed:
+        content = ""
+    elif closed != content and closed[-1] in " \t":
+        content = closed.rstrip(" \t")
+    return len(match.group(1)), content
+
+
+def _parse(path: str, data: bytes) -> _Doc:
+    texts, offsets = _split(data)
+    lines: list[_Line] = []
+    headings: list[_Heading] = []
+    definitions: dict[str, str] = {}
+    front_end = 0
+    title = ""
+    if texts and texts[0].rstrip() == "---":
+        for index in range(1, len(texts)):
+            if texts[index].rstrip() in ("---", "..."):
+                front_end = index + 1
+                break
+    for index in range(front_end):
+        lines.append(_Line("front"))
+        text = texts[index]
+        if 0 < index < front_end - 1 and not title and text.startswith("title:"):
+            value = text[len("title:"):].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            title = value.strip()
+    fence: tuple[str, int, int, bool] | None = None  # (character, length, indent, quoted)
+    html = ""  # the end marker of the open HTML block, "" when none
+    paragraph: int | None = None  # 0-based start of the open paragraph
+    eligible = False  # the open paragraph may become a setext heading
+    table = False  # inside a table's body rows
+    for index in range(front_end, len(texts)):
+        text = texts[index]
+        if fence is not None:
+            mark = _fence_mark(text)
+            at, quoted = _container(text)
+            if fence[3] and not quoted and text.strip():
+                fence = None  # the quote that held the fence ended, and the fence with it
+            elif not fence[3] and fence[2] >= 4 and text.strip() and at < fence[2]:
+                fence = None  # the list item that held the fence ended, and the fence with it
+            else:
+                lines.append(_Line("fence"))
+                if mark is not None and mark[0] == fence[0] and mark[1] >= fence[1] \
+                        and not mark[2].strip():
+                    fence = None
+                continue
+        if html:
+            lines.append(_Line("html"))
+            if (html == "\n" and not text.strip()) or (html != "\n" and html in text.lower()):
+                html = ""
+            paragraph = None
+            continue
+        mark = _fence_mark(text)
+        if mark is not None and not (mark[0] == "`" and "`" in mark[2]):
+            fence = (mark[0], mark[1], mark[3], mark[4])
+            lines.append(_Line("fence", fence_open=True))
+            paragraph = None
+            table = False
+            continue
+        opened = _html_block(text)
+        if opened:
+            lines.append(_Line("html"))
+            start = text.find("<!--") + 2 if opened == "-->" else 0
+            closes = opened != "\n" and opened in text.lower()[start:]
+            html = "" if closes else opened
+            paragraph = None
+            table = False
+            continue
+        plain, prose, codes = _inline(text)
+        line = _Line("text", plain, prose, codes)
+        lines.append(line)
+        atx = _atx(plain) if "<!--" in text else _atx(text)
+        if atx is not None:
+            level, content = atx
+            headings.append(_Heading(index + 1, index + 2, level, content))
+            paragraph = None
+            table = False
+            continue
+        if not plain.strip():
+            paragraph = None
+            table = False
+            continue
+        if paragraph is not None and eligible and _SETEXT.match(text):
+            level = 1 if text.strip()[0] == "=" else 2
+            content = " ".join(lines[k].plain.strip() for k in range(paragraph, index))
+            headings.append(_Heading(paragraph + 1, index + 2, level, content))
+            paragraph = None
+            continue
+        if table:
+            if "|" in plain:
+                line.table_row = True
+                continue
+            table = False
+        if paragraph == index - 1 and "|" in lines[index - 1].plain and _is_delimiter(text):
+            lines[index - 1].table_row = True
+            table = True
+            paragraph = None
+            continue
+        if _THEMATIC.match(text):
+            paragraph = None  # a break ends the paragraph (a setext underline was taken above)
+            continue
+        definition = _DEFINITION.match(plain)
+        if definition is not None and paragraph is None:
+            line.definition = True
+            label = _label(definition.group(1))
+            if label and label not in definitions:
+                definitions[label] = definition.group(2)
+            continue
+        if paragraph is None:
+            paragraph = index
+            eligible = _NOT_PARAGRAPH.match(text) is None and not text.startswith("    ")
+        elif _NOT_PARAGRAPH.match(text) is not None:
+            eligible = False
+    return _Doc(path, data, offsets, lines, headings, front_end, title, definitions)
+
+
+def _label(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _slug(text: str) -> str:
+    """The renderer's slug of a heading's text, before duplicates are numbered."""
+    text = _IMAGE_TEXT.sub(r"\1", text)
+    text = _LINK_TEXT.sub(r"\1", text)
+    text = _HTML_TAG.sub("", text).replace("`", "")
+    return _SLUG_DROP.sub("", text.strip().lower()).replace(" ", "-")
+
+
+class _Names:
+    """Unique names in one scope: `base`, then `base-<n>` counting up from `first`.
+
+    The next number per base is remembered, so a file of 200,000 equal headings
+    numbers them in linear time.
+    """
+
+    def __init__(self, first: int) -> None:
+        self.first = first
+        self.used: set[str] = set()
+        self.next: dict[str, int] = {}
+
+    def take(self, base: str) -> str:
+        candidate = base
+        if candidate in self.used:
+            number = self.next.get(base, self.first)
+            while f"{base}-{number}" in self.used:
+                number += 1
+            self.next[base] = number + 1
+            candidate = f"{base}-{number}"
+        self.used.add(candidate)
+        return candidate
+
+
+def _clip(text: str) -> str:
+    return text[:MAX_HEADING_CHARS]
+
+
+def _lead(doc: _Doc, first: int, last: int, withhold: Withhold | None) -> str:
+    """The first sentence of the prose opening lines first..last (1-based), or ""."""
+    if withhold is None:
+        return ""
+    parts: list[str] = []
+    gathered = 0
+    for number in range(first, last + 1):
+        line = doc.lines[number - 1]
+        if line.kind != "text":
+            if parts or line.kind in ("fence", "html"):
+                break  # the paragraph ended, or the section opens with code or HTML
+            continue
+        if line.definition or not line.plain.strip():
+            if parts:
+                break
+            continue
+        if line.table_row or line.plain.lstrip().startswith("|") or (
+                not parts and line.plain.startswith("    ")):
+            break
+        marker = _LIST_MARK.match(line.plain)
+        text = line.plain[marker.end():] if marker is not None else line.plain
+        parts.append(text.strip())
+        gathered += len(text)
+        if gathered >= MAX_LEAD_SOURCE_CHARS:
+            break
+    paragraph = " ".join(" ".join(parts).split())
+    if not paragraph:
+        return ""
+    end = _SENTENCE_END.search(paragraph)
+    lead = paragraph[:end.end()] if end else paragraph
+    if len(lead) > MAX_LEAD_CHARS:
+        lead = lead[:MAX_LEAD_CHARS - 1] + "…"
+    if withhold(" ".join(parts)) or withhold(lead):
+        return ""
+    return lead
+
+
+def _is_changelog(path: str) -> bool:
+    parts = path.lower().split("/")
+    stem = posixpath.splitext(parts[-1])[0]
+    return bool(_CHANGELOG_STEM.match(stem)) or any(p in _CHANGELOG_DIRS for p in parts[:-1])
+
+
+def _excluded(path: str, generated: list[str]) -> bool:
+    if any(part in EXCLUDED_DIRS for part in path.split("/")[:-1]):
+        return True
+    return any(fnmatch.fnmatchcase(path, pattern) for pattern in generated)
+
+
+def _counts() -> dict[str, int]:
+    return {"lines": 0, "fences": 0, "table_rows": 0, "edges": 0, "ambiguous": 0,
+            "broken_links": 0}
+
+
+def _sections(doc: _Doc, withhold: Withhold | None) -> list[dict[str, Any]]:
+    """The section rows of one parsed document, in line order."""
+    total = len(doc.lines)
+    rows: list[dict[str, Any]] = []
+    headings = doc.headings
+    first_heading = headings[0].start if headings else total + 1
+    if any(doc.lines[k].kind != "text" or doc.lines[k].plain.strip()
+           for k in range(first_heading - 1)):
+        end = first_heading - 1
+        rows.append({
+            "id": f"{doc.path}#", "path": doc.path,
+            "heading": [_clip(doc.title)] if doc.title else [], "level": 0, "anchor": "",
+            "number": "", "lines": [1, end], "subtree_end": end,
+            "lead": _lead(doc, doc.front_end + 1, end, withhold),
+        })
+    anchors = _Names(1)
+    stack: list[tuple[int, str, list[str]]] = []  # (level, slug path, heading path)
+    # The empty slug path at the top is the preamble's id (`<path>#`), whether or not
+    # the file has one, so a top-level heading that slugs to nothing is `-2`.
+    siblings: dict[str, _Names] = {"": _Names(2)}
+    siblings[""].used.add("")
+    # Each heading's subtree ends before the next heading of its level or higher:
+    # one pass from the end with a stack of the headings still open.
+    subtree_ends = [total] * len(headings)
+    later: list[_Heading] = []
+    for position in range(len(headings) - 1, -1, -1):
+        heading = headings[position]
+        while later and later[-1].level > heading.level:
+            later.pop()
+        if later:
+            subtree_ends[position] = later[-1].start - 1
+        later.append(heading)
+    for position, heading in enumerate(headings):
+        while stack and stack[-1][0] >= heading.level:
+            stack.pop()
+        parent_slugs = stack[-1][1] if stack else ""
+        parent_heading = stack[-1][2] if stack else []
+        base = _slug(heading.text)
+        scope = siblings.get(parent_slugs)
+        if scope is None:
+            scope = siblings[parent_slugs] = _Names(2)
+        slug = scope.take(base)
+        slug_path = f"{parent_slugs}/{slug}" if stack else slug
+        heading_path = parent_heading + [_clip(heading.text)]
+        stack.append((heading.level, slug_path, heading_path))
+        end = headings[position + 1].start - 1 if position + 1 < len(headings) else total
+        subtree_end = subtree_ends[position]
+        number = _NUMBER.match(heading.text.strip())
+        rows.append({
+            "id": f"{doc.path}#{slug_path}", "path": doc.path, "heading": heading_path,
+            "level": heading.level, "anchor": anchors.take(base),
+            "number": number.group(1) if number else "", "lines": [heading.start, end],
+            "subtree_end": subtree_end,
+            "lead": _lead(doc, heading.body, end, withhold),
+        })
+    for row in rows:
+        first, last = row["lines"]
+        counts = _counts()
+        counts["lines"] = last - first + 1
+        for number in range(first, last + 1):
+            line = doc.lines[number - 1]
+            counts["fences"] += line.fence_open
+            counts["table_rows"] += line.table_row
+        digest = hashlib.sha256(doc.data[doc.offsets[first - 1]:doc.offsets[last]])
+        row.update(digest=digest.hexdigest(), counts=counts, ambiguous=[])
+    return [{key: row[key] for key in _SECTION_KEYS} for row in rows]
+
+
+_SECTION_KEYS = ("id", "path", "heading", "level", "anchor", "number", "lines", "subtree_end",
+                 "digest", "lead", "counts", "ambiguous")
+
+
+def _oversize(path: str) -> dict[str, Any]:
+    return {"id": f"{path}#", "path": path, "heading": [], "level": 0, "anchor": "",
+            "number": "", "lines": [0, 0], "subtree_end": 0, "digest": "", "lead": "",
+            "counts": _counts(), "ambiguous": []}
+
+
+# --- symbols ----------------------------------------------------------------------
+
+class _Symbols:
+    """The indexed symbols by id, by qualified name and by bare name."""
+
+    def __init__(self, ids: Iterable[str]) -> None:
+        self.ids: set[str] = set()
+        self.qualified: dict[str, set[str]] = {}
+        self.names: dict[str, set[str]] = {}
+        for symbol in ids:
+            path, sep, qual = str(symbol).partition("#")
+            if not sep or not path or not qual:
+                continue
+            self.ids.add(symbol)
+            qual = re.sub(r"@\d+$", "", qual)
+            keys = [qual] if "." in qual else []
+            if path.endswith(".py"):
+                parts = path[:-3].split("/")
+                if parts[-1] == "__init__":
+                    parts = parts[:-1]
+                for start in range(len(parts) - 1, -1, -1):
+                    keys.append(".".join(parts[start:] + [qual]))
+            for key in keys:
+                self.qualified.setdefault(key, set()).add(symbol)
+            self.names.setdefault(qual.rsplit(".", 1)[-1], set()).add(symbol)
+
+
+# --- edges ------------------------------------------------------------------------
+
+class _Tally:
+    """What one section's edge pass counted."""
+
+    __slots__ = ("broken", "ambiguous", "names")
+
+    def __init__(self) -> None:
+        self.broken = 0
+        self.ambiguous = 0
+        self.names: list[str] = []
+
+    def ambiguity(self, name: str) -> None:
+        self.ambiguous += 1
+        if name not in self.names and len(self.names) < MAX_AMBIGUOUS:
+            self.names.append(name)
+
+
+class _Extractor:
+    def __init__(self, index: PathIndex, symbols: _Symbols,
+                 anchors: dict[str, dict[str, str]]) -> None:
+        self.index = index
+        self.symbols = symbols
+        self.anchors = anchors  # doc path -> {anchor: section id}
+        self.edges: list[dict[str, Any]] = []
+
+    def add(self, kind: str, source: str, target: str, line: int, evidence: str) -> None:
+        confidence = CONFIDENCE[evidence]
+        if evidence == "code-path-dir":
+            evidence = "code-path"
+        self.edges.append({"kind": kind, "from": source, "to": target, "line": line,
+                           "evidence": evidence, "confidence": confidence})
+
+    def link(self, doc: str, section: str, line: int, target: str, tally: _Tally) -> None:
+        target = target.strip()
+        if target.startswith("<") and target.endswith(">"):
+            target = target[1:-1].strip()
+        if not target or len(target) > MAX_TOKEN_CHARS * 4 or _SCHEME.match(target) \
+                or target.startswith("//"):
+            return
+        path, _, anchor = target.partition("#")
+        path = unquote(path.partition("?")[0])
+        anchor = unquote(anchor)
+        if not path:
+            if not anchor:
+                return
+            hit = self.anchors.get(doc, {}).get(anchor)
+            if hit is None:
+                tally.broken += 1
+            else:
+                self.add("links_section", section, hit, line, "link-anchor")
+            return
+        if path.startswith("/"):
+            return
+        joined = posixpath.normpath(posixpath.join(posixpath.dirname(doc), path))
+        if joined in (".", "..") or joined.startswith("../") or joined.startswith("/"):
+            return
+        if joined in self.index.file_set:
+            hit = self.anchors.get(joined, {}).get(anchor) if anchor else None
+            if hit is not None:
+                self.add("links_section", section, hit, line, "link-anchor")
+            else:
+                self.add("links_file", section, joined, line, "link")
+        elif joined in self.index.dirs:
+            self.add("links_file", section, joined, line, "link")
+        else:
+            tally.broken += 1
+
+    def code(self, doc: str, section: str, line: int, code: str, tally: _Tally) -> None:
+        code = code.strip()
+        if not code or len(code) > MAX_TOKEN_CHARS:
+            return
+        if "::" in code:
+            path, _, qual = code.partition("::")
+            path, qual = path.strip(), qual.strip()
+            if f"{path}#{qual}" in self.symbols.ids:
+                self.add("names_symbol", section, f"{path}#{qual}", line, "code-symbol-id")
+            elif path in self.index.file_set:
+                self.add("names_file", section, path, line, "code-path")
+            return
+        found = self.index.resolve(code, doc, modules=False, generic=DOC_GENERIC_BASENAMES)
+        if found is not None:
+            path, target, how = found
+            if how == "basename":
+                if len(posixpath.basename(path)) >= MIN_NAME_CHARS:
+                    self.add("names_file", section, path, line, "code-basename")
+            elif how == "relative":
+                self.add("names_file", section, path, line, "code-relative")
+            else:
+                self.add("names_file", section, path, line,
+                         "code-path-dir" if target == "dir" else "code-path")
+            return
+        name = code[:-2] if code.endswith("()") else code
+        if _DOTTED.match(name):
+            hits = self.symbols.qualified.get(name) or set()
+            evidence = "code-qualname"
+        elif _IDENT.match(name) and len(name) >= MIN_NAME_CHARS:
+            hits = self.symbols.names.get(name) or set()
+            evidence = "code-name"
+        else:
+            return
+        if len(hits) == 1:
+            self.add("names_symbol", section, next(iter(hits)), line, evidence)
+        elif len(hits) > 1:
+            tally.ambiguity(name)
+
+    def prose(self, doc: str, section: str, line: int, text: str,
+              definitions: dict[str, str], tally: _Tally) -> None:
+        def inline(match: re.Match[str]) -> str:
+            if not match.group(1):
+                self.link(doc, section, line, match.group(3), tally)
+            return " "
+
+        def reference(match: re.Match[str]) -> str:
+            label = _label(match.group(3) or match.group(2))
+            if label not in definitions:
+                return " "  # a reference to no definition is no link, and no shortcut either
+            if not match.group(1):
+                self.link(doc, section, line, definitions[label], tally)
+            return " "
+
+        def shortcut(match: re.Match[str]) -> str:
+            label = _label(match.group(2))
+            if label not in definitions:
+                return match.group(0)
+            if not match.group(1):
+                self.link(doc, section, line, definitions[label], tally)
+            return " "
+
+        if "[" in text:
+            text = _INLINE_LINK.sub(inline, text)
+            text = _FULL_REFERENCE.sub(reference, text)
+            text = _SHORTCUT_REFERENCE.sub(shortcut, text)
+        if "<" in text:
+            text = _AUTOLINK.sub(" ", text)
+        if "://" in text:
+            text = _URL.sub(" ", text)
+        if "/" not in text:
+            return
+        for match in _BARE_PATH.finditer(text):
+            token = match.group(1).rstrip(".,:;")
+            bare = token.rstrip("/")
+            if "/" not in token or not bare:
+                continue
+            if bare in self.index.file_set and not token.endswith("/"):
+                self.add("names_file", section, bare, line, "bare-path")
+            elif bare in self.index.dirs:
+                self.add("names_file", section, bare, line, "bare-path")
+
+    def document(self, doc: _Doc, sections: list[dict[str, Any]]) -> dict[str, _Tally]:
+        """Every edge out of one document's sections; the tally per section id."""
+        starts = [row["lines"][0] for row in sections]
+        tallies = {row["id"]: _Tally() for row in sections}
+        for number, line in enumerate(doc.lines, start=1):
+            if line.kind != "text" or line.definition or not line.plain.strip():
+                continue
+            owner = bisect_right(starts, number) - 1
+            if owner < 0 or number > sections[owner]["lines"][1]:
+                continue  # before the first section, or in one MAX_SECTIONS cut
+            section = sections[owner]["id"]
+            tally = tallies[section]
+            self.prose(doc.path, section, number, line.prose, doc.definitions, tally)
+            for code in line.codes:
+                self.code(doc.path, section, number, code, tally)
+        return tallies
+
+    def source(self, path: str, data: bytes, docs: set[str],
+               numbers: dict[str, dict[str, list[str]]]) -> None:
+        """The lines of one non-Markdown file that name a doc."""
+        if b"\x00" in data or b".md" not in data:
+            return
+        for number, text in enumerate(data.decode("utf-8", errors="replace").split("\n"),
+                                      start=1):
+            if ".md" not in text:
+                continue
+            seen: set[str] = set()
+            for match in _DOC_NAME.finditer(text):
+                token = match.group(1)
+                target = token if token in docs else ""
+                if not target and "/" in token:
+                    joined = posixpath.normpath(posixpath.join(posixpath.dirname(path), token))
+                    if joined in docs:
+                        target = joined
+                if not target:
+                    continue
+                section = ""
+                rest = text[match.end():]
+                anchor = _DOC_ANCHOR.match(rest)
+                cited = _DOC_NUMBER.match(rest)
+                if anchor:
+                    section = self.anchors.get(target, {}).get(anchor.group(1), "")
+                elif cited:
+                    hits = numbers.get(target, {}).get(cited.group(1)) or []
+                    section = hits[0] if len(hits) == 1 else ""
+                key = section or target
+                if key in seen:
+                    continue
+                seen.add(key)
+                if section:
+                    self.add("names_section", path, section, number, "code-text-section")
+                else:
+                    self.add("names_doc", path, target, number, "code-text")
+
+
+# --- the layer --------------------------------------------------------------------
+
+def extract(files: Mapping[str, bytes | None], *, symbols: Iterable[str] = (),
+            generated: Iterable[str] = (), withhold: Withhold | None = None
+            ) -> dict[str, Any]:
+    """The section and edge rows of the tree `files` ({path: bytes or None}).
+
+    See the module docstring for the shapes, the bounds and every decision.
+    """
+    globs = sorted({str(g) for g in generated if g})
+    index = PathIndex(files.keys())
+    table = _Symbols(sorted({str(s) for s in symbols}))
+    truncated: set[str] = set()
+    dropped: dict[str, int] = {}
+
+    docs = [path for path in index.files
+            if path.lower().endswith(DOC_SUFFIXES) and files.get(path) is not None
+            and not _excluded(path, globs)]
+    if len(docs) > MAX_FILES:
+        truncated.add("markdown:files")
+        dropped["markdown:files"] = len(docs) - MAX_FILES
+        docs = docs[:MAX_FILES]
+
+    # Pass 1: the sections of every doc, and the anchors and numbers they answer to.
+    sections: list[dict[str, Any]] = []
+    parsed_ok: list[str] = []
+    for path in docs:
+        data = files.get(path) or b""
+        if len(data) > MAX_FILE_BYTES:
+            sections.append(_oversize(path))
+            truncated.add(f"markdown:file:{path}")
+            continue
+        try:
+            rows = _sections(_parse(path, data), withhold)
+        except _FILE_FAILURES:
+            continue  # a file this pass cannot read gives no rows, never a failed index
+        sections.extend(rows)
+        parsed_ok.append(path)
+    if len(sections) > MAX_SECTIONS:
+        truncated.add("markdown:sections")
+        dropped["markdown:sections"] = len(sections) - MAX_SECTIONS
+        sections = sections[:MAX_SECTIONS]
+    kept = {row["id"] for row in sections}
+    by_doc: dict[str, list[dict[str, Any]]] = {}
+    for row in sections:
+        by_doc.setdefault(row["path"], []).append(row)
+    anchors: dict[str, dict[str, str]] = {}
+    numbers: dict[str, dict[str, list[str]]] = {}
+    for path, rows in by_doc.items():
+        anchors[path] = {row["anchor"]: row["id"] for row in rows if row["level"]}
+        for row in rows:
+            if row["number"]:
+                numbers.setdefault(path, {}).setdefault(row["number"], []).append(row["id"])
+
+    # Pass 2: the edges. Each doc is parsed again, so only one is held at a time.
+    extractor = _Extractor(index, table, anchors)
+    tallies: dict[str, _Tally] = {}
+    for path in parsed_ok:
+        if _is_changelog(path) or path not in by_doc:
+            continue
+        try:
+            tallies.update(extractor.document(_parse(path, files.get(path) or b""),
+                                              by_doc[path]))
+        except _FILE_FAILURES:
+            continue
+    doc_set = set(by_doc)
+    for path in index.files:
+        data = files.get(path)
+        if data is None or path.lower().endswith(DOC_SUFFIXES) or len(data) > MAX_SOURCE_BYTES \
+                or _excluded(path, globs):
+            continue
+        try:
+            extractor.source(path, data, doc_set, numbers)
+        except _FILE_FAILURES:
+            continue
+
+    edges = _bounded_edges(extractor.edges, kept, truncated, dropped)
+    out: dict[str, int] = {}
+    for edge in edges:
+        out[edge["from"]] = out.get(edge["from"], 0) + 1
+    for row in sections:
+        tally = tallies.get(row["id"])
+        row["counts"]["edges"] = out.get(row["id"], 0)
+        if tally is not None:
+            row["counts"]["broken_links"] = tally.broken
+            row["counts"]["ambiguous"] = tally.ambiguous
+            row["ambiguous"] = list(tally.names)
+    sections.sort(key=lambda row: (row["path"], row["lines"][0]))
+    return {"sections": sections, "edges": edges, "truncated": sorted(truncated),
+            "dropped": {key: dropped[key] for key in sorted(dropped)}}
+
+
+def _edge_key(edge: dict[str, Any]) -> tuple[str, str, int, str, str]:
+    return (edge["to"], edge["from"], edge["line"], edge["kind"], edge["evidence"])
+
+
+def _bounded_edges(edges: list[dict[str, Any]], kept: set[str], truncated: set[str],
+                   dropped: dict[str, int]) -> list[dict[str, Any]]:
+    """Unique edges in stored order, without a cut section's, cut lowest confidence first."""
+    unique: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
+    lost = 0
+    for edge in edges:
+        source = edge["from"]
+        if "#" in source and source not in kept:
+            lost += 1
+            continue
+        unique.setdefault(_edge_key(edge), edge)
+    ordered = [unique[key] for key in sorted(unique)]
+    if len(ordered) > MAX_EDGES:
+        ranked = sorted(range(len(ordered)), key=lambda k: (-ordered[k]["confidence"], k))
+        keep = set(ranked[:MAX_EDGES])
+        lost += len(ordered) - MAX_EDGES
+        ordered = [edge for k, edge in enumerate(ordered) if k in keep]
+    if lost:
+        truncated.add("markdown:edges")
+        dropped["markdown:edges"] = lost
+    return ordered
