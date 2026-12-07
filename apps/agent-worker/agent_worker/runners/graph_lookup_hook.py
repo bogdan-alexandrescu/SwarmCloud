@@ -21,7 +21,8 @@ import sys
 def main() -> int:
     try:
         from agent_worker.graphmcp import lookup_hooks
-    except Exception:  # noqa: BLE001 -- fail open
+    except ImportError:
+        # Fail open: the call runs unchanged.
         return 0
     return lookup_hooks.main(sys.argv[1:])
 

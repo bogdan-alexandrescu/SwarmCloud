@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from agent_worker.graphmcp import lookup, tools
+from agent_worker.graphmcp.snapshot import SnapshotError
 from agent_worker.runners.graph_hint_hook import searched_symbol
 
 #: The hook's state, beside the CLI's settings (`claude_code.SETTINGS_DIR_NAME`),
@@ -60,6 +61,8 @@ from agent_worker.runners.graph_hint_hook import searched_symbol
 STATE_NAME = "graph-lookup-hooks.json"
 HOOK_SEARCH = "search"
 HOOK_READ = "read"
+#: Not a count: the outcome of a read whose file turned out too short.
+BELOW_THRESHOLD = "below_threshold"
 #: The per-step counts (`claude_code.LOOKUP_HOOKS_KEY`): attachments by hook,
 #: then why a call that qualified got nothing.
 COUNT_KEYS = (HOOK_SEARCH, HOOK_READ, "skipped_time", "skipped_cap", "skipped_unknown",
@@ -197,13 +200,30 @@ def write_state(state_path: Path | str, state: Mapping[str, Any] | None = None, 
     return path
 
 
-def _locked(state_path: Path, change: Callable[[dict[str, Any]], Any]) -> Any:
+#: The longest one lock attempt waits (and never past the call's own limit):
+#: a hook holds up a tool call by at most this, never indefinitely.
+LOCK_SECONDS = 0.5
+_LOCK_POLL = 0.01
+
+
+def _locked(state_path: Path, change: Callable[[dict[str, Any]], Any],
+            wait: float = LOCK_SECONDS) -> Any:
     """`change(state)` under an exclusive lock, the state written back: two
-    hooks of one turn's parallel calls never both take the last slot."""
+    hooks of one turn's parallel calls never both take the last slot. The
+    lock is tried without blocking for at most `wait` seconds; past that this
+    raises `TimeoutError` and nothing is changed."""
     lock = state_path.with_name(f".{state_path.name}.lock")
     fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        give_up = time.monotonic() + max(wait, 0.0)
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= give_up:
+                    raise TimeoutError("the hook state is locked") from None
+                time.sleep(_LOCK_POLL)
         state = _load(state_path)
         result = change(state)
         write_state(state_path, state)
@@ -221,7 +241,7 @@ def counts(state_path: Path | str) -> dict[str, int] | None:
     return dict(_load(path)["counts"])
 
 
-def _reserve(state_path: Path, key: str) -> str | None:
+def _reserve(state_path: Path, key: str, wait: float = LOCK_SECONDS) -> str | None:
     """Take a slot for `key`: None when granted, else why not (`seen`, or a
     count key already recorded)."""
     def take(state: dict[str, Any]) -> str | None:
@@ -238,16 +258,32 @@ def _reserve(state_path: Path, key: str) -> str | None:
         state["seen"].append(key)
         state["pending"] += 1
         return None
-    return _locked(state_path, take)
+    return _locked(state_path, take, wait)
 
 
-def _settle(state_path: Path, outcome: str) -> None:
+def _seen(state_path: Path, key: str) -> bool:
+    """Whether `key` already has its attachment, read without the lock (a
+    stale answer only means `_reserve` decides)."""
+    return key in _load(state_path)["seen"]
+
+
+def _settle(state_path: Path, outcome: str, key: str, wait: float = LOCK_SECONDS) -> None:
+    """Close the slot `_reserve` took. `BELOW_THRESHOLD` frees the key as well:
+    a file that was too small to outline may be read again later."""
     def settle(state: dict[str, Any]) -> None:
         state["pending"] = max(state["pending"] - 1, 0)
+        if outcome == BELOW_THRESHOLD:
+            state["seen"] = [k for k in state["seen"] if k != key]
+            return
         state["counts"][outcome] += 1
         if outcome == "skipped_unavailable":
             state["unavailable"] = True
-    _locked(state_path, settle)
+    try:
+        _locked(state_path, settle, wait)
+    except TimeoutError:
+        # Locked by another hook: the slot stays reserved (the cap errs
+        # towards fewer attachments) and the call goes on.
+        pass
 
 
 # --- the answers -------------------------------------------------------------------
@@ -279,13 +315,13 @@ def _clip(text: str) -> str:
 
 def search_answer(graph: lookup.Graph, name: str) -> tuple[str, str | None]:
     """(outcome, attachment) for a search for `name`."""
-    code, defined = _ask(graph, ["def", name])
+    code, defined = _ask(graph, ["def", "--", name])
     if code == lookup.EXIT_AMBIGUOUS:
         return "skipped_ambiguous", None
     if code != lookup.EXIT_OK or not _rows(defined):
         return "skipped_unknown", None
-    _, callers = _ask(graph, ["callers", name, "--limit", str(SEARCH_MAX_LINES)])
-    _, tests = _ask(graph, ["tests", name, "--limit", str(SEARCH_MAX_LINES)])
+    _, callers = _ask(graph, ["callers", "--limit", str(SEARCH_MAX_LINES), "--", name])
+    _, tests = _ask(graph, ["tests", "--limit", str(SEARCH_MAX_LINES), "--", name])
     caller_rows, test_rows = _rows(callers), _rows(tests)
     caller_total, test_total = _total(callers), _total(tests)
     first = _clip(f"code index (swarm-lookup) for {name}: {defined[0]}")
@@ -339,7 +375,7 @@ def search_answer(graph: lookup.Graph, name: str) -> tuple[str, str | None]:
 
 def read_answer(graph: lookup.Graph, relative: str) -> tuple[str, str | None]:
     """(outcome, attachment) for a whole-file read of `relative`."""
-    code, outline = _ask(graph, ["outline", relative, "--limit", str(OUTLINE_MAX_LINES)])
+    code, outline = _ask(graph, ["outline", "--limit", str(OUTLINE_MAX_LINES), "--", relative])
     if code == lookup.EXIT_AMBIGUOUS:
         return "skipped_ambiguous", None
     rows = _rows(outline)
@@ -347,13 +383,16 @@ def read_answer(graph: lookup.Graph, relative: str) -> tuple[str, str | None]:
         return "skipped_unknown", None
     rows = rows[:OUTLINE_MAX_LINES]
     total = _total(outline) or len(rows)
-    quoted = shlex.quote(relative)
+    shown = lookup.visible(relative)
+    quoted = shlex.quote(shown)
+    if quoted.startswith("-"):
+        quoted = f"-- {quoted}"
     last = (f"read one symbol: {lookup.COMMAND} section {quoted} NAME "
             f"(or START-END)")
     if total > len(rows):
         last += (f"; {total - len(rows)} more symbols: {lookup.COMMAND} outline {quoted} "
                  f"--offset {len(rows)}")
-    first = _clip(f"code index (swarm-lookup) outline of {relative}: {outline[0]}")
+    first = _clip(f"code index (swarm-lookup) outline of {shown}: {outline[0]}")
     return HOOK_READ, "\n".join([first, *rows, last])
 
 
@@ -366,9 +405,27 @@ FRAME_CLOSE = "end of code-index data"
 
 def _framed(attachment: str) -> str:
     """The attachment inside a fixed frame saying it is data. Every field in
-    it was made control-character-free by `lookup.visible`, so no line of it
-    can be forged from repository text."""
+    it is control-character-free: rows and headers come from `lookup`, which
+    runs every repository field through `lookup.visible`, and the file name
+    the read hook echoes is passed through it here (and a name it would change
+    is skipped before). The only other value, a searched name, is identifier
+    shaped; so no line of it can be forged from repository text."""
     return f"{FRAME_OPEN}\n{attachment}\n{FRAME_CLOSE}"
+
+
+#: What the answer's own code can raise besides `lookup.Unavailable`: the
+#: command's usage errors and argparse's `SystemExit`, unreadable or malformed
+#: files and answers (`OSError`, `ValueError` with its `UnicodeError`),
+#: missing keys and indexes, wrong shapes (`TypeError`, `AttributeError`),
+#: `RuntimeError` (with `RecursionError`) and the snapshot's own error.
+_FAIL_OPEN = (lookup.Usage, OSError, ValueError, KeyError, IndexError, TypeError,
+              AttributeError, RuntimeError, SystemExit, SnapshotError)
+
+
+def _lock_wait(started: float, seconds: float) -> float:
+    """How long a lock attempt may wait: the call's time left, at most
+    `LOCK_SECONDS`, at least a few polls."""
+    return min(LOCK_SECONDS, max(seconds - (time.monotonic() - started), 0.05))
 
 
 def respond(state_path: Path | str, call: Any, *, seconds: float = HOOK_SECONDS,
@@ -398,34 +455,47 @@ def respond(state_path: Path | str, call: Any, *, seconds: float = HOOK_SECONDS,
                 _locked(state_path, _mark_unavailable)
             return None
         found = _checkout_relative(raw, call.get("cwd"), Path(workdir))
-        if found is None or _line_count(found[1]) <= READ_MIN_LINES:
+        if found is None:
             return None
-        relative = found[0]
+        relative, target = found
+        # A name that is not plain text, or that an option parser would take
+        # for a flag, is never put into an attachment: no hook for it.
+        if relative != lookup.visible(relative) or relative.startswith("-"):
+            return None
         key = f"{HOOK_READ}:{relative}"
     else:
         key = f"{HOOK_SEARCH}:{name}"
-    if _reserve(state_path, key) is not None:
+    if _seen(state_path, key):
+        return None
+    try:
+        if _reserve(state_path, key, _lock_wait(started, seconds)) is not None:
+            return None
+    except TimeoutError:
         return None
     result: dict[str, Any] = {}
 
     def work() -> None:
         try:
+            if name is None and _line_count(target) <= READ_MIN_LINES:
+                result["answer"] = (BELOW_THRESHOLD, None)
+                return
             graph = lookup.Graph(delivery, transport=transport)
             result["answer"] = (search_answer(graph, name) if name is not None
                                 else read_answer(graph, relative))
         except lookup.Unavailable:
             result["answer"] = ("skipped_unavailable", None)
-        except Exception:  # noqa: BLE001 -- fail open: nothing attached
+        except _FAIL_OPEN:
+            # Fail open: nothing attached, the call goes on.
             result["answer"] = ("skipped_unknown", None)
 
     worker = threading.Thread(target=work, daemon=True, name="lookup-hook")
     worker.start()
     worker.join(max(seconds - (time.monotonic() - started), 0.0))
     if worker.is_alive() or "answer" not in result:
-        _settle(state_path, "skipped_time")
+        _settle(state_path, "skipped_time", key, _lock_wait(started, seconds))
         return None
     outcome, attachment = result["answer"]
-    _settle(state_path, outcome)
+    _settle(state_path, outcome, key, _lock_wait(started, seconds))
     return None if attachment is None else _framed(attachment)
 
 
@@ -448,7 +518,8 @@ def main(argv: list[str], stdin: Any = None, stdout: Any = None) -> int:
             stdout.write(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "additionalContext": attachment}}))
             stdout.flush()
-    except Exception:  # noqa: BLE001 -- fail open: the call runs unchanged
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        # Fail open: the call runs unchanged.
         return 0
     return 0
 
