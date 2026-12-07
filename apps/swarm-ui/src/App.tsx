@@ -1724,7 +1724,16 @@ export function App() {
         return window.location.pathname === path ? path + window.location.hash : path
       }
       if (r.sectionId === SETUP_LINK) return SETUP_LINK_PATH
-      if (r.sectionId === HOME) return HOME_PATH
+      // HOME KEEPS ITS #SECTION (issue 522, row 31), as the guide keeps its
+      // heading: while the bar is on `/`, a fragment that is not an old hash
+      // address (`#work/...`, resolved above as one) names a section of the
+      // page, which Home scrolls to and its jump links write in place.
+      if (r.sectionId === HOME) {
+        const hash = window.location.hash
+        return isHomePath(window.location.pathname) && hash !== '' && hash !== '#' && !isLegacyHash(hash, LEGACY_HEADS, window.location.pathname)
+          ? HOME_PATH + hash
+          : HOME_PATH
+      }
       // Bare: `pathFor` names the route's workspace once, after the list's query.
       return routePathWith(r, r.list ?? lastList.current)
     },
