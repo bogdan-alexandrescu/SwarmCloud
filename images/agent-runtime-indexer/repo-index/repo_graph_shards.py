@@ -1223,6 +1223,21 @@ def _markdown_layers(rows: dict[str, list[dict]], level: int, cuts: dict[str, in
     return grouped
 
 
+def _markdown_group_rows(rows: dict[str, list[dict]], level: int) -> int:
+    """The rows group `level` of `MARKDOWN_DROP` holds, counted from the layer's rows.
+
+    Heuristic: the edges under `MARKDOWN_HEURISTIC`; edges: the rest of the
+    edges; sections: the sections. Dropping a group of none cuts nothing, so
+    the writer names it in no `truncated`.
+    """
+    edges = rows.get("edges") or []
+    if level == 0:
+        return sum(1 for e in edges if _confidence(e) < MARKDOWN_HEURISTIC)
+    if level == 1:
+        return sum(1 for e in edges if _confidence(e) >= MARKDOWN_HEURISTIC)
+    return len(rows.get("sections") or [])
+
+
 def _confidence(edge: dict) -> float:
     value = edge.get("confidence")
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) \
@@ -1299,7 +1314,8 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
     level, cuts = 0, {}
     grouped = _markdown_layers(md_rows, level, cuts)
     while level < len(MARKDOWN_DROP) and _markdown_raw(grouped) > MAX_MARKDOWN_BYTES:
-        markdown_truncated.add(MARKDOWN_DROP[level][0])
+        if _markdown_group_rows(md_rows, level):
+            markdown_truncated.add(MARKDOWN_DROP[level][0])
         level, cuts = level + 1, {}
         grouped = _markdown_layers(md_rows, level, cuts)
     # The overview: rendered once, from the rows before any cap or drop, and
@@ -1325,8 +1341,10 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
     # rebuilt on every run, and the document layer the newest and least
     # measured (docs/design/document-layer.md, "Where it lives").
     while stored > max_commit_bytes and level < len(MARKDOWN_DROP) and grouped:
-        truncated.add(MARKDOWN_DROP[level][0])
-        markdown_truncated.add(MARKDOWN_DROP[level][0])
+        # Named only when the group held rows: an empty group cut nothing.
+        if _markdown_group_rows(md_rows, level):
+            truncated.add(MARKDOWN_DROP[level][0])
+            markdown_truncated.add(MARKDOWN_DROP[level][0])
         level, cuts = level + 1, {}
         grouped = _markdown_layers(md_rows, level, cuts)
         table, index_table, context_table, document_table, markdown_table, blobs, stored, \
