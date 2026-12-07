@@ -1,4 +1,3 @@
-# source-text: fixture - a sample repository whose docs, house rule and guards name its own paths, indexed by the indexer's own functions
 """The context pack carries the document layer BY POINTER
 (docs/design/document-layer.md, "How an agent gets it", "In the context pack,
 by pointer"; the build plan's "Pack" lane).
