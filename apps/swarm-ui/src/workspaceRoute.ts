@@ -121,7 +121,6 @@ export function useWorkspaceAddress<R extends WorkspaceRouted>({ at, setAt, atNo
     if (named !== null && named !== (chosenTenant() ?? fallbackNow.current)) chooseTenant(named)
     ours.current = chosenTenant()
     // Only a change of the address re-applies it: a switch is the store's to make.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [named, pageTenant])
 
   // THE DEFAULT, read while nothing is picked: a frame read, de-duplicated with the shell's.

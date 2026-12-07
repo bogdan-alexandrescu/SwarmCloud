@@ -1,3 +1,4 @@
+/* eslint-disable testing-library/no-node-access -- the switcher, its rows and the workspace page are read by their classes, as tenant.switcher.test.tsx does */
 /**
  * THE SELECTED WORKSPACE IS PART OF THE ADDRESS (issue 521, step 2; owner's
  * decisions 2026-11-29), mounting the whole App over a stubbed API:
@@ -16,6 +17,7 @@
  *
  * Stubbed fetch only; no network, no credentials.
  */
+// eslint-disable-next-line testing-library/no-manual-cleanup -- (e) unmounts mid-test to remount over the same history
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -65,8 +67,8 @@ type Call = { url: string; tenant: string | null }
 /** The API: the caller is in DEFAULT, eng and ops; any other X-Swarm-Tenant is a 403 tenant_not_member. */
 function api(): Call[] {
   const calls: Call[] = []
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
+  globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => Promise.resolve(answer(urlOf(input), init)))
+  function answer(url: string, init?: RequestInit): Response {
     const tenant = new Headers(init?.headers).get(HEADER)
     calls.push({ url, tenant })
     if (tenant !== null && !MINE.some((m) => m.tenant_id === tenant)) {
@@ -77,8 +79,13 @@ function api(): Call[] {
     if (url.includes('/v1/capacity')) return json(200, capacity(tenant ?? DEFAULT))
     if (url.includes('/v1/runs')) return json(200, { runs: [], next_page_token: null })
     return json(200, { pools: [] })
-  }) as unknown as typeof fetch
+  }
   return calls
+}
+
+function urlOf(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input
+  return input instanceof URL ? input.href : input.url
 }
 
 async function mount(path: string, opts: { pick?: string } = {}) {
@@ -125,9 +132,8 @@ async function choose(name: string) {
   await waitFor(() => expect(switcher()).not.toBeNull())
   fireEvent.click(switcher()!)
   await waitFor(() => expect(rowFor(name)).toBeDefined())
-  await act(async () => {
-    fireEvent.click(rowFor(name)!)
-  })
+  fireEvent.click(rowFor(name)!)
+  await settle()
 }
 
 afterEach(() => {
@@ -157,7 +163,7 @@ describe('an address that names no workspace', () => {
     const before = window.history.length
     await mount('/runs', { pick: 'ops' })
     await waitFor(() => expect(bar()).toBe('/runs?workspace=ops'))
-    expect(window.history.length).toBe(before)
+    expect(window.history).toHaveLength(before)
   })
 
   it('(b) names the default once `me` answers, in place, and stores no pick', async () => {
@@ -165,7 +171,7 @@ describe('an address that names no workspace', () => {
     const before = window.history.length
     await mount('/runs')
     await waitFor(() => expect(bar()).toBe(`/runs?workspace=${DEFAULT}`))
-    expect(window.history.length).toBe(before)
+    expect(window.history).toHaveLength(before)
     expect(window.sessionStorage.getItem(PREF)).toBeNull()
   })
 })
@@ -181,7 +187,7 @@ describe('a switch from the switcher', () => {
     await waitFor(() => expect(bar()).toBe('/runs?workspace=ops'))
     await waitFor(() => expect(named()).toBe('Operations'))
     // MUTATION: replace instead of push -> the length is unchanged and this fails.
-    expect(window.history.length).toBe(before + 1)
+    expect(window.history).toHaveLength(before + 1)
     await settle()
     const mark = calls.length
     await back()
@@ -203,7 +209,7 @@ describe('a workspace the reader is not in', () => {
     await waitFor(() => expect(notices()).toEqual([NOT_FOUND]))
     await settle()
     expect(notices()).toEqual([NOT_FOUND])
-    expect(window.history.length).toBe(before)
+    expect(window.history).toHaveLength(before)
     expect(bar()).toBe(`/runs?workspace=${DEFAULT}`)
   })
 })
@@ -268,7 +274,7 @@ describe('/admin/workspaces/<tenant>', () => {
     await waitFor(() => expect(notices()).toEqual([NOT_FOUND]))
     await settle()
     expect(notices()).toEqual([NOT_FOUND])
-    expect(window.history.length).toBe(before)
+    expect(window.history).toHaveLength(before)
     await back()
     await waitFor(() => expect(window.location.pathname).toBe('/help'))
   })
@@ -288,7 +294,7 @@ describe('the Submit form across a switch', () => {
     const before = window.history.length
     await choose('ops')
     await waitFor(() => expect(bar()).toBe('/submit/task?workspace=ops'))
-    expect(window.history.length).toBe(before + 1)
+    expect(window.history).toHaveLength(before + 1)
     // MUTATION: put the workspace in readsKey or canonical -> the page remounts and the draft is gone.
     expect(repo()?.value).toBe(draft)
   })
