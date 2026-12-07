@@ -35,7 +35,7 @@ import {
 } from './fetch'
 import { useCardBridge, useHelpDisclosure, useEdgeSafePlacement } from './HelpCard'
 import { HELP as HELP_TOPICS, HELP_GROUPS, HELP_ROUTE, TOPIC_IDS, type TopicId } from './help'
-import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress } from './paths'
+import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, bareAddressToPath, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress } from './paths'
 import { GitHubCallbackScreen } from './GitHubConnect'
 import { ADMIN_PLUGINS_PATH, catalogueCards, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
 import { PluginSettingsForm } from './PluginSettingsForm'
@@ -1666,7 +1666,8 @@ export function App() {
       if (r.sectionId === SETUP_LINK) return SETUP_LINK_PATH
       if (r.sectionId === HOME) return HOME_PATH
       const list = r.list ?? lastList.current
-      const path = addressToPath(canonical(r), list?.tab ?? 'live')
+      // Bare: `pathFor` names the route's workspace once, after the list's query.
+      const path = bareAddressToPath(canonical(r), list?.tab ?? 'live')
       // AN OPEN AGENT KEEPS ITS LIST'S STATE AND TOGGLES in its query (G2-22),
       // so a reload or a shared link closes to the same filtered list.
       const search = r.taskId !== null && list !== null ? agentListSearch(list) : ''

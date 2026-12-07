@@ -1,12 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { loadMyTenants, loadProfile, putPreferences, NOTIFICATION_TOPICS, REMINDER_CADENCES, type TenantChoice } from './api'
 import { Banner, Button, ButtonLink, Card, acknowledge } from './components'
-import { chooseTenant, type ApiError } from './fetch'
+import type { ApiError } from './fetch'
 import { roleOf } from './roles'
 import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
 import { PageHead } from './Shell'
 import { displayNameOf, nameTenants, noteOwnName, OWN_WORKSPACE_LABEL, type NamedTenantChoice } from './Spine'
-import { WORKSPACE_SETUP_ADDRESS, addressToPath } from './paths'
+import { WORKSPACE_SETUP_ADDRESS, addressToPath, addressToPathIn } from './paths'
 import { humaniseUntil, timeAgo } from './types'
 import { accountName } from './accountName'
 import { UTC, allZones, browserZone, canonicalZone, formatClock, notePerson, setZone, zoneSaved } from './timezone'
@@ -45,9 +45,11 @@ export { WorkspaceTabWords, useWorkspaceName, workspacePageWords } from './works
  * page: Admin › Workspaces › <workspace> › Setup, Config › GitHub access,
  * Settings › API keys, Capacity › Accounts. Each link is the page's own Config
  * path (CONFIG-COPY; part of archived issue 2157), never the old address its redirect reads.
- * A GitHub row for a workspace other than the acting one switches workspace
- * first (`chooseTenant`, with the panel's own toast), because Access is
- * scoped to the acting workspace and the address never selects one.
+ * A GitHub row's link names its own workspace in its href (`?workspace=<id>`,
+ * issue 521, owner 2026-11-29): Access is scoped to a workspace and the
+ * address selects it, so a plain click, a cmd-click and a copied link all
+ * open that workspace's Access. A plain click into a workspace other than
+ * the acting one says "Now acting as <name>", which the address makes true.
  *
  * A SECTION THE API COULD NOT READ SAYS SO. It is absent from the response
  * and named in `unavailable`; it is drawn as "could not be read", never as an
@@ -87,8 +89,10 @@ function setupLabel(p: Profile): string {
   const name = ws === undefined ? null : ws.kind === 'user' ? OWN_WORKSPACE_LABEL : (displayNameOf(ws.display_name) ?? ws.tenant_id)
   return workspacePageWords(name, 'Setup')
 }
-/** Config › GitHub access (Work › Access until CONFIG-NAV), at its own path. */
-const ACCESS_PATH = addressToPath('config/github')
+/** Config › GitHub access (Work › Access until CONFIG-NAV). */
+const ACCESS_ADDRESS = 'config/github'
+/** Its path in the workspace in hand, computed at render so it names the workspace links are drawn in (issue 521). */
+const accessPath = (): string => addressToPath(ACCESS_ADDRESS)
 const ACCESS_LABEL = 'Config › GitHub access'
 
 /**
@@ -247,11 +251,14 @@ function refusal(e: ApiError): string {
   return e.message
 }
 
-/** A link into a workspace-scoped page: switch to `ws` first when it is not the acting one. */
+/**
+ * A link into a workspace-scoped page naming `ws` in its href: App's address
+ * picks it, so nothing is picked here. A plain click into a workspace that is
+ * not the acting one says so; any other click is the browser's.
+ */
 function switchFirst(ws: ProfileWorkspace | undefined) {
   return (e: MouseEvent<HTMLAnchorElement>) => {
     if (ws === undefined || ws.is_acting || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-    chooseTenant(ws.tenant_id)
     acknowledge(
       <>
         Now acting as <b>{ws.display_name}</b>.
@@ -567,7 +574,7 @@ function GitHubRow({ row, ws }: { row: ProfileGitHub; ws: ProfileWorkspace | und
       {' · '}
       {facts.join(' · ')}
       {row.failure?.recovery != null && <span className="ur-small">{` ${row.failure.recovery}`}</span>}{' '}
-      <ButtonLink size="sm" href={ACCESS_PATH} onClick={switchFirst(ws)}>
+      <ButtonLink size="sm" href={ws === undefined ? accessPath() : addressToPathIn(ACCESS_ADDRESS, ws.tenant_id)} onClick={switchFirst(ws)}>
         {ws === undefined || ws.is_acting ? `Open ${ACCESS_LABEL}` : `Open ${ACCESS_LABEL} in ${ws.display_name}`}
       </ButtonLink>
     </li>
@@ -577,7 +584,7 @@ function GitHubRow({ row, ws }: { row: ProfileGitHub; ws: ProfileWorkspace | und
 function GitHubCard({ p }: { p: Profile }) {
   const rows = p.connections.github
   return (
-    <Card title="GitHub" action={<ButtonLink size="sm" className="pf-head-act" href={ACCESS_PATH}>{ACCESS_LABEL}</ButtonLink>}>
+    <Card title="GitHub" action={<ButtonLink size="sm" className="pf-head-act" href={accessPath()}>{ACCESS_LABEL}</ButtonLink>}>
       {rows === undefined || p.unavailable.includes('github') ? (
         <Unreadable what="Your GitHub connections" />
       ) : (

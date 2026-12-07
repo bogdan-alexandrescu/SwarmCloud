@@ -291,6 +291,20 @@ The document also names you: `AuthContext.display_name`, the name your
 agent's commits carry, is the stored name when you set one, else your token's
 `name` claim, else your email's local part (Q11).
 
+**In the console, the address names the workspace** (issue 521, owner
+decisions 2026-11-29; docs/design/user-profile.md §4.5). Every
+workspace-scoped page carries `?workspace=<id>`, and it outranks the tab's
+switch: the tab's choice, then the default above, is only what an address
+naming no workspace falls back to, and that address is then rewritten in place
+to name it. A switch pushes a history entry, so Back returns to the previous
+workspace's page; a workspace you are not in shows "Workspace in this link not
+found." and opens your default. Admin's platform pages, Settings › Profile and
+Help carry no `workspace=`: they are not about one workspace. Links name the
+workspace they were drawn in, so a copied link or a new tab opens the same
+workspace. The address grants nothing: it is sent as `X-Swarm-Tenant`, which
+selects only among the choices this section describes, and the API's own
+membership check refuses any other.
+
 **If your preferences cannot be read, a request that names no workspace is a
 `503 preferences_unavailable`** (Q9), raised before the route body runs, so
 nothing is submitted or read. Its message says how to name a workspace: the

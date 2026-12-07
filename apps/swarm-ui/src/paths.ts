@@ -21,6 +21,7 @@
 import { AGENT_TABS, RECENT_STATES, agentList, agentListQuery, listFlags, parseAgentList, type AgentList, type AgentTab, type RecentState } from './agentlist'
 import { HELP, HELP_GROUPS, HELP_ROUTE, type TopicId } from './help'
 import { decodeSegment, type LinkNoticeData } from './routeParams'
+import { isWorkspaceScoped, linkWorkspace, withWorkspace } from './workspaceAddress'
 
 /** The non-section addresses this file knows by name. */
 /**
@@ -655,14 +656,80 @@ const REPO_TAB_QUERY: readonly string[] = ['pr', 'view', 'q']
  * The list's state and toggles ride on an open agent's path as its query
  * (`agentListSearch`, G2-22), which `App` appends: this signature is the one
  * `swarm_api.codec.agent_console_url` is held to.
+ *
+ * A LINK NAMES ITS WORKSPACE (issue 521): with a link workspace set
+ * (workspaceAddress.ts `setLinkWorkspace`, App sets it to the workspace in
+ * hand) a workspace-scoped page's path ends in `workspace=<id>`, its last
+ * query pair, so a cmd-click or a copied link opens where it was drawn. With
+ * none set -- the API's codec, a screen mounted alone -- it writes exactly
+ * what it always wrote. App's own `pathFor` uses `bareAddressToPath` and
+ * writes the route's workspace once itself.
  */
 export function addressToPath(address: string, agentTab: AgentTab = 'live'): string {
+  const path = pathOf(address, agentTab)
+  // An address this console does not know lands on Overview, as it always
+  // did, and names no workspace: it is not a link to a scoped page.
+  if (path === null) return '/overview'
+  const ws = linkWorkspace()
+  return ws !== null && pathIsWorkspaceScoped(path) ? withWorkspace(path, ws) : path
+}
+
+/**
+ * The path for an address with `workspace=<tenantId>` as its last query pair
+ * when its page is workspace-scoped, whatever the link workspace: for a link
+ * that names a workspace other than the one in hand (Admin › Workspaces'
+ * rows, Profile's GitHub rows). A page that is not scoped gains nothing.
+ */
+export function addressToPathIn(address: string, tenantId: string): string {
+  const path = pathOf(address, 'live')
+  if (path === null) return '/overview'
+  return pathIsWorkspaceScoped(path) ? withWorkspace(path, tenantId) : path
+}
+
+/**
+ * A path's first segment, as `addressToPath` writes it, to the section and a
+ * tab of it that workspaceAddress.ts's table classifies. Every tab of each of
+ * these sections is classified alike (workspace.links.test.ts holds it), so
+ * one tab answers for the head. A head not listed names no workspace.
+ */
+const PATH_SECTIONS: Readonly<Record<string, readonly [string, string]>> = {
+  overview: ['overview', 'now'],
+  agents: ['work', 'running'],
+  workflows: ['work', 'workflows'],
+  timeline: ['work', 'timeline'],
+  runs: ['work', 'runs'],
+  submit: ['submit', ''],
+  automate: ['automate', 'schedules'],
+  capacity: ['capacity', 'pools'],
+  config: ['config', 'github'],
+  'qa-runs': ['config', 'repositories'],
+  voice: ['voice', 'talk'],
+  admin: ['admin', 'limits'],
+  settings: ['settings', 'profile'],
+  help: ['help', ''],
+  onboarding: [GITHUB_CALLBACK_ADDRESS, ''],
+}
+
+/** Whether a path `addressToPath` wrote is a page whose reads the workspace in hand scopes. */
+export function pathIsWorkspaceScoped(path: string): boolean {
+  const head = path.replace(/^\//, '').split(/[/?#]/)[0] ?? ''
+  const at = Object.prototype.hasOwnProperty.call(PATH_SECTIONS, head) ? PATH_SECTIONS[head] : undefined
+  return at !== undefined && isWorkspaceScoped(at[0], at[1])
+}
+
+/** `addressToPath` naming no workspace, for App's `pathFor`, which names the route's own (workspaceRoute.ts). */
+export function bareAddressToPath(address: string, agentTab: AgentTab = 'live'): string {
+  return pathOf(address, agentTab) ?? '/overview'
+}
+
+/** The path for an address, with no workspace named; null for an address this console does not know. */
+function pathOf(address: string, agentTab: AgentTab): string | null {
   // An old Config page's address is written as its new path, never its old one.
   const moved = movedToConfig(address)
-  if (moved !== null) return addressToPath(moved, agentTab)
+  if (moved !== null) return pathOf(moved, agentTab)
   // And People and roles' and Workspace Settings', the workspace page's tab.
   const toPage = movedToWorkspacePage(address)
-  if (toPage !== null) return addressToPath(toPage, agentTab)
+  if (toPage !== null) return pathOf(toPage, agentTab)
   const q = address.indexOf('?')
   const bare = q === -1 ? address : address.slice(0, q)
   const query = q === -1 ? '' : address.slice(q + 1)
@@ -804,7 +871,7 @@ export function addressToPath(address: string, agentTab: AgentTab = 'live'): str
   if (bare === 'config/workspace' && new URLSearchParams(query).get('part') === 'setup') return WORKSPACE_SETUP_PATH
   const fixed = FIXED[bare]
   if (fixed !== undefined) return query === '' ? fixed : `${fixed}?${query}`
-  return '/overview'
+  return null
 }
 
 export interface PathRoute {

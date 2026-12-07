@@ -924,6 +924,56 @@ headerless request returns 503 `preferences_unavailable`, `fetch.ts` raises
 it like any error, and the panel shows the message beside the switcher, so
 the person's next action is to pick a workspace, which sends the header.
 
+**The address names the workspace, and outranks the tab's choice (issue
+521, owner decisions 2026-11-29).** The tab-session rule above answered
+"which workspace does this tab act in?"; it could not answer "which
+workspace is this link about?". A link copied out of one workspace, or a
+cmd-click into a new tab (which has no `sessionStorage` choice of its own),
+opened in whatever the reader's tab or default happened to be, and Back after
+a switch showed the previous page with the new workspace's data. So the
+selected workspace became part of the address, and the tab's choice became
+only what an address that names none falls back to:
+
+* **Every page whose reads are scoped to a workspace carries
+  `?workspace=<id>`**: Overview, Home, Work (agents, workflows, runs,
+  timeline, Submit), Automate, Capacity, Config and Voice. It is a query key,
+  never a `/w/<id>/` prefix, so the route tree is unchanged and every
+  existing address and saved link keeps working. Pages that are not
+  workspace-scoped carry none: Admin's platform pages (they read the
+  platform, and `/admin/workspaces/<tenant>` names its workspace in its path
+  already), Settings › Profile (the person's own page, about every workspace
+  they are in), Help and the guide (static), and the join, setup-link and
+  callback pages (each names its own workspace, usually one the reader is not
+  yet in). The classification is one table, `workspaceAddress.ts`, with no
+  default, so a new page cannot be added unclassified.
+* **The four rules.** (1) The address wins: `/runs?workspace=A` opened by a
+  member of A and B whose default or tab choice is B shows A, and the
+  switcher says A. (2) An address with no `workspace=` opens the tab's choice,
+  else the default, exactly as the tab-session rule says, and is then
+  rewritten in place (history *replace*) to name it, so a copy of it names it
+  too. (3) A workspace the reader is not a member of shows one notice,
+  "Workspace in this link not found.", and opens the reader's default with
+  replace, so one Back leaves the page and never loops. (4) A switch from the
+  switcher *pushes*, so Back returns to the previous workspace's page with
+  its data.
+* **Links name the workspace they were drawn in.** `paths.ts::addressToPath`
+  writes every in-app link to a scoped page with the workspace in hand, so a
+  cmd-click, "Open in new tab" or "Copy link address" opens what the reader
+  saw. Links that are about another workspace name that one: Admin ›
+  Workspaces' "Open <name>'s Config" and each row's next setup step name the
+  row's workspace, and Profile's GitHub rows name theirs. A plain click on
+  them goes to that same address and picks nothing itself.
+  `/admin/workspaces/<tenant>` *views* its workspace for that page only and
+  no longer changes the tab's choice.
+
+**The address grants nothing; the API's membership check stays the
+authority.** The console sends the address's workspace as `X-Swarm-Tenant`,
+which, like the switcher's header, only selects among the memberships the API
+verifies on every request (`_select_tenant`; a 403 `tenant_not_member`
+otherwise). Editing the address to name another workspace yields the notice
+above, never that workspace's data. No API route changed, and per-tenant
+isolation (CONTRACT invariant 9) is enforced where it always was.
+
 **`GET /v1/tenants/mine`** gains two fields per entry: `is_default` (true on
 the first entry) and, on that entry, `default_source` (`profile`, `personal`,
 `first_group` or `unavailable`). The entries and their order otherwise stay

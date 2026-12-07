@@ -35,7 +35,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { loadMe } from './api'
 import { chooseTenant, chosenTenant, clearRefusedTenant, refusedTenantSnapshot, subscribeRefusedTenant, subscribeTenant, viewTenant } from './fetch'
 import type { LinkNoticeData } from './routeParams'
-import { isWorkspaceScoped, withWorkspace, withoutWorkspace, workspaceIn } from './workspaceAddress'
+import { isWorkspaceScoped, setLinkWorkspace, withWorkspace, withoutWorkspace, workspaceIn } from './workspaceAddress'
 
 /** The part of App's Route this module reads and writes. */
 export interface WorkspaceRouted {
@@ -106,6 +106,20 @@ export function useWorkspaceAddress<R extends WorkspaceRouted>({ at, setAt, atNo
   const pushDefault = useRef(false)
   const scoped = routeIsScoped(at)
   const named = scoped ? (at.workspace ?? null) : null
+  // THE LINKS NAME THE WORKSPACE IN HAND (step 3): the one a scoped address
+  // names, else the tab's pick, else the default -- on Help and Admin too, so
+  // a link to /runs drawn there opens where the reader is. Null only while
+  // nothing is known, when the links are bare and App names the route's in
+  // place once it is. Set HERE, during App's render and before its children
+  // render, because every href is computed at render: an effect would run
+  // after the spine and the page had drawn theirs with the previous one. It
+  // is a pure function of this render's state, so a repeated or abandoned
+  // render writes the same value, and the layout effect below re-asserts the
+  // committed one. On /admin/workspaces/<tenant> the workspace in hand is the
+  // one the page views (`chosenTenant` answers it while viewed), so a link
+  // drawn there -- its Setup tab's Config pages, the spine's -- names it.
+  const linkTo = named ?? tenant ?? fallback
+  setLinkWorkspace(linkTo)
 
   const push = (next: R) => {
     const path = pathFor(next)
@@ -116,6 +130,10 @@ export function useWorkspaceAddress<R extends WorkspaceRouted>({ at, setAt, atNo
 
   // THE ADDRESS WINS, and the workspace page views its own. A LAYOUT effect,
   // like `beginScreenReads`, so it has run before any screen's effect reads.
+  useLayoutEffect(() => {
+    setLinkWorkspace(linkTo)
+  }, [linkTo])
+
   useLayoutEffect(() => {
     viewTenant(pageTenant)
     if (named !== null && named !== (chosenTenant() ?? fallbackNow.current)) chooseTenant(named)

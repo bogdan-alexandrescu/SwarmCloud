@@ -215,3 +215,25 @@ export function withWorkspace(path: string, id: string | null): string {
   const query = pairs.length === 0 ? '' : `?${pairs.join('&')}`
   return `${pathname}${query}${fragment}`
 }
+
+/**
+ * THE LINK WORKSPACE (issue 521, step 3): the workspace every in-app link to
+ * a scoped page names, so a cmd-click, an "Open in new tab" (a new tab has no
+ * sessionStorage pick of its own) or a copied link lands in the workspace the
+ * link was drawn in. paths.ts `addressToPath` appends it; App sets it to the
+ * workspace in hand (workspaceRoute.ts). Null, the default, writes every href
+ * as before -- which `swarm_api.codec.agent_console_url` and the tests of a
+ * screen mounted alone rely on. Module state, as fetch.ts's tenant is: the
+ * hrefs are computed at render, and App sets it before its children render.
+ */
+let linkTo: string | null = null
+
+/** Set (or, with null, clear) the workspace in-app links name. */
+export function setLinkWorkspace(id: string | null): void {
+  linkTo = id === null || id === '' ? null : id
+}
+
+/** The workspace in-app links name, or null when none is set. */
+export function linkWorkspace(): string | null {
+  return linkTo
+}
