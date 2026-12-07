@@ -249,6 +249,9 @@ describe('mounted in App', () => {
   })
 
   it('/agents/recent?state=bogus opens Recent with one notice and the bar /agents/recent', async () => {
+    const r = fromAddress(pathToAddress('/agents/recent', 'state=bogus')!.address)
+    expect(r.list).toEqual({ tab: 'recent', state: null })
+    expect(r.notice).toEqual({ kind: 'ignored', pairs: [['state', 'bogus']] })
     await mountApp('/agents/recent?state=bogus')
     await waitFor(() => expect(bar()).toBe('/agents/recent'))
     expect(screen.getByText('Ignored state=bogus')).toBeTruthy()
