@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { Mark } from './AgentDetail'
 import { Button, ButtonLink, Segmented } from './components'
@@ -10,6 +10,7 @@ import { InfoTip } from './InfoTip'
 import { useEscapeLayer } from './escape'
 import { segments } from './logLines'
 import { LogText } from './logMarks'
+import { RouteParamsProvider, useRouteParam, type RouteParamsValue } from './routeParam'
 import {
   artifactKind,
   bytesLabel,
@@ -48,17 +49,43 @@ import {
  * the least trustworthy string in this application.
  */
 
-export function ArtifactViewer({
-  taskId,
-  artifact,
-  onClose,
-  load: loadContent,
-  kind,
-  absent,
-  backLabel,
-  exactBytes = 'raw',
-  rawPatch = false,
-}: {
+/**
+ * WHERE THE VIEWER KEEPS ITS MODE AND WINDOW (issue 522). The JSON tree/raw
+ * and Markdown rendered/source mode (`mode=raw|source`) and the large-file
+ * window (`offset=<n>`) are keys of the query the viewer reads. The Artifacts
+ * pane's viewer (`routed`) reads the Agents route's own query, so a link
+ * opens the file in that mode at that window and a reload keeps them; both
+ * are written in place (replace), and they go with the file when another is
+ * opened (the route drops the pane's keys). Every other viewer -- a
+ * checkpoint's file, a workflow's asked-for file, the Details pane's -- is
+ * not the address's, so it reads a query of its own that lives as long as
+ * the viewer: it neither writes the reader's address nor reads a `mode` or
+ * `offset` some other page means.
+ */
+export function ArtifactViewer(props: Readonly<ViewerProps>) {
+  if (props.routed === true) return <Viewer {...props} />
+  return (
+    <OwnQuery>
+      <Viewer {...props} />
+    </OwnQuery>
+  )
+}
+
+/** The query of a viewer the address does not name, keyed as the Agents route's. */
+function OwnQuery({ children }: Readonly<{ children: ReactNode }>) {
+  const [view, setView] = useState('')
+  const value = useMemo<RouteParamsValue>(() => ({ routeKey: 'work/running', view, onView: (next) => setView(next), notice: null }), [view])
+  return <RouteParamsProvider value={value}>{children}</RouteParamsProvider>
+}
+
+/** A raw byte offset, as the server's `next_offset` writes it; anything else is no window. */
+function parseOffset(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null
+  const n = Number(raw)
+  return Number.isSafeInteger(n) && n > 0 ? n : null
+}
+
+interface ViewerProps {
   taskId: string
   artifact: ArtifactRef
   onClose: () => void
@@ -102,7 +129,25 @@ export function ArtifactViewer({
    * `task.submitted_by`; the server decides it again and refuses anyone else.
    */
   rawPatch?: boolean
-}) {
+  /**
+   * The file the Agents route's address names (the Artifacts pane's open
+   * output or staged file): its mode and window are the route's `mode` and
+   * `offset`. Absent, the viewer keeps them in a query of its own.
+   */
+  routed?: boolean
+}
+
+function Viewer({
+  taskId,
+  artifact,
+  onClose,
+  load: loadContent,
+  kind,
+  absent,
+  backLabel,
+  exactBytes = 'raw',
+  rawPatch = false,
+}: Readonly<ViewerProps>) {
   const [state, setState] = useState<
     | { kind: 'loading' }
     | { kind: 'error'; error: ApiError }
@@ -114,7 +159,7 @@ export function ArtifactViewer({
    * offsets only -- redaction makes the text shorter than the bytes, so no
    * offset is ever computed from the text here.
    */
-  const [offset, setOffset] = useState<number | null>(null)
+  const [offset, setOffset] = useRouteParam<number | null>('offset', { fallback: null, parse: parseOffset, history: 'replace' })
 
   const load = useCallback(async () => {
     setState({ kind: 'loading' })
@@ -1024,7 +1069,8 @@ function JsonText({ source, whole }: { source: string; whole: boolean }) {
  * pretty-printed text. Only a whole file that parses gets here.
  */
 function JsonViews({ value, pretty }: { value: unknown; pretty: string }) {
-  const [mode, setMode] = useState<'tree' | 'raw'>('tree')
+  // `mode=raw`; any other value (a Markdown file's `source`) reads as the tree.
+  const [mode, setMode] = useRouteParam<'tree' | 'raw'>('mode', { fallback: 'tree', parse: (raw) => (raw === 'raw' ? 'raw' : null), history: 'replace' })
   return (
     <>
       <Segmented
@@ -1104,7 +1150,12 @@ function JsonNode({ name, value, depth }: { name: string | null; value: unknown;
 
 /** Markdown rendered as React elements, or its source (viewers.html A): never HTML built from agent bytes. */
 function MarkdownViews({ source }: { source: string }) {
-  const [mode, setMode] = useState<'rendered' | 'source'>('rendered')
+  // `mode=source`; any other value (a JSON file's `raw`) reads as rendered.
+  const [mode, setMode] = useRouteParam<'rendered' | 'source'>('mode', {
+    fallback: 'rendered',
+    parse: (raw) => (raw === 'source' ? 'source' : null),
+    history: 'replace',
+  })
   return (
     <>
       <Segmented

@@ -507,13 +507,23 @@ export function AgTabsEdge({
       {/* A FITTED BAR NEVER SHRINKS (VQ-008): it holds only the tabs that
           fit, the open one always, so More gives way and the open tab stays
           drawn and marked (agents.css `.ag-split-tabs.is-fitted`). */}
-      <Tabs
-        className={stripClass}
-        label="Agent panes"
-        current={current}
-        tabs={barTabs}
-        onSelect={onSelect}
-      />
+      {/* LINK-FORM WHEN EVERY TAB HAS AN ADDRESS (issue 522, row 12): each
+          is an <a href> the browser can open elsewhere, and a plain click is
+          still `onSelect`, the split's `go`. */}
+      {barTabs.length > 0 && barTabs.every((t) => t.href !== undefined) ? (
+        <Tabs
+          className={stripClass}
+          label="Agent panes"
+          current={current}
+          tabs={barTabs}
+          onGo={(href) => {
+            const key = barTabs.find((t) => t.href === href)?.key
+            if (key !== undefined) onSelect(key)
+          }}
+        />
+      ) : (
+        <Tabs className={stripClass} label="Agent panes" current={current} tabs={barTabs} onSelect={onSelect} />
+      )}
       {moreTabs.length > 0 && <MoreTabs tabs={moreTabs} onSelect={onSelect} />}
     </div>
   )
