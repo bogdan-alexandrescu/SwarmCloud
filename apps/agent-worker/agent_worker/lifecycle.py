@@ -129,7 +129,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from swarm_common.config import Settings
-from swarm_common.models import EndCause, ProviderState, retries_exhausted, utcnow
+from swarm_common.models import EndCause, ProviderState, utcnow
 from swarm_common.profiles import (
     RESOURCE_CLASSES,
     WorkerAction,
@@ -177,6 +177,7 @@ from .spend import SpendMixin
 from .live_browser_end import LiveBrowserEndMixin
 from .accountpool import AccountPoolMixin
 from .parking import ParkMixin
+from .attempt_retry import AttemptRetryMixin
 from .publish_retry import PublishRetryMixin
 from .gitpublish import GitPublishMixin
 from . import owner_questions as owner_questions_mod
@@ -282,9 +283,8 @@ from .metrics import (
 from .objectstore import ObjectStore
 from .procman import ChildProcess, ChildResult, reap_foreign_processes
 from .quota import decide, signal_from_control
-from .runners.base import EXIT_TERMINATED, PROVIDER_ERROR_OUTPUT_KEY
+from .runners.base import EXIT_TERMINATED
 from .runners.cliagent import (
-    ACCOUNT_ERROR_KINDS,
     RESUME_RELOADED,
     RESUME_SESSION_ENV,
     STEP_PUBLISHES_ENV,
@@ -404,12 +404,11 @@ FORGE_UNREACHABLE = "forge_unreachable"
 #: delay keeps the retry from meeting the same outage at once. Bounded by
 #: `max_attempts`, like every retry.
 FORGE_UNREACHABLE_RETRY_DELAY_SECONDS = 60
-#: How long a task whose runner gave up on a provider-transient error (an
-#: overloaded 529, a 5xx, a network failure: `cliagent.ACCOUNT_ERROR_KINDS`)
-#: waits before it is eligible again (issue 625). The CLI already retried the
-#: provider itself before it exited, so re-admitting at once would meet the
-#: same outage; a minute is the forge-outage delay above, and it costs nothing
-#: because a READY task reserves no capacity. Bounded by `max_attempts`.
+#: How long a task whose runner gave up on a provider-transient error (a 529,
+#: a 5xx, a network failure) waits before it is eligible again (issue 625). The
+#: CLI already retried the provider itself before exiting, so an immediate
+#: re-admit meets the same outage; a minute is the forge-outage delay above and
+#: costs nothing, because READY reserves no capacity. Bounded by `max_attempts`.
 PROVIDER_ERROR_RETRY_DELAY_SECONDS = 60
 #: Why the worker refused a forge write the task's credential does not allow
 #: (docs/onboarding.md §3.3 steps 3-4, archived issue 780 lane OB5). Worker vocabulary in
@@ -913,7 +912,7 @@ def _cut_at_word(text: str, limit: int) -> str:
 
 class Worker(
     HeartbeatMixin, CheckpointMixin, SpendMixin, LiveBrowserEndMixin, AccountPoolMixin, ParkMixin,
-    PublishRetryMixin, GitPublishMixin,
+    PublishRetryMixin, GitPublishMixin, AttemptRetryMixin,
 ):
     """One attempt, start to finish."""
 
@@ -4352,14 +4351,7 @@ class Worker(
         # what makes the agent's files stop changing, and the title file is
         # the agent's.
         title_refused = self._refused_title_reason() if ran_clean else None
-        # A provider-transient error the runner gave up on (issue 625): read
-        # here, before the publish, which an attempt that runs again withholds.
-        provider_error = (
-            _provider_error_kind(_read_json(ws.result_path))
-            if not result.timed_out
-            and result.exit_code not in (0, EXIT_TERMINATED)
-            else None
-        )
+        provider_error = self._provider_error_of(result)  # issue 625: before the publish
         # HARVEST AND PUBLISH UNDER A BEATING LEASE (archived issue 2686). The supervision
         # loop has stopped and `_checkpoint("final")` beats only for itself, so
         # the harvest, the upload and the forge publish below ran with nothing
@@ -4408,9 +4400,7 @@ class Worker(
             if result.timed_out and no_continuation is None:
                 withheld = ("this attempt continues at the time limit; the attempt "
                             "that finishes the step publishes")
-            if provider_error is not None and not self._last_attempt():
-                withheld = (f"this attempt is retried after a provider error "
-                            f"({provider_error}); the attempt that finishes the step publishes")
+            withheld = self._provider_error_withheld(provider_error) or withheld
             self._publish_checked(summary, withheld)
             if (
                 ran_clean
@@ -4599,18 +4589,16 @@ class Worker(
         error = (runner_result or {}).get("error") or _tail_text(ws.stderr_path)
         # `last_error` is a Firestore field and a failing CLI is exactly the
         # thing that echoes its own configuration, so the tail is scrubbed.
-        error_text = (
-            self._scrub(str(error)[:4000]) if error else f"runner exited {result.exit_code}"
-        )
+        error = self._scrub(str(error)[:4000]) if error else f"runner exited {result.exit_code}"
         if provider_error is not None:
             return self._fail_for_provider_error(
-                provider_error, error_text, summary, exit_code=result.exit_code
-            )
+                provider_error, error, summary, exit_code=result.exit_code,
+                retry_delay_seconds=PROVIDER_ERROR_RETRY_DELAY_SECONDS)
         self._finish_terminal(
             state=TaskState.FAILED,
             end_cause=EndCause.RUNNER_ERROR,
             exit_code=result.exit_code,
-            error=error_text,
+            error=error,
             result_summary=summary,
         )
         return Outcome(exit_code=ExitCode.FAILED, state=TaskState.FAILED)
@@ -8762,97 +8750,6 @@ class Worker(
             if patch is not None:
                 causes[PATCH_NAME] = patch
         return causes
-
-    def _publish_withheld(
-        self,
-        ran_clean: bool,
-        *,
-        missing: Sequence[str] = (),
-        title_refused: str | None = None,
-    ) -> str | None:
-        """Why this attempt must not publish, or None when it may (archived issue 149, archived issue 165).
-
-        Decided AFTER the upload, from the manifest the missing-output check
-        read (`missing`), and before anything is pushed (`_publish_checked`).
-
-        A MISSING EXPECTED OUTPUT WITHHOLDS THE PUBLISH ON EVERY ATTEMPT, the
-        last one included (archived issue 165, owner decision 2026-09-28): the attempt is
-        failed, retryably or not, and an attempt that is failed or retried has
-        published nothing. Before, the publish ran first, from a directory
-        listing, so a file present and then not uploaded (the cap, an upload
-        error) published a branch and a pull request for an attempt the check
-        then failed, and the last attempt published whatever it had.
-
-        A refused pull-request title withholds only from an attempt that will
-        run again, as before: the last one pushes its branch and opens no pull
-        request (`_publish_git`). The count comes from the task this worker
-        fetched when it started; the transaction that fails the attempt reads
-        it again and decides (`control.fail_retryably`).
-
-        Only an attempt whose runner finished cleanly is gated here: one that
-        failed, timed out or was stopped ends on its own cause, unchanged.
-        """
-        if not ran_clean:
-            return None
-        if missing:
-            return (
-                "this attempt failed because expected outputs are missing ("
-                + ", ".join(missing)
-                + "); nothing is published by an attempt that is failed or retried"
-            )
-        if title_refused is None:
-            return None
-        task = self._task or {}
-        if retries_exhausted(
-            int(task.get("attempt_count", 0)), int(task.get("max_attempts", 3))
-        ):
-            return None
-        return (
-            f"this attempt is retried because {title_refused}; publishing "
-            f"waits for the attempt that writes a usable one"
-        )
-
-    def _last_attempt(self) -> bool:
-        """Whether this attempt is the task's last, from the task this worker
-        fetched when it started: the count `_publish_withheld` reads for a
-        refused title. The transaction that ends the attempt reads it again
-        and decides (`control.fail_retryably`)."""
-        task = self._task or {}
-        return retries_exhausted(
-            int(task.get("attempt_count", 0)), int(task.get("max_attempts", 3))
-        )
-
-    def _fail_for_provider_error(
-        self, kind: str, error: str, summary: dict[str, Any], *, exit_code: int | None
-    ) -> Outcome:
-        """End this attempt, retryably, for a provider-transient error the
-        runner gave up on (issue 625): an overloaded 529, a 5xx or a network
-        failure (`cliagent.ACCOUNT_ERROR_KINDS`, carried in result.json).
-
-        The CLI already retried the provider before it exited, so this is the
-        attempt's end, not the task's: READY after
-        `PROVIDER_ERROR_RETRY_DELAY_SECONDS`, re-admitted from its checkpoint
-        (taken at the top of `_record_finalised`) while `max_attempts` lasts,
-        and FAILED with the end cause `runner_error` on the last attempt, as
-        any other runner failure. Not a rate limit: nothing parks and AIMD is
-        untouched. `fail_retryably` writes the attempt's end, the RETRYING
-        event and the lease release in one fenced transaction.
-        """
-        state = self._fail_retryably_terminal(
-            exit_code=exit_code,
-            error=error,
-            cause="provider_error",
-            result_summary=summary,
-            retry_delay_seconds=PROVIDER_ERROR_RETRY_DELAY_SECONDS,
-            detail={"kind": kind},
-            end_cause=EndCause.RUNNER_ERROR,
-        )
-        self.log.info(
-            "the runner gave up on a provider error; the attempt ended retryably",
-            kind=kind,
-            task_state=state.value,
-        )
-        return Outcome(exit_code=ExitCode.FAILED, state=state)
 
     def _fail_for_missing_outputs(
         self, missing: list[str], summary: dict[str, Any], *, exit_code: int
@@ -15228,22 +15125,6 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     except (OSError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else {"value": data}
-
-
-def _provider_error_kind(runner_result: Any) -> str | None:
-    """The provider-transient error kind a failed run's result.json names
-    (`runners.base.PROVIDER_ERROR_OUTPUT_KEY`, issue 625): one of
-    `cliagent.ACCOUNT_ERROR_KINDS`, else None. Anything malformed is None."""
-    if not isinstance(runner_result, dict):
-        return None
-    output = runner_result.get("output")
-    if not isinstance(output, dict):
-        return None
-    carried = output.get(PROVIDER_ERROR_OUTPUT_KEY)
-    if not isinstance(carried, dict):
-        return None
-    kind = carried.get("kind")
-    return kind if isinstance(kind, str) and kind in ACCOUNT_ERROR_KINDS else None
 
 
 # -- what an attempt used: token counts and cost (issue 68) ---------------------------
