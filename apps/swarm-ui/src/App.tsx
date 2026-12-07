@@ -55,7 +55,7 @@ import { SetupCard } from './Onboarding'
 import { JOIN_PATH, joinCodeFrom, workspacePartOf, workspaceTabOf, type WorkspaceTab } from './workspacePaths'
 import { guidePath, guideSlugFrom } from './guidePaths'
 import { tableMode, usePhoneTables } from './capacityPoll'
-import { LLM_PROVIDERS_TAB, llmProvidersAddress, llmSubPage, type LlmSubPage } from './llmPaths'
+import { LLM_PROVIDERS_TAB, isLlmSubPage, llmProvidersAddress, llmSubPage, type LlmSubPage } from './llmPaths'
 import { CountNote, FrameAge, HeadAge, PageHead, RoutedPage, SectionHelp, timeAgo, useHeadRowClaimed, usePageAgeClaimed } from './Shell'
 import { interviewPageOf } from './interviewPaths'
 import { ALL_TENANTS_SCHEDULES, NEW_SCHEDULE } from './schedulePaths'
@@ -1367,15 +1367,21 @@ export function fromAddress(full: string): Route {
     const wanted = tail.join('/')
     const tab = section.tabs.find((t) => t.id === wanted)
     // CAPACITY › LLM PROVIDERS (LP-U1): `capacity/llm-providers/<sub>`, the
-    // sub-page in `page`; Plans keeps the board's chosen account and view.
-    // ACCOUNTS LANDS ON PLANS, its `?account=` and `?view=` kept (§6.1), so
-    // a saved `#capacity/accounts?account=` link still opens the account it
-    // named. The console's own links name Plans directly.
+    // sub-page in `page`; Plans keeps the chosen plan (`?account=`).
+    // ACCOUNTS LANDS ON PLANS, its `?account=` kept (§6.1), so a saved
+    // `#capacity/accounts?account=` link still opens the plan it named; its
+    // old `?view=` is dropped with a notice, as Plans draws no such view.
+    // The console's own links name Plans directly. A segment that is not a
+    // sub-page (`llm-providers/nonsense`, `plans/extra`) opens Plans saying
+    // the page the link named is not one: that one notice, over any ignored key.
     if (section.id === CAPACITY && (tail[0] === LLM_PROVIDERS_TAB || wanted === 'accounts')) {
-      const page = tail[0] === LLM_PROVIDERS_TAB ? llmSubPage(tail[1]) : 'plans'
+      const sub = tail[0] === LLM_PROVIDERS_TAB ? tail.slice(1) : []
+      const unknown = (sub.length > 0 && sub[0] !== '' && !isLlmSubPage(sub[0])) || sub.length > 1
+      const page = unknown ? 'plans' : llmSubPage(sub[0])
       // A key Plans does not carry is dropped with a notice, never silently (issue 520).
       const { kept, ignored } = page === 'plans' ? splitQuery(`${CAPACITY}/${LLM_PROVIDERS_TAB}`, query) : { kept: '', ignored: [] }
-      return { sectionId: CAPACITY, tab: LLM_PROVIDERS_TAB, ...blank, page, ...(kept !== '' ? { view: kept } : {}), ...ignoredNotice(ignored) }
+      const notice = unknown ? { notice: notFound('Page') } : ignoredNotice(ignored)
+      return { sectionId: CAPACITY, tab: LLM_PROVIDERS_TAB, ...blank, page, ...(kept !== '' ? { view: kept } : {}), ...notice }
     }
     if (section.id === WORK && wanted === 'timeline/outcomes') {
       return { sectionId: WORK, tab: 'timeline', ...blank, page: 'outcomes', ...(query !== '' ? { view: query } : {}) }
@@ -1460,7 +1466,7 @@ const VOICE = 'voice'
  * The query keys a pane's address carries, and no other, from the one
  * registry (routeParams.ts `ROUTE_PARAMS`): the `?pool=` a link named on Pool
  * limits, Pools and Holders (archived issue 125, archived issue 128, archived
- * issue 134), Holders' tenant chip, LLM providers' account and view, one
+ * issue 134), Holders' tenant chip, LLM providers' account, one
  * schedule or inbox item, and the rest. [] for a route whose whole query rides
  * in `view` (an OPEN route, read by its own branch of `fromAddress`) and for a
  * route that carries none.
