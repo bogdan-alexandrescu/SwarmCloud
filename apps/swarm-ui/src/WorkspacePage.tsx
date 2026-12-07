@@ -371,9 +371,11 @@ function SetupTab({ platformAdmin, profile, go }: { platformAdmin: boolean; prof
         <ul className="wpg-links" aria-label="Setup pages">
           {SETUP_PAGES.map((page) => {
             const step = steps.find((s) => s.key === page.key) ?? null
+            // The href names the workspace this page views (issue 521); a plain click goes to that same path.
+            const href = addressToPath(page.to)
             return (
               <li key={page.key}>
-                <a className="ctl-link" href={addressToPath(page.to)} onClick={routed(page.to, go)}>
+                <a className="ctl-link" href={href} onClick={routed(href, go)}>
                   {page.label}
                 </a>
                 <small className="wpg-dim">{page.what}</small>

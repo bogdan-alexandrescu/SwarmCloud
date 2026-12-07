@@ -20,6 +20,8 @@
  * its screens can be seen to read.
  */
 
+import { WORKSPACE_KEY, isWorkspaceScoped } from './workspaceAddress'
+
 export type HistoryKind = 'push' | 'replace'
 
 /** One query key's reading: string to value (null: not a value it takes), its fallback and its history kind. */
@@ -282,11 +284,31 @@ export interface Registry {
 
 type SharedDef = Readonly<Partial<Record<string, Readonly<Record<string, ParamSpec<unknown>>>>>>
 
-/** One page key's checks: not reserved (bar `state` marked so), no shared prefix, no separator. */
+/**
+ * `workspace` on a workspace-scoped route (issue 521): the console's own key
+ * there, naming the workspace the page is about (workspaceAddress.ts), so no
+ * such route may register it for a meaning of its own. Admin is not
+ * workspace-scoped, so `admin/workspaces` keeps its own `workspace` view key.
+ * Not a RESERVED_KEY: those are secrets that are never echoed; this one is.
+ */
+function refuseWorkspaceKey(route: string, name: string): void {
+  if (name !== WORKSPACE_KEY) return
+  const at = route.indexOf('/')
+  const sectionId = at === -1 ? route : route.slice(0, at)
+  const tab = at === -1 ? '' : route.slice(at + 1)
+  if (isWorkspaceScoped(sectionId, tab)) {
+    throw new Error(
+      `route params: ${route} registers '${name}', the key naming the workspace on every workspace-scoped route`,
+    )
+  }
+}
+
+/** One page key's checks: not reserved (bar `state` marked so), not `workspace` on a scoped route, no shared prefix, no separator. */
 function checkPageKey(route: string, name: string, s: ParamSpec<unknown>): void {
   if (isReserved(name) && !(name === SHAREABLE_RESERVED && s.sharesReservedName === true)) {
     throw new Error(`route params: ${route} registers '${name}', a reserved sign-in or one-time link key`)
   }
+  refuseWorkspaceKey(route, name)
   const p = Object.keys(SHARED_PREFIXES).find((prefix) => name.startsWith(prefix))
   if (p !== undefined) throw new Error(`route params: ${route}'s key '${name}' starts with the shared prefix '${p}'`)
   if (name.includes(PREFIX_SEPARATOR)) throw new Error(`route params: ${route}'s key '${name}' holds the prefix separator`)
@@ -343,8 +365,9 @@ function split(
 
 /**
  * Build and check a registry. Throws on a reserved key (unless it is `state`
- * marked `sharesReservedName`), a page key that starts with a shared prefix,
- * a prefix no shared component holds, or a shared key with a separator in it.
+ * marked `sharesReservedName`), `workspace` on a workspace-scoped route, a
+ * page key that starts with a shared prefix, a prefix no shared component
+ * holds, or a shared key with a separator in it.
  * The console's own registry is built at module load, so a bad entry fails
  * the first import.
  */

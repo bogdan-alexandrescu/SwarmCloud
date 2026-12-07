@@ -16,6 +16,10 @@ import { Screen } from '../Shell'
 import { panelCounts, RECENT_WORKFLOWS_KEY } from '../Spine'
 import type { Capacity, Me, Stats } from '../types'
 import { cascade, type CascadeEnv } from './cssgate'
+import { withWorkspace } from '../workspaceAddress'
+
+/** An href without `workspace=`: a spine link names the workspace in hand (issue 521). */
+const bare = (h: string | null | undefined): string | null => (h == null ? null : withWorkspace(h, null))
 
 const WIDE: CascadeEnv = { width: 1440 }
 
@@ -165,7 +169,7 @@ describe('#503: every spine item is a link, so it opens in a new tab and copies'
     const c = await at('/overview')
     const spine = c.querySelector('.sk-spine')!
     expect(spine.querySelectorAll('button[data-sec]')).toHaveLength(0)
-    const hrefs = Object.fromEntries([...spine.querySelectorAll<HTMLAnchorElement>('a.sk-ri')].map((a) => [(a.querySelector('small') ?? a).textContent?.trim(), a.getAttribute('href')]))
+    const hrefs = Object.fromEntries([...spine.querySelectorAll<HTMLAnchorElement>('a.sk-ri')].map((a) => [(a.querySelector('small') ?? a).textContent?.trim(), bare(a.getAttribute('href'))]))
     expect(hrefs).toEqual({
       // NAV-PROFILE (archived issue 1633): drawn as the person's initials; the spine's
       // last item since NAV-FOOT (archived issue 1672).
@@ -232,7 +236,7 @@ describe('#503: every spine item is a link, so it opens in a new tab and copies'
     const c = await at('/workflows')
     const group = await waitFor(() => screen.getByRole('group', { name: 'Recent workflows' }))
     expect(group.querySelectorAll('button')).toHaveLength(0)
-    const hrefs = [...group.querySelectorAll<HTMLAnchorElement>('a')].map((a) => a.getAttribute('href'))
+    const hrefs = [...group.querySelectorAll<HTMLAnchorElement>('a')].map((a) => bare(a.getAttribute('href')))
     // The opened workflow first and All workflows last. Between them Recent
     // fills to five from the list read's newest (`recentWorkflows`), which
     // lands before this line once an earlier test has warmed that read, so
@@ -240,18 +244,18 @@ describe('#503: every spine item is a link, so it opens in a new tab and copies'
     expect(hrefs[0]).toBe('/workflows/wf_a')
     expect(hrefs[hrefs.length - 1]).toBe('/workflows')
     for (const h of hrefs.slice(1, -1)) expect(h).toMatch(/^\/workflows\/wf_[0-9a-z_]+$/)
-    const row = group.querySelector<HTMLAnchorElement>('a[href="/workflows/wf_a"]')!
+    const row = [...group.querySelectorAll<HTMLAnchorElement>('a')].find((a) => bare(a.getAttribute('href')) === '/workflows/wf_a')!
     const ctrl = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
     row.dispatchEvent(ctrl)
     expect(ctrl.defaultPrevented).toBe(false)
     fireEvent.click(row)
     await waitFor(() => expect(window.location.pathname).toBe('/workflows/wf_a'))
-    expect(c.querySelector('.sk-recent a[aria-current="page"]')?.getAttribute('href')).toBe('/workflows/wf_a')
+    expect(bare(c.querySelector('.sk-recent a[aria-current="page"]')?.getAttribute('href'))).toBe('/workflows/wf_a')
   })
 
   it('draws the panel’s pages as links too', async () => {
     const c = await at('/capacity/pools')
-    const hrefs = [...c.querySelectorAll<HTMLAnchorElement>('.sk-panel [class$="pscroll"] a')].map((a) => a.getAttribute('href'))
+    const hrefs = [...c.querySelectorAll<HTMLAnchorElement>('.sk-panel [class$="pscroll"] a')].map((a) => bare(a.getAttribute('href')))
     expect(hrefs).toContain('/capacity/runtimes')
     expect(hrefs).toContain('/capacity/pools/profiles')
   })
