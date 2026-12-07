@@ -134,8 +134,13 @@ export const ROUTE_PARAMS = {
   // A Pools row a link named; Holders filtered by pool and tenant.
   'capacity/pools': { params: { pool: text('push') } },
   'capacity/holders': { params: { pool: text('replace'), tenant: text('replace') } },
-  // LLM providers' chosen account and its Table / Timeline view.
-  'capacity/llm-providers': { params: { account: text('push'), view: text('push') } },
+  // LLM providers' chosen plan (its Manage sheet). Plans draws no Table /
+  // Timeline view, so a `view` is not carried: 'Ignored view=timeline'.
+  'capacity/llm-providers': { params: { account: text('push') } },
+  // Account health's phone sub-tab (Incidents or Accounts) and its picked swimlane event.
+  'capacity/account-health': {
+    params: { view: oneOf<'incidents' | 'accounts'>(['incidents', 'accounts'], 'incidents', 'push'), event: text('push') },
+  },
   // API reads' failures-only filter.
   'capacity/api-reads': { params: { failed: flag('replace') } },
 

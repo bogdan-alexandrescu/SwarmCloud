@@ -1029,6 +1029,14 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   if (OLD_API_READS_PATHS.some((old) => path === old || path.startsWith(`${old}/`))) return plain(REFERENCE_ADDRESS)
 
   const fixed = FIXED_BACK[path] ?? SECTION_ROOTS[path] ?? WORK_TAB_PATHS[path]
+  // UNDER CAPACITY › LLM PROVIDERS, A PATH THAT IS NOT A SUB-PAGE'S
+  // (`/capacity/llm-providers`, `/capacity/llm-providers/nonsense`) is still
+  // the tab's: App's `fromAddress` opens Plans, saying when the segment named
+  // no page, rather than the 404 page.
+  if (fixed === undefined && seg[0] === 'capacity' && seg[1] === 'llm-providers') {
+    const at = seg.join('/')
+    return plain(query === '' ? at : `${at}?${query}`)
+  }
   if (fixed === undefined) return null
   const to = query === '' ? fixed : `${fixed}?${query}`
   return plain(movedToWorkspacePage(to) ?? to)

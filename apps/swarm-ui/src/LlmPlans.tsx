@@ -56,7 +56,7 @@
  *
  * No explanatory prose on the surface: every definition sits behind an (i).
  */
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react'
 import {
   beginAccountSignIn,
   beginDeviceSignIn,
@@ -87,9 +87,11 @@ import { displayNameOf, isReach, nameTenants } from './Spine'
 import { inVoiceItPool, poolsOf } from './AccountsTable'
 import { DEFAULT_MAX_AGENTS, blocksOf, inTime, isWindowBlock, type PoolAccount } from './accountsPool'
 import { MAX_AGENTS_LIMIT } from './AccountSheet'
-import { ACCOUNTS_POLL_MS, capacityPoll } from './capacityPoll'
-import { useRouteParam } from './routeParam'
-import { Button } from './components'
+import { ACCOUNTS_POLL_MS, capacityPoll, paneHref } from './capacityPoll'
+import { llmProvidersAddress } from './llmPaths'
+import { LinkNotice, useRouteParam } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
+import { Button, ButtonLink, routedClick } from './components'
 import type { ApiError, Result } from './fetch'
 import type { TopicId } from './help'
 import { Screen } from './Shell'
@@ -404,6 +406,32 @@ function Failure({ error }: { error: ApiError | null }) {
  * agents, Voice it and its lends. ONE control opens Manage (the whole card
  * does too); Resume only while paused. Lends are edited in Manage.
  */
+/** A link's click handler: a plain left click runs `go` in place of the page load; any other is the browser's. */
+function followIn(go: () => void): (e: MouseEvent<HTMLAnchorElement>) => void {
+  return (e) => {
+    if (!routedClick(e)) return
+    e.preventDefault()
+    go()
+  }
+}
+
+/** A card's title: on an owned plan (`linked`), the link to its sheet; on a lent one, plain text. */
+function CardTitle({ a, href, linked, onFollow }: Readonly<{ a: Plan; href: string; linked: boolean; onFollow: (e: MouseEvent<HTMLAnchorElement>) => void }>) {
+  const name = accountName(a)
+  if (!linked) {
+    return (
+      <span className="lpc-title" title={name}>
+        {name}
+      </span>
+    )
+  }
+  return (
+    <a className="lpc-title" href={href} title={name} onClick={onFollow}>
+      {name}
+    </a>
+  )
+}
+
 function Card({
   a,
   tenant,
@@ -438,6 +466,11 @@ function Card({
   const max = maxOf(a)
   const full = a.assigned >= max
   const manage = () => open({ kind: 'manage', id: a.account_id })
+  // THE WAY IN IS A LINK to the plan's sheet (`?account=<id>` on Plans): a
+  // plain click opens it here through the route, pushed; a modified or
+  // middle click is the browser's, so Cmd-click opens it in a new tab.
+  const href = paneHref(llmProvidersAddress('plans'), { account: a.account_id })
+  const follow = followIn(manage)
   return (
     <article
       className={`lpc-card is-${String(a.state).toLowerCase()}${sel ? ' is-sel' : ''}${owned ? ' is-owned' : ''}`}
@@ -448,9 +481,7 @@ function Card({
     >
       <div className="lpc-head">
         <span className="lpc-name">
-          <span className="lpc-title" title={accountName(a)}>
-            {accountName(a)}
-          </span>
+          <CardTitle a={a} href={href} linked={owned} onFollow={follow} />
           <span className="lpc-sub">
             {accountName(a) !== a.label && (
               <span className="lpc-mono llp-label" title={a.label}>
@@ -495,9 +526,9 @@ function Card({
             </Button>
           )}
           {owned && (
-            <Button aria-label={`Manage ${a.label}`} onClick={manage}>
+            <ButtonLink aria-label={`Manage ${a.label}`} href={href} onClick={follow}>
               Manage
-            </Button>
+            </ButtonLink>
           )}
         </div>
       )}
@@ -1739,6 +1770,9 @@ function SignInAgain({ a, reread, at }: { a: Plan; reread: () => Promise<void>; 
  */
 const PLAN_TOPICS: readonly TopicId[] = ['binding-window', 'refresh-token-required', 'advisory-vs-lease']
 
+/** A `?account=` naming no plan in the list: one notice, the same object every render so its dismiss holds. */
+const PLAN_NOT_FOUND: LinkNoticeData = { kind: 'not-found', thing: 'Plan' }
+
 function Plans({ board, reread }: { board: AccountsBoard; reread: () => Promise<void> }) {
   // `?account=` set or cleared through the route helper (issue 520): pushed,
   // so Back closes the sheet an opening drew.
@@ -1757,6 +1791,9 @@ function Plans({ board, reread }: { board: AccountsBoard; reread: () => Promise<
   // A sheet is drawn for Add plan, or for a plan the list has; a `?account=`
   // naming a plan not in it draws neither the sheet nor its scrim.
   const drawn = active?.kind === 'add' || acc !== null
+  // A `?account=` naming no plan here opens Plans saying so, rather than
+  // drop the link silently; not while a sheet of this page's own is drawn.
+  const linkedMissing = linked !== null && sheet === null && find(linked) === null
   const close = () => {
     setSheet(null)
     if (linked !== null) goAccount(null)
@@ -1791,6 +1828,7 @@ function Plans({ board, reread }: { board: AccountsBoard; reread: () => Promise<
 
   return (
     <div className={`llp-page${drawn ? ' has-sheet' : ''}`}>
+      {linkedMissing && <LinkNotice notice={PLAN_NOT_FOUND} />}
       {plans.length === 0 ? (
         <section className="llp-empty" aria-label="No plans">
           <h2>

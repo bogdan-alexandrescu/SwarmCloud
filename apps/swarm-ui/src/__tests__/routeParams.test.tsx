@@ -34,7 +34,7 @@ describe('the registry', () => {
     expect(routeKeys('config/github')).toEqual(['view'])
     expect(routeKeys('capacity/pools')).toEqual(['pool'])
     expect(routeKeys('capacity/holders')).toEqual(['pool', 'tenant'])
-    expect(routeKeys('capacity/llm-providers')).toEqual(['account', 'view'])
+    expect(routeKeys('capacity/llm-providers')).toEqual(['account'])
     expect(routeKeys('capacity/api-reads')).toEqual(['failed'])
   })
 

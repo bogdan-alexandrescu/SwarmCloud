@@ -169,7 +169,7 @@ function withCaps(label: string, caps: Partial<ServedAccount> & { pools?: string
 }
 
 async function manage(label: string): Promise<HTMLElement> {
-  fireEvent.click(within(card(label)).getByRole('button', { name: `Manage ${label}` }))
+  fireEvent.click(within(card(label)).getByRole('link', { name: `Manage ${label}` }))
   return screen.findByRole('dialog')
 }
 
@@ -298,7 +298,8 @@ describe('Plans: the cards', () => {
     expect(cards.length).toBeGreaterThan(3)
     const first: Readonly<Record<string, string>> = { 'weekly-burn': 'Resume', 'retired-laptop': 'Sign in again' }
     for (const c of cards) {
-      const names = within(c).queryAllByRole('button').map((b) => b.textContent)
+      // The card's controls: its buttons, then Manage, a link to the plan's sheet.
+      const names = [...within(c).queryAllByRole('button'), ...within(c).queryAllByRole('link', { name: /^Manage / })].map((b) => b.textContent)
       const label = c.getAttribute('aria-label')!
       // A plan lent to this workspace is its owner's to manage: its card carries no control.
       const owned = c.getAttribute('data-plan')!.startsWith('u-owner:')
@@ -1068,7 +1069,7 @@ describe('Plans: a card that needs a sign-in has Sign in again', () => {
       expect(text(c)).toContain('Sign-in needed')
       // MUTATION: draw the button on every owned card and a viewer of the owner gets one.
       expect(within(c).queryByRole('button', { name: /Sign in again/ })).toBeNull()
-      expect(within(c).getByRole('button', { name: 'Manage retired-laptop' })).toBeTruthy()
+      expect(within(c).getByRole('link', { name: 'Manage retired-laptop' })).toBeTruthy()
     })
   }
 
@@ -1083,7 +1084,7 @@ describe('Plans: a card that needs a sign-in has Sign in again', () => {
       const c = card('shared')
       // MUTATION: offer the button on owned cards only and a lent card has none.
       const press = await within(c).findByRole('button', { name: 'Sign in again shared' }, WAIT)
-      expect(within(c).queryByRole('button', { name: 'Manage shared' })).toBeNull()
+      expect(within(c).queryByRole('link', { name: 'Manage shared' })).toBeNull()
       fireEvent.click(press)
       // MUTATION: open the sheet without switching and the tab still acts as u-owner.
       expect(chosenTenant()).toBe('eng')
@@ -1114,7 +1115,7 @@ describe('Plans: a card that needs a sign-in has Sign in again', () => {
     for (const label of ['primary', 'codex-plan', 'shared']) {
       expect(within(card(label)).queryByRole('button', { name: /Sign in again/ }), label).toBeNull()
     }
-    expect(within(card('primary')).getByRole('button', { name: 'Manage primary' })).toBeTruthy()
+    expect(within(card('primary')).getByRole('link', { name: 'Manage primary' })).toBeTruthy()
   })
 
   it('fits a phone at 390: the button is held inside its card', async () => {
