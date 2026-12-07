@@ -20,7 +20,7 @@
 // eslint-disable-next-line testing-library/no-manual-cleanup -- (e) unmounts mid-test to remount over the same history
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { issueRun } from './runfixture'
+import { issueRun, task } from './runfixture'
 
 type Json = Record<string, unknown>
 
@@ -60,6 +60,52 @@ const capacity = (tenant: string) => ({
   generated_at: '2026-10-02T10:00:00Z',
 })
 
+/**
+ * `GET /v1/workflows/{id}` as swarm-api serves it (`get_workflow`,
+ * routes/workflows.py; `WorkflowEnvelope`, wire_types.py): the workflow, its
+ * step tasks -- always a list -- and its dispatch. The page's own read
+ * (Workflows.tsx `loadWorkflowPage`) joins `tasks` by id, so a fake without
+ * them is a shape the API never sends.
+ */
+const WF = 'wf_1'
+const stepTask = (tenant: string) => task({ id: 'task_wf_1_plan', tenant_id: tenant, workflow_id: WF, step_id: 'plan' })
+const workflowRow = (tenant: string) => ({
+  workflow_id: WF, state: 'SUCCEEDED', tenant_id: tenant, stored_state: 'SUCCEEDED', state_source: 'derived',
+  rollup: { state: 'SUCCEEDED', complete: true, reason: null, counts: { SUCCEEDED: 1 }, unreadable_steps: [], unstarted_steps: [], steps_read: 1 },
+  created_at: '2026-10-02T09:00:00Z', updated_at: '2026-10-02T09:30:00Z', submitted_by: 'ana.b@example.com',
+  paused: false, paused_at: null, paused_by: null, priority: 0, on_step_failure: 'FAIL_WORKFLOW', cancel_requested: false,
+  steps: [{ step_id: 'plan', runner_profile: 'claude-code', resource_class: 'standard', depends_on: [], input_from: {}, task_id: 'task_wf_1_plan' }],
+})
+const workflowEnvelope = (tenant: string) => ({ workflow: workflowRow(tenant), tasks: [stepTask(tenant)], dispatch: null })
+/** `GET /v1/workflows?limit=..` (`list_workflows`): the page reads the workflows around it once it is up. */
+const workflowList = (tenant: string) => ({ workflows: [workflowRow(tenant)], next_page_token: null, tenant_id: tenant })
+
+/**
+ * `GET /v1/tasks/digests?ids=..&include=..` (`list_digests`,
+ * routes/tasks.py): one row per asked id the tenant holds, with `entered_at`
+ * and `usage` (`step_usage`) only when `include` names them.
+ */
+function digests(url: string, tenant: string) {
+  const q = new URL(url, 'http://x').searchParams
+  const parts = (q.get('include') ?? 'entered,usage').split(',')
+  const held = stepTask(tenant)
+  const rows = (q.get('ids') ?? '').split(',').filter((id) => id === held.id).map((id) => ({
+    task_id: id,
+    state: held.state,
+    ...(parts.includes('entered') ? { entered_at: null } : {}),
+    ...(parts.includes('usage')
+      ? {
+          usage: {
+            attempts: 1, attempts_with_cost: 0, attempts_with_tokens: 0, checkpoints: 0, cost_usd: null,
+            input_tokens: null, output_tokens: null, cache_read_input_tokens: null, cache_creation_input_tokens: null,
+          },
+          usage_read: 'ok',
+        }
+      : {}),
+  }))
+  return { tenant_id: tenant, read_at: '2026-10-02T10:00:00Z', digests: rows }
+}
+
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
 /** Whether `/v1/runs` answers one run, so the Runs list (and its own address write) is drawn. */
@@ -81,6 +127,9 @@ function api(): Call[] {
     if (url.includes('/v1/tenants/mine')) return json(200, MINE)
     if (url.includes('/v1/tenants/me')) return json(200, me(tenant ?? DEFAULT))
     if (url.includes('/v1/capacity')) return json(200, capacity(tenant ?? DEFAULT))
+    if (new URL(url, 'http://x').pathname === `/v1/workflows/${WF}`) return json(200, workflowEnvelope(tenant ?? DEFAULT))
+    if (new URL(url, 'http://x').pathname === '/v1/tasks/digests') return json(200, digests(url, tenant ?? DEFAULT))
+    if (new URL(url, 'http://x').pathname === '/v1/workflows') return json(200, workflowList(tenant ?? DEFAULT))
     if (url.includes('/v1/runs')) {
       const runs = listRuns ? [{ ...issueRun({ tenant_id: tenant ?? DEFAULT }), plan: undefined }] : []
       return json(200, { runs, next_page_token: null, tenant_id: tenant ?? DEFAULT })
@@ -310,12 +359,19 @@ describe('the Submit form across a switch', () => {
 
 describe('the route and the key', () => {
   it('(i) a scoped page keeps its other keys: the route round-trips', async () => {
-    const { mod } = await mount('/workflows/wf_1?owner=me&workspace=eng', { pick: 'eng' })
+    const { mod, calls } = await mount('/workflows/wf_1?owner=me&workspace=eng', { pick: 'eng' })
     const r = mod.fromLocation()
     expect(r.workspace).toBe('eng')
     expect(r.view ?? '').not.toContain('workspace')
     expect(r.notice ?? null).toBeNull()
     await waitFor(() => expect(named()).toBe('Engineering'))
+    // The page's own read and the board it then reads around itself both
+    // land inside this case: its lazy chunk, `loadWorkflowPage` and
+    // `useBoardAround` settle before cleanup, so no load outlives the test.
+    const read = (path: string) => calls.some((c) => new URL(c.url, 'http://x').pathname === path)
+    await waitFor(() => expect(read(`/v1/workflows/${WF}`)).toBe(true), { timeout: 10_000 })
+    await waitFor(() => expect(document.querySelector('.wfp-skel-sum')).toBeNull(), { timeout: 10_000 })
+    await waitFor(() => expect(read('/v1/workflows')).toBe(true), { timeout: 10_000 })
     await settle()
     expect(bar()).toBe('/workflows/wf_1?owner=me&workspace=eng')
     expect(notices()).toEqual([])
