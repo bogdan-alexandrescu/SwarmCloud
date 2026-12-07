@@ -671,3 +671,13 @@ def test_an_account_swap_stop_ends_the_commands_the_session_left_running(ctx, mo
         assert second["alive"] == {str(first["spawned"]): False}
     finally:
         _kill_what_the_fake_left(ctx)
+
+
+def test_both_handoffs_say_the_leftover_commands_were_stopped():
+    full = ceiling.handoff_prompt(stop={}, task_prompt="t", diff_stat=None, commits=None,
+                                  wip=None, note=None)
+    minimal = ceiling.minimal_handoff_prompt(task_prompt="t", note=None)
+    for prompt in (full, minimal):
+        opening = prompt.split("\n\n")[0]
+        assert ceiling.LEFTOVER_COMMANDS_STOPPED in opening
+        assert "were stopped" in opening

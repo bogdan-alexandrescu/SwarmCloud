@@ -20,8 +20,8 @@ capture's tap, as `cliagent.AccountStreamWatcher` and
     session's, and are not counted;
   * the session's TOOL CALLS are its top-level `tool_use` blocks, each id once;
   * when either passes its ceiling, the CLI is stopped at the NEXT TURN
-    BOUNDARY -- a top-level `user` event. That is not "never mid-tool-call":
-    the CLI emits one top-level `user` event per tool_result, so with
+    BOUNDARY -- a top-level `user` event. A tool call can still be running
+    there: the CLI emits one top-level `user` event per tool_result, so with
     parallel tool calls a sibling command can still be running, and a
     command the session started in the background is too. Claude Code runs
     each Bash tool command in its own session, out of reach of the stop's
