@@ -463,14 +463,19 @@ class CliAgentSpec:
     #: session from a handoff, never `--resume` (TOKEN-CEILING, the owner
     #: 2026-10-27, archived issue 2524; `ceiling`). Reads claude-code's stream-json usage.
     context_ceiling: bool = False
-    #: The CLI's flag that appends to its system prompt, or None. When set,
-    #: the paragraphs `run_cli_agent` adds that never vary per task (the
-    #: ceiling's handoff note, the publishing paragraph) go in that flag's
-    #: value -- the runner's own, when its `extra_args` pass one, else a new
-    #: one -- rather than in the user prompt (the owner's "Shorter sessions"
-    #: plan, finding 1, 2026-11-23): cached once as system prefix, never
-    #: restated by a fresh session's first message. codex has none.
+    #: The CLI's flag that appends a FILE to its system prompt, or None. When
+    #: set, the paragraphs `run_cli_agent` adds that never vary per task (the
+    #: ceiling's handoff note, the publishing paragraph) go in the file that
+    #: flag names -- the runner's own, when its `extra_args` pass one, else
+    #: `system_prompt_file` -- rather than in the user prompt (the owner's
+    #: "Shorter sessions" plan, finding 1, 2026-11-23): cached once as system
+    #: prefix, never restated by a fresh session's first message. Never as
+    #: argv text: an agent's own `pgrep -f`/`pkill -f` for a word in it
+    #: matched, and killed, its own CLI (GitHub issue 519). codex has none.
     system_prompt_flag: str | None = None
+    #: Where that file is created, relative to the work directory, when the
+    #: runner's `extra_args` pass no `system_prompt_flag`.
+    system_prompt_file: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -2045,19 +2050,44 @@ def _attempt_spend(
     return out
 
 
-def with_system_paragraphs(argv: Sequence[str], flag: str, paragraphs: Sequence[str]) -> list[str]:
-    """`argv` with `paragraphs` appended to `flag`'s value, a blank line
-    between each, or with `flag` added when `argv` has none. One flag only:
-    the CLI keeps one appended system prompt, so a second would replace the
-    first. Never the `--resume` value nor anything a caller wrote: `argv` is
-    the runner's own."""
+def write_system_prompt_file(path: Path, text: str) -> None:
+    """Write `path` whole, mode 0600, atomically: a temporary file beside it,
+    then `os.replace`, which replaces a link left at that name rather than
+    following it (`work/` travels in checkpoints)."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    if tmp.is_symlink() or tmp.exists():
+        tmp.unlink()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def with_system_paragraphs(
+    argv: Sequence[str], flag: str, paragraphs: Sequence[str], *, create_at: Path | None = None
+) -> list[str]:
+    """`argv` with `paragraphs` written to the system-prompt file `flag`
+    names, a blank line between each. When `argv` carries `flag`, they are
+    appended to the file at its value (the runner wrote it whole on this
+    start); when it does not, `create_at` is written whole with them and
+    `[flag, create_at]` added. Paragraph text never goes in argv: the CLI's
+    /proc cmdline is what an agent's own `pgrep -f`/`pkill -f` matches
+    (GitHub issue 519). One flag only: the CLI keeps one appended system
+    prompt, so a second would replace the first. Never the `--resume` value
+    nor anything a caller wrote: `argv` is the runner's own. Call it once
+    per start and copy the result: a second call appends a second time."""
     out = list(argv)
     text = "\n\n".join(paragraphs)
     if flag in out[:-1]:
-        at = out.index(flag) + 1
-        out[at] = f"{out[at]}\n\n{text}" if out[at] else text
+        path = Path(out[out.index(flag) + 1])
+        before = path.read_text(encoding="utf-8")
+        write_system_prompt_file(path, f"{before}\n\n{text}" if before else text)
+    elif create_at is not None:
+        write_system_prompt_file(create_at, text)
+        out += [flag, str(create_at)]
     else:
-        out += [flag, text]
+        raise ValueError(f"{flag} is not in argv and no file was named to create")
     return out
 
 
@@ -2302,8 +2332,10 @@ def run_cli_agent(
         # a fresh session from a handoff all start from `base_argv`, so each
         # session is told each paragraph exactly once, and its user prompt
         # (a handoff's `task_prompt` included) no longer restates them.
-        argv = with_system_paragraphs(argv, spec.system_prompt_flag, standing)
-        base_argv = with_system_paragraphs(base_argv, spec.system_prompt_flag, standing)
+        argv = with_system_paragraphs(
+            argv, spec.system_prompt_flag, standing,
+            create_at=Path(ctx.work_dir) / spec.system_prompt_file if spec.system_prompt_file else None)
+        base_argv = list(argv)  # `argv` is `base_argv` so far; the file is written once
     if resume:
         argv += [spec.resume_flag, resume]
         # A resumed session is told the time it has left, as a fresh start is

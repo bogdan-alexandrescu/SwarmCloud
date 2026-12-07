@@ -9,7 +9,7 @@ Jev groups and got no calls; Playwright did every one. So, in the Claude Code
 runner:
 
 * a switched-on graph is loaded at the session's start (the `--mcp-config`
-  entry's `alwaysLoad`) and the system prompt (`--append-system-prompt`,
+  entry's `alwaysLoad`) and the system prompt (`--append-system-prompt-file`,
   where the standing paragraphs ride since 2026-11-23) says what it answers
   better than a text search; a switched-off step has neither;
 * a ready jev browser is the first choice on a rendered step, loaded up
@@ -101,11 +101,11 @@ def _run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: dict[str, str], *
 
 
 def _system_prompt(seen: dict[str, Any]) -> str:
-    """The value of the one `--append-system-prompt` handed the CLI, or ''."""
+    """The text of the file the one `--append-system-prompt-file` handed the CLI names, or ''."""
     args = seen["args"]
     flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
     assert args.count(flag) <= 1, args
-    return args[args.index(flag) + 1] if flag in args else ""
+    return claude_code.appended_system_prompt(args)
 
 
 def _servers(seen: dict[str, Any]) -> dict[str, Any]:

@@ -13,7 +13,7 @@ naming the limit in minutes and its end time in UTC, and telling the agent to
 commit before then -- and not to run tests in the background and poll them
 with sleep. A fresh start
 with a repository has it last in the user prompt, PUBLISH_PARAGRAPH ending
-claude-code's system prompt (`--append-system-prompt`, 2026-11-23; codex keeps
+claude-code's system prompt (`--append-system-prompt-file`, 2026-11-23; codex keeps
 PUBLISH_PARAGRAPH last in its prompt, just after the line); one without a
 repository has it last. A session resumed to wrap up
 before the limit is told what is left (test_cli_wrap_up_before_deadline.py).
@@ -156,12 +156,12 @@ def test_repository_prompt_names_the_limit_before_the_publish_paragraph(tmp_path
     prompt, before, after = _run(ctx)
 
     # claude-code's PUBLISH_PARAGRAPH is a standing paragraph: it ends the
-    # system prompt (`--append-system-prompt`, 2026-11-23), and the limit
+    # system prompt (`--append-system-prompt-file`, 2026-11-23), and the limit
     # line, which varies per step, ends the user prompt.
     argv = _runs(ctx)[0]["argv"]
     flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
     assert argv.count(flag) == 1, argv
-    system = argv[argv.index(flag) + 1]
+    system = claude_code.appended_system_prompt(argv)
     assert system.rstrip().split("\n\n")[-1] == cliagent.PUBLISH_PARAGRAPH, system[-800:]
     assert (system + prompt).count(cliagent.PUBLISH_PARAGRAPH) == 1
     paragraphs = prompt.rstrip().split("\n\n")

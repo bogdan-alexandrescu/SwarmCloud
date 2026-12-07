@@ -6,7 +6,7 @@ context on every turn, 27 turns a task. The worker appended about ten
 standing paragraphs -- tests, scratch area, saved outputs, the graph and Jev
 lines, the context-ceiling handoff note, publishing -- to the USER prompt of
 every session, so every fresh session's first message restated text that
-never varies per task. They now go in the one `--append-system-prompt` the
+never varies per task. They now go in the one `--append-system-prompt-file` the
 claude-code runner already passes, and the user prompt keeps what varies per
 task: the brief, the deliverables line, the child path, the time limit.
 
@@ -18,7 +18,7 @@ its stdin:
   session alike, word for word;
 * the standing ones are in the system prompt, the per-task ones in the user
   prompt and never in the system prompt;
-* the one flag is passed once: a second `--append-system-prompt` would
+* the one flag is passed once: a second `--append-system-prompt-file` would
   replace the first;
 * a fresh session the context ceiling starts -- a swap's hand-off of a
   session over the ceiling, or a stop mid-session -- carries every standing
@@ -124,8 +124,7 @@ def _run(tmp_path: Path, monkeypatch, *, resume: bool = False) -> tuple[str, str
     runs = [json.loads(line) for line in
             (ctx.work_dir / "runs.jsonl").read_text().splitlines() if line.strip()]
     argv = runs[0]["argv"]
-    flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
-    system = argv[argv.index(flag) + 1] if flag in argv else ""
+    system = claude_code.appended_system_prompt(argv)
     return system, runs[0]["stdin"], argv
 
 
@@ -211,7 +210,7 @@ def _assert_handoff_session(start: dict) -> None:
     flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
     assert "--resume" not in argv
     assert argv.count(flag) == 1
-    system = argv[argv.index(flag) + 1]
+    system = claude_code.appended_system_prompt(argv)
     assert stdin.startswith("CONTEXT CEILING HANDOFF")
     assert BRIEF in stdin, "the task is in the handoff"
     for paragraph in _standing():

@@ -312,7 +312,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from swarm_common.models import (
     MCP_SERVER_NAME as REGISTERED_MCP_SERVER_NAME,
@@ -358,6 +358,7 @@ from .cliagent import (
     ceiling_state_file,
     cli_stream_files,
     run_cli_agent,
+    write_system_prompt_file,
 )
 
 #: The CLI's documented switch for every background-task feature: the Bash and
@@ -367,6 +368,15 @@ NO_BACKGROUND_ENV = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"
 #: Where the generated settings and hook live: in the attempt's `work/`, which
 #: is HOME, never in the checkout (the harvest's patch) nor in `artifacts/`.
 SETTINGS_DIR_NAME = ".swarm-claude-code"
+
+#: The appended system prompt -- `system_note`, the standing paragraphs and
+#: what `run_cli_agent` adds -- in a file in SETTINGS_DIR_NAME, handed to the
+#: CLI with APPEND_SYSTEM_PROMPT_FLAG. Not argv text (GitHub issue 519): the
+#: CLI's /proc cmdline then held "vitest", "pytest" and the rest, so an
+#: agent's own `pgrep -f "[v]ite"` or `pkill -f pytest` selected its own CLI
+#: and killed it (exit 143, "claude-code terminated by SIGTERM"). The argv
+#: now carries this path only; the name holds no process word.
+SYSTEM_PROMPT_FILE_NAME = "system-append.md"
 
 #: The tools whose calls can ask to run in the background.
 _BACKGROUND_TOOLS = "Bash|Task|Agent"
@@ -502,7 +512,8 @@ JEV_DECIDE_NOTE = (
 #: tools listed: loaded, not chosen. The one line naming them sat after the
 #: whole brief while CLAUDE.md, in the system context, says "`grep -n` or
 #: `rg` first", and nothing named a moment for either tool. So the moments go
-#: in `--append-system-prompt` (`system_note`), at CLAUDE.md's weight and in
+#: in the appended system prompt (`system_note`, in the file
+#: `--append-system-prompt-file` names), at CLAUDE.md's weight and in
 #: every session of the attempt -- a resumed one, and a fresh one after a
 #: context handoff whose prompt is only the handoff -- and only when the
 #: switch is on. Each names where the tool beats grep or a solo call, and
@@ -539,9 +550,19 @@ JEV_SYSTEM_NOTE = (
     "weigh it. It shares this task's Jev budget, and credential-shaped text is "
     "removed before anything is sent."
 )
-#: The CLI flag carrying `system_note` (Claude Code 2.1.283: "Append a custom
-#: system prompt to the default system prompt", print mode included).
-APPEND_SYSTEM_PROMPT_FLAG = "--append-system-prompt"
+#: The CLI flag naming the file that carries `system_note` and the standing
+#: paragraphs (SYSTEM_PROMPT_FILE_NAME; Claude Code 2.1.330 `--help`:
+#: "--system-prompt[-file], --append-system-prompt[-file]", print mode
+#: included). The file form, never the text form: GitHub issue 519.
+APPEND_SYSTEM_PROMPT_FLAG = "--append-system-prompt-file"
+
+
+def appended_system_prompt(argv: Sequence[str]) -> str:
+    """The text of the system-prompt file `argv` names, or "" with none."""
+    args = list(argv)
+    if APPEND_SYSTEM_PROMPT_FLAG not in args[:-1]:
+        return ""
+    return Path(args[args.index(APPEND_SYSTEM_PROMPT_FLAG) + 1]).read_text(encoding="utf-8")
 
 
 #: SKILL-ON-DEMAND (the owner's pick of 3 November 2026, "Skill on demand,
@@ -1771,8 +1792,10 @@ SPEC = CliAgentSpec(
     # `--resume <session_id>` (S13/S14, `cliagent.AccountStreamWatcher`).
     resume_flag="--resume",
     # The standing paragraphs ride the system prompt (finding 1 of the
-    # owner's "Shorter sessions" plan, 2026-11-23; `body`).
+    # owner's "Shorter sessions" plan, 2026-11-23; `body`), in a file named
+    # on argv, never as argv text (SYSTEM_PROMPT_FILE_NAME, GitHub issue 519).
     system_prompt_flag=APPEND_SYSTEM_PROMPT_FLAG,
+    system_prompt_file=f"{SETTINGS_DIR_NAME}/{SYSTEM_PROMPT_FILE_NAME}",
     # An answer that announces pending work is resumed once to finish it
     # (owner decision 2026-10-05; `cliagent.pending_work`).
     finish_on_pending=True,
@@ -2183,8 +2206,9 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
     # STANDING PARAGRAPHS RIDE THE SYSTEM PROMPT (the owner's "Shorter
     # sessions" plan, finding 1, 2026-11-23). 30 days of task records: a
     # median of 54,000 cached tokens re-read per turn, 27 turns a task. The
-    # paragraphs below never vary per task, so they go in the one
-    # `--append-system-prompt` (`system_note` below, `cliagent.run_cli_agent`
+    # paragraphs below never vary per task, so they go in the one appended
+    # system prompt, a file named by `--append-system-prompt-file`
+    # (SYSTEM_PROMPT_FILE_NAME; `system_note` below, `cliagent.run_cli_agent`
     # adds its own), word for word and in this order: one cached system
     # prefix for every session of the attempt -- a resumed one and a fresh one
     # after a handoff included -- never restated by a fresh session's first
@@ -2369,12 +2393,17 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
     # every session of the attempt (AGENTS-USE-TOOLS-WHEN; `system_note`).
     moments = system_note(graph=bool(graph_snapshot or graph_served), jev=bool(judge_config),
                           shape=shape)
-    # Then the standing paragraphs, in the SAME flag: a second one would
-    # replace the first. `run_cli_agent` appends the publishing paragraph and
-    # the ceiling's handoff note to this value (`SPEC.system_prompt_flag`).
+    # Then the standing paragraphs, in the SAME file and flag: a second flag
+    # would replace the first. `run_cli_agent` appends the publishing
+    # paragraph and the ceiling's handoff note to this file
+    # (`SPEC.system_prompt_flag`). Written whole on every runner start, never
+    # appended to what an earlier attempt or a restored checkpoint left; the
+    # argv carries its path only (SYSTEM_PROMPT_FILE_NAME, GitHub issue 519).
     system = "\n\n".join([*([moments] if moments else []), *standing])
     if system:
-        extra += [APPEND_SYSTEM_PROMPT_FLAG, system]
+        system_file = Path(ctx.work_dir) / SETTINGS_DIR_NAME / SYSTEM_PROMPT_FILE_NAME
+        write_system_prompt_file(system_file, system)
+        extra += [APPEND_SYSTEM_PROMPT_FLAG, str(system_file)]
     supervisor: lightpanda.Supervisor | None = None
     agent_stream = Path(ctx.artifacts_dir) / cli_stream_files(spec).stdout
     cli_started: float | None = None

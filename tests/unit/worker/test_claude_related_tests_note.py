@@ -5,7 +5,7 @@ Measured 2026-10-19/20: 36 vitest runs with no file filter (~22 min each,
 2.05 h), 8 pytest runs over whole tests/unit directories (0.73 h), and both
 out-of-memory kills from `npx vitest run --shard=$i/4 &` in a loop. So when
 the checkout carries `scripts/related-tests.sh`, the runner adds the standing
-rule to the agent's system prompt (`--append-system-prompt`, where the
+rule to the agent's system prompt (the file `--append-system-prompt-file` names, where the
 standing paragraphs ride since 2026-11-23): related tests through that script, never vitest
 without file arguments, never pytest over a directory or `-n auto` across the
 suite, never parallel shards or background batches polled with sleep. A
@@ -52,7 +52,7 @@ def _ctx(root: Path, *, helper: bool) -> RunnerContext:
 
 def _prompts_given_to_the_cli(ctx: RunnerContext, monkeypatch) -> tuple[str, str]:
     """(user prompt, system prompt) handed to `run_cli_agent`: the system
-    prompt is the value of the one `--append-system-prompt` in its extra args."""
+    prompt is the file the one `--append-system-prompt-file` in its extra args names."""
     seen: dict[str, object] = {}
 
     def fake_run(run_ctx, spec, *, extra_args=(), extra_env=None):
@@ -69,7 +69,7 @@ def _prompts_given_to_the_cli(ctx: RunnerContext, monkeypatch) -> tuple[str, str
     assert isinstance(args, list)
     flag = claude_code.APPEND_SYSTEM_PROMPT_FLAG
     assert args.count(flag) <= 1, args
-    system = args[args.index(flag) + 1] if flag in args else ""
+    system = claude_code.appended_system_prompt(args)
     return str(seen["prompt"]), system
 
 

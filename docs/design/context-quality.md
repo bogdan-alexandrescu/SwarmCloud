@@ -593,8 +593,14 @@ not choose them. Three things outweighed the one line:
 - Both graph calls that were made asked `tests_for` by bare or
   `Class.method` names and got back `unknown` and zero rows.
 
-So a step with the switch on now gets `--append-system-prompt`, carrying
-`claude_code.GRAPH_SYSTEM_NOTE` and/or `JEV_SYSTEM_NOTE`:
+So a step with the switch on now gets `claude_code.GRAPH_SYSTEM_NOTE` and/or
+`JEV_SYSTEM_NOTE` in its appended system prompt: a file in the runner's
+private `.swarm-claude-code` directory (`SYSTEM_PROMPT_FILE_NAME`), passed with
+`--append-system-prompt-file`, together with the standing paragraphs. The text
+is in a file, not on argv, because every process listing shows the argv: with
+the paragraphs on the CLI's command line, an agent's own `pgrep -f "[v]ite"` or
+`pkill -f pytest` matched the words "vitest" and "pytest" in them and killed
+its own CLI (GitHub issue 519).
 - The graph block names three moments: `context` or `impact` before editing
   an existing symbol, `tests_for` on the changed *files* before running
   tests, and `impact` before finishing. It says when to skip them (new files,

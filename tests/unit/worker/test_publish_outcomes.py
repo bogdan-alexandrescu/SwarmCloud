@@ -13,7 +13,7 @@
   3. Proposal A. Every claude-code (and codex) prompt with a repository ends
      with one fixed paragraph: the worker publishes; commit, and write the
      title and body files. For claude-code it ends the system prompt
-     (`--append-system-prompt`, standing paragraphs, 2026-11-23); codex keeps
+     (`--append-system-prompt-file`, standing paragraphs, 2026-11-23); codex keeps
      it at the end of its prompt. 31 answers on 2026-10-08 said no pull request
      existed because the agent lacked GitHub credentials.
   4. Proposal B. An issue step is asked for `pr-title.txt` too, given ONE

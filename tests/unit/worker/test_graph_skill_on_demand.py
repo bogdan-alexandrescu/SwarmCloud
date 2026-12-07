@@ -186,7 +186,7 @@ def _skill(tmp_path: Path) -> Path:
 
 def _system(seen: dict) -> str | None:
     args = seen["args"]
-    return args[args.index(FLAG) + 1] if FLAG in args else None
+    return claude_code.appended_system_prompt(args) if FLAG in args else None
 
 
 def _settings(seen: dict) -> dict[str, Any]:
