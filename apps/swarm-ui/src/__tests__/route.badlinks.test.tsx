@@ -25,6 +25,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { RouteParamsValue } from '../routeParam'
 import { serve, visible } from './repofixture'
+import { withoutWorkspace } from '../workspaceAddress'
 
 // The context App provides, set after each fresh import of App's module graph.
 // The factory itself imports nothing: an `await import` inside it, run while
@@ -253,6 +254,7 @@ describe('the notice\'s life', () => {
   })
 })
 
+// The bar also names the workspace in hand once it is known (issue 521): these hold the view's own keys.
 describe('onView', () => {
   it('with push adds one history entry, and Back restores the previous view', async () => {
     // An earlier case's Back left a forward entry, which a push would drop
@@ -264,13 +266,13 @@ describe('onView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'push view' }))
     await screen.findByText('view=pool=pushed')
     expect(window.history).toHaveLength(before + 1)
-    expect(window.location.search).toBe('?pool=pushed')
+    expect(withoutWorkspace(window.location.search)).toBe('?pool=pushed')
     await act(async () => {
       window.history.back()
       await new Promise((r) => setTimeout(r, 50))
     })
     await screen.findByText('view=pool=x')
-    expect(window.location.search).toBe('?pool=x')
+    expect(withoutWorkspace(window.location.search)).toBe('?pool=x')
   })
 
   it('without push adds none', async () => {
@@ -279,7 +281,7 @@ describe('onView', () => {
     const before = window.history.length
     fireEvent.click(screen.getByRole('button', { name: 'replace view' }))
     await screen.findByText('view=pool=replaced')
-    await waitFor(() => expect(window.location.search).toBe('?pool=replaced'))
+    await waitFor(() => expect(withoutWorkspace(window.location.search)).toBe('?pool=replaced'))
     expect(window.history).toHaveLength(before)
   })
 })

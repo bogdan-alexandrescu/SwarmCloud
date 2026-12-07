@@ -17,7 +17,8 @@ import type { IssueRun, IssueRunState, IssueRunSummary, IssueRunSummaryPage, Ope
 import { useNow } from './useNow'
 import { proseWords, stateWord } from './words'
 import { RunContextCard, SelectedTestsGate, useRunIndex, type RunIndexRead } from './RunIndex'
-import { addressToPath } from './paths'
+import { addressToPath, linkPath } from './paths'
+import { withWorkspace, workspaceIn } from './workspaceAddress'
 import { interviewAddress, proposalAddress } from './interviewPaths'
 import { Absent } from './primitives'
 import { RunChangesTab, changesAtOf, withChangesAt } from './WorkflowChanges'
@@ -425,7 +426,7 @@ export function RunsScreen({ view, go }: { view: string | null; go: (to: string)
     // broken at the owner's hyphen (browser QA D11). A title wraps as prose.
     return (
       <div className={/\s/.test(pageTitle) ? 'rn-run' : 'rn-run is-ref'}>
-        <a className="rn-back" href="/runs" onClick={(e) => {
+        <a className="rn-back" href={linkPath('/runs')} onClick={(e) => {
           if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
           e.preventDefault()
           go('work/runs')
@@ -633,7 +634,9 @@ function RunList({ first, go, view = null, names = null, want }: {
   useEffect(() => {
     if (window.location.pathname !== '/runs') return
     const q = runListQueryString(which, text)
-    const want = `/runs${q === '' ? '' : `?${q}`}`
+    // The workspace the address names stays on it, its last pair (issue 521):
+    // App named it, and this write is the list's filters, not a switch.
+    const want = withWorkspace(`/runs${q === '' ? '' : `?${q}`}`, workspaceIn(window.location.search))
     if (window.location.pathname + window.location.search !== want) window.history.replaceState(window.history.state, '', want)
   }, [which, text])
   const [older, setOlder] = useState<{ runs: IssueRunSummary[]; next: string | null; error: ApiError | null; reading: boolean }>(
@@ -741,7 +744,7 @@ function RunList({ first, go, view = null, names = null, want }: {
                         is `display: block`, and on the `<td>` it took the Run cell
                         out of the table's row, ~16px off the others on a tall row. */}
                     <td data-label="Run">
-                      <span className="rn-cut" title={r.id}><InApp go={go} to={runAddress(r.id)} href={`/runs/${encodeURIComponent(r.id)}`}>{r.id}</InApp></span>
+                      <span className="rn-cut" title={r.id}><InApp go={go} to={runAddress(r.id)} href={linkPath(`/runs/${encodeURIComponent(r.id)}`)}>{r.id}</InApp></span>
                       {attempts.get(r.id) !== undefined && (
                         <span className="sb-note rn-cut rn-attempt" title={`${r.issue.ref}: run ${attempts.get(r.id)!.n} of ${attempts.get(r.id)!.of} read here, oldest first`}>
                           {attempts.get(r.id)!.n}/{attempts.get(r.id)!.of}
@@ -778,7 +781,7 @@ function RunList({ first, go, view = null, names = null, want }: {
                       <td data-label="Workflow">
                         <span className="mono rn-cut" title={r.workflow_id}>
                           <InApp go={go} to={`work/workflows?${new URLSearchParams({ wf: r.workflow_id }).toString()}`}
-                            href={`/workflows/${encodeURIComponent(r.workflow_id)}`}>{r.workflow_id}</InApp>
+                            href={linkPath(`/workflows/${encodeURIComponent(r.workflow_id)}`)}>{r.workflow_id}</InApp>
                         </span>
                       </td>
                     )}
@@ -1327,7 +1330,7 @@ function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
               {run.planner_task_id === ''
                 ? <i className="ctl-em" title="The run records no planner agent.">&mdash; not recorded</i>
                 : <InApp go={go} words to={`work/task/${encodeURIComponent(run.planner_task_id)}`}
-                  href={`/agents/recent/${encodeURIComponent(run.planner_task_id)}`}>planner agent</InApp>}
+                  href={linkPath(`/agents/recent/${encodeURIComponent(run.planner_task_id)}`)}>planner agent</InApp>}
               {/* THE LINK NAMES THE PLANNER (QA1 runs-submit-27): its raw id was the
                   link's text. The link is words now, so it wraps; the id follows
                   on its own row as a note, cut to the card as the link was
@@ -1349,7 +1352,7 @@ function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
               {run.workflow_id === null
                 ? <i className="ctl-em" title={run.terminal ? 'None: the run ended before its plan was approved, so no workflow was created.' : 'None yet: the workflow is created when the plan is approved.'}>{run.terminal ? noWorkflowWord(run) : 'none yet · created on approval'}</i>
                 : <InApp go={go} cut to={`work/workflows?${new URLSearchParams({ wf: run.workflow_id }).toString()}`}
-                  href={`/workflows/${encodeURIComponent(run.workflow_id)}`}>{run.workflow_id}</InApp>}
+                  href={linkPath(`/workflows/${encodeURIComponent(run.workflow_id)}`)}>{run.workflow_id}</InApp>}
             </li>
             <PullRequestFact run={run} wfPr={wfPr} />
           </ul>
@@ -2384,7 +2387,7 @@ function CiCard({ run, go, wfPr: read, index, merge }: {
               <span key={wf}>
                 {' · '}
                 <InApp go={go} to={`work/workflows?${new URLSearchParams({ wf }).toString()}`}
-                  href={`/workflows/${encodeURIComponent(wf)}`}>{wf}</InApp>
+                  href={linkPath(`/workflows/${encodeURIComponent(wf)}`)}>{wf}</InApp>
               </span>
             ))}
           </span>

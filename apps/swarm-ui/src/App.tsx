@@ -21,7 +21,7 @@ import { HostedAgent, hostsAgent, type HostedAgentView } from './work/hostedAgen
 import { Dock } from './Dock'
 import {
   beginScreenReads,
-  chooseTenant,
+  refusedTenantSnapshot,
   chosenTenant,
   clearTenantSwitch,
   probeSnapshot,
@@ -35,7 +35,7 @@ import {
 } from './fetch'
 import { useCardBridge, useHelpDisclosure, useEdgeSafePlacement } from './HelpCard'
 import { HELP as HELP_TOPICS, HELP_GROUPS, HELP_ROUTE, TOPIC_IDS, type TopicId } from './help'
-import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress } from './paths'
+import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, bareAddressToPath, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress } from './paths'
 import { GitHubCallbackScreen } from './GitHubConnect'
 import { ADMIN_PLUGINS_PATH, catalogueCards, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
 import { PluginSettingsForm } from './PluginSettingsForm'
@@ -48,6 +48,7 @@ import { Icon, SkyShell, type SpineSection } from './Spine'
 import { NotificationBell } from './Notifications'
 import { routedClick, Segmented, ToneMark } from './components'
 import { LinkNotice, RouteParamsProvider } from './routeParam'
+import { readWorkspace, useWorkspaceAddress, writeWorkspace } from './workspaceRoute'
 import { REGISTRY, decodeSegment, readParam, routeKeys, splitQuery, type LinkNoticeData } from './routeParams'
 import { Mark } from './primitives'
 import { helpPageOf } from './helpPage'
@@ -1107,6 +1108,13 @@ export interface Route {
    * the screen, and gone with the next navigation or a dismiss.
    */
   notice?: LinkNoticeData | null
+  /**
+   * The workspace the address names, `?workspace=<id>`, on a page whose reads
+   * the workspace scopes (issue 521; workspaceRoute.ts). Not part of
+   * `canonical` or `readsKey`: the shell already remounts a page on a tenant
+   * change, and a kept form keeps its draft across one.
+   */
+  workspace?: string | null
 }
 
 /** A link's id this console could not read: the list it would have opened says so. */
@@ -1174,10 +1182,12 @@ export function fromLocation(): Route {
   // Setup, the admin's page, with the token taken for a page of it.
   if (isSetupLinkPath(pathname)) return { sectionId: SETUP_LINK, tab: '', taskId: null, taskPane: 'detail' }
   if (isLegacyHash(hash, LEGACY_HEADS, pathname)) return fromHash()
-  if (isHomePath(pathname)) return HOME_ROUTE
-  const p = pathToAddress(pathname, search, hash)
-  if (p === null) return { ...fromAddress(''), missing: pathname }
-  return withAgentList(withPathNotice(fromAddress(p.address), p.notice), p.agentTab, p.list)
+  return readWorkspace<Route>(search, (query) => {
+    if (isHomePath(pathname)) return HOME_ROUTE
+    const p = pathToAddress(pathname, query, hash)
+    if (p === null) return { ...fromAddress(''), missing: pathname }
+    return withAgentList(withPathNotice(fromAddress(p.address), p.notice), p.agentTab, p.list)
+  })
 }
 
 /**
@@ -1552,7 +1562,7 @@ export function canonical(r: Route): string {
  * with nothing in flight until the next poll. The address bar still carries
  * the list (`canonical`); only the reads scope ignores it.
  */
-function readsKey(r: Route): string {
+export function readsKey(r: Route): string {
   // The Timeline's view is a view of one screen too: a filter change re-reads
   // inside the same scope, with the last drawing dimmed, rather than
   // beginning an empty one (archived issue 185).
@@ -1590,23 +1600,30 @@ export function App() {
   // read here (`secretsLinkToken`), handed to the page, and sent once with
   // the write its link was minted for. Never written into a route or storage.
   const secretsLink = useRef(typeof window === 'undefined' ? null : secretsLinkToken(window.location.pathname, window.location.search))
-  // Dropped once that page has mounted with it, as the QA link is below, so a
-  // later visit is never handed a token already sent.
+  // Held while that page stays open and dropped when it is left, as the
+  // plugin link is below, so a later visit is never handed a token already
+  // sent. Not on the first render there: the page re-renders in place (its
+  // address names its workspace once known, issue 521) and must still hold it.
   const onSecretsPage = at.missing == null && at.taskId === null && at.sectionId === CONFIG && at.tab === CONFIG_SECRETS_TAB
+  const secretsLinkShown = useRef(false)
   useEffect(() => {
-    if (onSecretsPage) secretsLink.current = null
+    if (onSecretsPage) secretsLinkShown.current = true
+    else if (secretsLinkShown.current) secretsLink.current = null
   }, [onSecretsPage])
   // THE QA CREDENTIAL LINK'S TARGET AND TOKEN (lane VQ6-ROUTE; paths.ts
   // `QA_LINK_ADDRESS`), read here for the key link's reason, before the
   // normalise effect rewrites the bar to `/config/repositories?page=qa-targets`.
-  // Handed to the QA targets page as `qaLink` and dropped once that page has
-  // mounted with it (the effect below), so a later visit is never handed a
+  // Handed to the QA targets page as `qaLink` and dropped once that page is
+  // left (the effect below), so a later visit is never handed a
   // used token. Held in this ref alone: never logged, never written into a
   // route, a URL or storage.
   const qaLink = useRef<QaLink | null>(typeof window === 'undefined' ? null : qaCredentialLinkFrom(window.location.pathname, window.location.search))
   const onQaPage = at.missing == null && at.taskId === null && canonical(at) === QA_LINK_ADDRESS
+  // Held while the page stays open, as the secrets link is above (issue 521).
+  const qaLinkShown = useRef(false)
   useEffect(() => {
-    if (onQaPage) qaLink.current = null
+    if (onQaPage) qaLinkShown.current = true
+    else if (qaLinkShown.current) qaLink.current = null
   }, [onQaPage])
   // CONFIG › PLUGINS' ONE-TIME SETTINGS LINK (ConfigPlugins.tsx `pluginLinkOf`;
   // paths.ts drops its field and token from the route), read here for the key
@@ -1637,7 +1654,7 @@ export function App() {
   if (at.taskId === null) lastList.current = at.list ?? null
 
   /** The path a route is written as: an open agent sits under its list's tab. */
-  const pathFor = useCallback(
+  const barePathFor = useCallback(
     (r: Route) => {
       if (r.missing != null) return r.missing
       if (r.sectionId === JOIN) return JOIN_PATH
@@ -1649,7 +1666,8 @@ export function App() {
       if (r.sectionId === SETUP_LINK) return SETUP_LINK_PATH
       if (r.sectionId === HOME) return HOME_PATH
       const list = r.list ?? lastList.current
-      const path = addressToPath(canonical(r), list?.tab ?? 'live')
+      // Bare: `pathFor` names the route's workspace once, after the list's query.
+      const path = bareAddressToPath(canonical(r), list?.tab ?? 'live')
       // AN OPEN AGENT KEEPS ITS LIST'S STATE AND TOGGLES in its query (G2-22),
       // so a reload or a shared link closes to the same filtered list.
       const search = r.taskId !== null && list !== null ? agentListSearch(list) : ''
@@ -1657,6 +1675,8 @@ export function App() {
     },
     [],
   )
+  // A scoped page names its workspace last, after everything above (issue 521).
+  const pathFor = useCallback((r: Route) => writeWorkspace(r, barePathFor(r)), [barePathFor])
 
   // REAL ROUTES (rebrand 2026-10-01). Back and forward are `popstate`; an
   // old `#...` address -- typed, pasted, or an in-app `href="#..."` -- is
@@ -1666,9 +1686,11 @@ export function App() {
       let r: Route
       if (to.startsWith('/')) {
         const u = new URL(to, window.location.origin)
-        const p = pathToAddress(u.pathname, u.search, u.hash)
-        r = isHomePath(u.pathname) ? HOME_ROUTE : p === null ? { ...fromAddress(''), missing: u.pathname } : withPathNotice(fromAddress(p.address), p.notice)
-        if (p !== null && p.agentTab !== null) r = { ...r, list: p.list ?? { tab: p.agentTab, state: null } }
+        r = readWorkspace<Route>(u.search, (query) => {
+          const p = pathToAddress(u.pathname, query, u.hash)
+          const q: Route = isHomePath(u.pathname) ? HOME_ROUTE : p === null ? { ...fromAddress(''), missing: u.pathname } : withPathNotice(fromAddress(p.address), p.notice)
+          return p !== null && p.agentTab !== null ? { ...q, list: p.list ?? { tab: p.agentTab, state: null } } : q
+        })
       } else {
         r = fromAddress(to.replace(/^#/, ''))
       }
@@ -1807,6 +1829,11 @@ export function App() {
   }, [pathFor])
   const onRouteView = useCallback((view: string, opts: { push: boolean }) => onView(view, opts), [onView])
 
+  // THE ADDRESS'S WORKSPACE IS THE ONE IN HAND (issue 521): the address wins,
+  // an unnamed one is named in place, a switch pushes, a refusal is said once.
+  const workspacesList = useCallback(() => fromAddress(WORKSPACES_TAB_ADDRESS), [])
+  useWorkspaceAddress({ at, setAt, atNow, pathFor, pageTenant: workspacePageOf(at)?.tenant ?? null, workspacesList })
+
   // THE LINK'S NOTICE IS DISMISSED IN PLACE (issue 520): no navigation, no history.
   const dismissNotice = useCallback(() => {
     setAt((r) => (r.notice == null ? r : { ...r, notice: null }))
@@ -1944,7 +1971,8 @@ export function App() {
           // The setup link's page too: it selects the link's workspace itself
           // (SetupLink.tsx), mid sign-in, and a remount would drop the sign-in.
           keepOnSwitch={(at.sectionId === WORK && (at.tab === 'new' || at.tab === 'new-workflow')) || at.sectionId === SETUP_LINK}
-          place={pathFor(at)}
+          // Without `workspace=` (issue 521): naming the workspace in place is not a new place to focus or announce.
+          place={barePathFor(at)}
           // ADMIN IS AN ADMIN'S (CONFIG-NAV; owner 2026-10-23): someone who
           // administers nothing, on an Admin address, lands on Overview, and
           // a workspace admin on a platform page lands on Workspaces you
@@ -2952,27 +2980,38 @@ export function WorkspacePluginRoute({ installId }: { installId: string }) {
 
 /**
  * ONE WORKSPACE'S PAGE, MOUNTED (admin routes lane; part of archived issue 2688). The page
- * (WorkspacePage.tsx) reads the workspace in hand, so the route makes the
- * address's workspace the one in hand first, and the two then stay one:
+ * (WorkspacePage.tsx) reads the workspace in hand, so the address's workspace
+ * is made the one in hand first, and the two then stay one:
  *
  * THE SWITCHER FOLLOWS THE PAGE (the 'place' mock-up's notes: its member
  * persona's menu showed their own workspace while the page showed another).
- * Opening `/admin/workspaces/<tenant>` selects that workspace, as the
- * switcher does (`chooseTenant`), so the menu, Config and every read after it
- * name the workspace the page is about. The page is drawn only once they
- * agree, never another workspace's answers under this one's address.
+ * While `/admin/workspaces/<tenant>` is open, App VIEWS that workspace
+ * (fetch.ts `viewTenant`, set in workspaceRoute.ts's layout effect), so the
+ * menu, Config and every read name the workspace the page is about. It no
+ * longer PICKS it (issue 521, owner 2026-11-29): a pick was a side effect that
+ * outlived the page, so Back showed the previous page in this workspace
+ * instead of the one it was viewed in. The view is memory only and ends when
+ * the route does; the tab's stored choice is never touched. The page is drawn
+ * only once they agree, never another workspace's answers under this one's
+ * address.
  *
  * THE PAGE FOLLOWS THE SWITCHER. A switch made while the page is open -- the
- * switcher, its toast's "Back to", or "Back to default" -- moves the address to
- * the workspace switched to, on the same tab, written in place. The shell
- * remounts a page on a switch, so the switch is read off the note the
- * switcher leaves (`tenantSwitchSnapshot`) as well as off this mount's own.
+ * switcher, its toast's "Back to" -- moves the address to the workspace
+ * switched to, on the same tab, with a PUSH, so Back returns to the previous
+ * workspace's page (owner's decision 4); "Back to default" leaves for the
+ * list. The shell remounts a page on a switch, so the switch is read off the
+ * note the switcher leaves (`tenantSwitchSnapshot`) as well as off this
+ * mount's own.
+ *
+ * A REFUSED WORKSPACE (the reader is not a member) is not a switch: App sets
+ * the route to the Workspaces list with one notice, in place, so one Back
+ * leaves (workspaceRoute.ts). This route stands aside for it.
  *
  * An old Config address opens the page with no workspace named: the one in
  * hand, named in the address as soon as a choice names it. A tab click is
  * written in place, as a list's tab is.
  */
-function WorkspacePageRoute({ tenant, tab, onView, go }: { tenant: string | null; tab: WorkspaceTab; onView: (view: string) => void; go: (to: string) => void }) {
+function WorkspacePageRoute({ tenant, tab, onView, go }: { tenant: string | null; tab: WorkspaceTab; onView: (view: string, opts?: { push?: boolean }) => void; go: (to: string) => void }) {
   const chosen = useSyncExternalStore(subscribeTenant, chosenTenant, chosenTenant)
   const seen = useRef(chosen)
   useEffect(() => {
@@ -2982,20 +3021,18 @@ function WorkspacePageRoute({ tenant, tab, onView, go }: { tenant: string | null
       if (chosen !== null) onView(workspacePageView(chosen, tab))
       return
     }
-    if (chosen === tenant) return
+    if (chosen === tenant || refusedTenantSnapshot() === tenant) return
     const switched = tenantSwitchSnapshot()
     const followSwitch = was !== chosen || (switched !== null && switched.from.id === tenant && switched.to.id === chosen)
     if (followSwitch && chosen !== null) {
       clearTenantSwitch()
-      onView(workspacePageView(chosen, tab))
+      onView(workspacePageView(chosen, tab), { push: true })
       return
     }
     // "Back to default" names none: the page leaves for the list, which needs no workspace.
     if (followSwitch) {
       go(WORKSPACES_TAB_ADDRESS)
-      return
     }
-    chooseTenant(tenant)
   }, [tenant, chosen, tab, onView, go])
   if (tenant !== null && chosen !== tenant) {
     return (

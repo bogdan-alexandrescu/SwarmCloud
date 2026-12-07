@@ -30,6 +30,7 @@ import {
 } from './types'
 import { workflowNeedItems } from './work/listNeeds'
 import { type NeedKind } from './work/NeedsYou'
+import { linkPath } from './paths'
 import { readParam } from './routeParams'
 
 /** The three buckets every workflow is in exactly one of: what polls, and what runs to now. */
@@ -169,17 +170,17 @@ function appendFilters(p: URLSearchParams, q: WorkflowQuery): void {
   if (q.sort !== 'state') p.set('sort', q.sort)
 }
 
-/** The list's path with its filters: the back link's `href`. */
+/** The list's path with its filters: the back link's `href`, naming the link workspace (paths.ts `linkPath`). */
 export function listHref(q: WorkflowQuery): string {
   const f = filterQueryString(q)
-  return f === '' ? '/workflows' : `/workflows?${f}`
+  return linkPath(f === '' ? '/workflows' : `/workflows?${f}`)
 }
 
 /** One workflow's path, carrying the list's filters so its back link can return. */
 export function workflowHref(id: string, q: WorkflowQuery, tab: WorkflowView = 'graph'): string {
   const f = filterQueryString(q)
   const base = `/workflows/${encodeURIComponent(id)}${tab === 'graph' ? '' : `/${tab}`}`
-  return f === '' ? base : `${base}?${f}`
+  return linkPath(f === '' ? base : `${base}?${f}`)
 }
 
 /** The back link's words: `Workflows · Failed · owner: priya`. */

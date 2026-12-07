@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { USE_FIXTURES, loadLiveSession, mintLiveTicket, openLiveChannel, type LiveChannel } from './api'
 import { route } from './fetch'
-import { addressToPath } from './paths'
+import { addressToPath, withQuery } from './paths'
 import { StartupBar } from './StartupProgress'
 import type { LiveAgentRef } from './Theater'
 import { stepState, type Task, type TaskState, type Workflow } from './types'
@@ -193,7 +193,8 @@ export function browserTabPath(taskId: string): string {
 export function theaterPath(taskId: string, workflowId: string | null): string {
   const q = new URLSearchParams({ theater: '1' })
   if (workflowId !== null) q.set('wf', workflowId)
-  return `${browserTabPath(taskId)}?${q.toString()}`
+  // Added to the tab's path, whose query may already name its workspace (issue 521).
+  return withQuery(browserTabPath(taskId), q.toString())
 }
 
 /**

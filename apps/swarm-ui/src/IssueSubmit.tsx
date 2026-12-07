@@ -3,6 +3,7 @@ import { createRun, loadCapacity, loadIssuePreview, loadRuns } from './api'
 import { WorkspaceRefusalBanner, workspaceRefusal } from './WorkspaceRefusal'
 import { chosenTenant, subscribeTenant, type ApiError } from './fetch'
 import { useWorkspaceName } from './workspaceName'
+import { linkPath } from './paths'
 import { OWN_WORKSPACE_LABEL } from './Spine'
 import { Button, NamedMark, Tag, WarnMark } from './components'
 import { InfoTip } from './InfoTip'
@@ -657,7 +658,7 @@ function OpenRunsNote({ state, go }: { state: OpenRuns; go: (to: string) => void
       {state.runs.map((r, i) => (
         <Fragment key={r.id}>
           {i > 0 && ', '}
-          <a href={`/runs/${encodeURIComponent(r.id)}`} title={r.id} onClick={(e) => {
+          <a href={linkPath(`/runs/${encodeURIComponent(r.id)}`)} title={r.id} onClick={(e) => {
             if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
             e.preventDefault()
             go(runAddress(r.id))
