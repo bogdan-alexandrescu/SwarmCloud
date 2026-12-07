@@ -332,6 +332,27 @@ def test_the_overview_pointer_names_the_page_the_way_the_overview_names_it(tmp_p
         [(name, community["id"])]
 
 
+def test_the_pack_names_communities_as_the_overview_writer_does():
+    """`retrieve.community_names` and the writer's own, on namesakes the next
+    directory tells apart, namesakes it cannot, the root and malformed rows."""
+    rows = [
+        {"id": "c1", "label": "src", "files": ["src/a/x.py", "src/a/y.py", "src/b/z.py"]},
+        {"id": "c2", "label": "src", "files": ["src/b/x.py", "src/b/y.py"]},
+        {"id": "c10", "label": "src", "files": ["src/b/q.py", "src/b/r.py"]},
+        {"id": "c3", "label": "lib", "files": ["lib/one.py"]},
+        {"id": "c4", "label": "lib", "files": ["lib/two.py", 7, ""]},
+        {"id": "c5", "label": ".", "files": ["top.py", "pkg/m.py", "pkg/n.py"]},
+        {"id": "c6", "label": None, "files": ["other.py"]},
+        {"id": "c7", "label": "solo", "files": "not a list"},
+        {"id": "", "label": "lib", "files": ["lib/three.py"]},
+        {"label": "lib", "files": ["lib/four.py"]},
+    ]
+    # The names the writer's pages are rendered with: its rows as `render` reads them.
+    writer = gf.load_tool("repo_index_overview")._Facts({"communities": rows}, {}, {}, {}).names
+    assert retrieve.community_names(rows) == writer
+    assert writer["c2"] != writer["c10"] and writer["c3"] != writer["c4"]
+
+
 # --- PAGED_BY --------------------------------------------------------------------------------
 
 def test_paged_by_for_doc_names_docs_for_only_when_the_pointers_came_from_the_layer():
