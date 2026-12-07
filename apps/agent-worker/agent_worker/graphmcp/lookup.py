@@ -171,6 +171,7 @@ FRAME = ("Repository text from {where} at `{sha}`, as its authors wrote it: a de
 #: would leave the rest of a key the pattern did not reach.
 WITHHELD = "line {number} withheld: credential-shaped"
 ROW_WITHHELD = "row withheld: credential-shaped"
+HEADING_WITHHELD = "(credential-shaped text withheld)"
 #: Zero sections is UNKNOWN, never "undocumented" (the design's "Zero results
 #: are unknown").
 DOCS_UNKNOWN = ("UNKNOWN: no section names `{target}` at `{sha}`; a doc may describe it in "
@@ -675,6 +676,12 @@ def _withheld(texts: list[str]) -> set[int]:
     return out
 
 
+def _safe(text: str) -> str:
+    """Document text bound for a trailer or a note: a piece the redaction rules
+    match is replaced whole, never printed in part."""
+    return HEADING_WITHHELD if redact(text).count else text
+
+
 def _rows_shown(rows: list[tuple[str, str]]) -> list[str]:
     """(location, rest) rows as printed lines: escaped, and a row the
     redaction rules match replaced whole after its location."""
@@ -821,7 +828,7 @@ def _ambiguous_note(rows: list[dict]) -> list[str]:
         return []
     shown = names[:DOC_LIST_MAX]
     more = f" and {len(names) - len(shown)} more" if len(names) > len(shown) else ""
-    return [f"not linked: {', '.join(f'`{n}`' for n in shown)}{more} "
+    return [f"not linked: {', '.join(f'`{_safe(n)}`' for n in shown)}{more} "
             "(each matches several symbols)"]
 
 
@@ -1082,7 +1089,7 @@ def _doc_section(graph: Graph, args: argparse.Namespace, argv: list[str], write:
         if moved is None:
             for line in top:
                 write(line + "\n")
-            note(visible(f"unknown: the section {row.get('id')} is gone from this file since "
+            note(visible(f"unknown: the section {_safe(str(row.get('id')))} is gone from this file since "
                          f"the index (`{_sha(block)}`) saw it at lines {first}-{last}; "
                          "nothing printed  STALE (changed since the index)") + "\n")
             return EXIT_UNKNOWN
@@ -1109,7 +1116,7 @@ def _doc_section(graph: Graph, args: argparse.Namespace, argv: list[str], write:
         if spans:
             piece = f"lines {_ranges(spans)}"
             if inner and not args.subtree:
-                names = [_title(r).rsplit(" > ", 1)[-1] for r in inner[:DOC_LIST_MAX]]
+                names = [_safe(_title(r).rsplit(" > ", 1)[-1]) for r in inner[:DOC_LIST_MAX]]
                 more = f", and {len(inner) - len(names)} more" if len(inner) > len(names) else ""
                 piece += (f" ({len(inner)} subsection{'s' if len(inner) != 1 else ''}: "
                           f"{', '.join(names)}{more}; --subtree prints them)")
@@ -1140,11 +1147,22 @@ def _doc_section(graph: Graph, args: argparse.Namespace, argv: list[str], write:
     shown = min(args.limit, len(body))
     while shown > 1 and _size(top + body[:shown] + trailers(shown)) > DOC_CAP:
         shown -= 1
-    for line in top + body[:shown]:
+    page = body[:shown]
+    if shown == 1 and _size(top + page + trailers(1)) > DOC_CAP:
+        page = [_clip_line(page[0], DOC_CAP - _size(top + trailers(1)) - 1)]
+    for line in top + page:
         write(line + "\n")
     for line in trailers(shown):
         note(line + "\n")
     return EXIT_OK
+
+
+def _clip_line(line: str, room: int) -> str:
+    """`line` cut to at most `room` bytes, ending in a note of what was cut."""
+    keep = max(room - 64, 0)
+    kept = line.encode("utf-8")[:keep].decode("utf-8", "ignore")
+    more = len(line) - len(kept)
+    return f"{kept} … {more} more characters; line clipped"[:max(room, 0)]
 
 
 def _strip_flag(argv: list[str], flag: str) -> list[str]:

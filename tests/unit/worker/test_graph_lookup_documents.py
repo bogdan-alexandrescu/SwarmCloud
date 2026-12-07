@@ -142,6 +142,10 @@ def built(tmp_path_factory) -> dict:
     # The secret is built at run time, never written down as one literal.
     secret = "ghp_" + secrets.token_hex(18)
     files = dict(FILES)
+    files["docs/parent.md"] = (f"# Parent\n\nIntro.\n\n## token {secret}\n\nBody.\n\n"
+                               "## Clean child\n\nMore.\n")
+    files["docs/wide.md"] = ("# Wide\n\n" + "A" * 4200 + "\n\n## Huge\n\n"
+                             + "B" * 200000 + "\nafter\n")
     files["docs/secret.md"] = (f"# Secret\n\nSet it up first.\n\ntoken: {secret}\n"
                                "The line after the token.\n")
     repo = fx.build_repo(root / "repo", files)
@@ -417,6 +421,37 @@ def test_a_credential_shaped_line_is_withheld_whole(staged, built):
     for argv in (("doc-search", "secret"), ("docs-for",), ("doc-links", "docs/secret.md")):
         out, _code = _run(staged, *argv)
         assert built["secret"] not in out
+
+
+def test_trailers_never_print_a_credential_shaped_heading(staged, built):
+    head, notes, code = _apart(staged, "section", "docs/parent.md", "Parent")
+    assert code == lookup.EXIT_OK
+    text = "\n".join(head + notes)
+    assert built["secret"] not in text and built["secret"][4:20] not in text
+    assert "2 subsections" in notes[0] and "Clean child" in notes[0]
+
+
+def test_the_gone_note_never_prints_a_credential_shaped_id(tmp_path, built):
+    row = next(r for r in _snap(built).markdown("sections", path="docs/parent.md")
+               if built["secret"] in r["id"])
+    work = tmp_path / "checkout"
+    shutil.copytree(built["repo"], work, symlinks=True)
+    (work / "docs" / "parent.md").write_text("# Parent\n\nIntro.\n\nBody.\n")
+    delivery = _deliver(tmp_path, built["snapshot"], work)
+    text, code = _run(delivery, "section", f"docs/parent.md#{row['id'].split('#', 1)[1]}")
+    assert code == lookup.EXIT_UNKNOWN
+    assert "is gone from this file" in text
+    assert built["secret"] not in text and built["secret"][4:20] not in text
+
+
+@pytest.mark.parametrize("heading,start", [("Wide", 3), ("Huge", 7)])
+def test_one_long_line_is_clipped_to_the_cap_on_every_page(staged, heading, start):
+    text, code = _run(staged, "section", "docs/wide.md", heading, "--from-line", str(start))
+    assert code == lookup.EXIT_OK
+    assert len(text.encode()) <= tools.ANSWER_CAP
+    assert "line clipped" in text
+    _rows, texts = _all_pages(staged, "section", "docs/wide.md", heading)
+    assert all(len(t.encode()) <= tools.ANSWER_CAP for t in texts)
 
 
 @pytest.mark.parametrize("path", ["../outside.md", "/etc/passwd.md", "docs/../../x.md",
