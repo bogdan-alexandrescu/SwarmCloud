@@ -689,7 +689,7 @@ export function addressToPathIn(address: string, tenantId: string): string {
 /**
  * A path's first segment, as `addressToPath` writes it, to the section and a
  * tab of it that workspaceAddress.ts's table classifies. Every tab of each of
- * these sections is classified alike (workspace.links.test.ts holds it), so
+ * these sections is classified alike, so
  * one tab answers for the head. A head not listed names no workspace.
  */
 const PATH_SECTIONS: Readonly<Record<string, readonly [string, string]>> = {
