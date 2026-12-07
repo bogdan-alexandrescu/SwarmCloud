@@ -132,6 +132,8 @@ export function useWorkspaceAddress<R extends WorkspaceRouted>({ at, setAt, atNo
   // like `beginScreenReads`, so it has run before any screen's effect reads.
   useLayoutEffect(() => {
     setLinkWorkspace(linkTo)
+    // An unmounted App draws no links: a screen drawn alone after it writes bare hrefs again.
+    return () => setLinkWorkspace(null)
   }, [linkTo])
 
   useLayoutEffect(() => {

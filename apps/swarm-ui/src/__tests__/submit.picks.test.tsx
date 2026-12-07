@@ -29,6 +29,7 @@ import SUBMIT_CSS from '../styles/submit.css?raw'
 import COMPONENTS_CSS from '../styles/components.css?raw'
 import STYLES from '../styles.css?raw'
 import { flatRules, gate } from './cssgate'
+import { withWorkspace } from '../workspaceAddress'
 
 const WAIT = { timeout: 4000 }
 // What is drawn on the surface: an (i)'s hidden sentence is not (issue 439).
@@ -77,7 +78,8 @@ describe('/submit is a page of its own in the frame', () => {
       // 2026-10-02: no breadcrumb on a section page). It is on every form.
       expect(document.querySelector('.ctl-crumb'), `${path} draws a breadcrumb row`).toBeNull()
       const back = document.querySelector<HTMLAnchorElement>('.sk-spine a.sk-cta')
-      expect(back?.getAttribute('href'), `${path} has no way back to the chooser`).toBe('/submit')
+      // It names the workspace in hand (issue 521): the chooser's path, without it.
+      expect(withWorkspace(back?.getAttribute('href') ?? '', null), `${path} has no way back to the chooser`).toBe('/submit')
       fireEvent.click(back!)
       await waitFor(() => expect(window.location.pathname).toBe('/submit'))
       unmount()
