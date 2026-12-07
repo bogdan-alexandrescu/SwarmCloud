@@ -929,15 +929,20 @@ ARG GKE_PLUGIN_SHA256=3a1da42673e0df59b86958c817d2369ef89d5b435767d1fea85e453707
 # kubectl's skew policy allows; it needs a 1.36 or newer control plane
 # (docs/versions.md). Still unfixed in every kubectl release and accepted in
 # .trivyignore.yaml: x/net CVE-2026-78669 (0.60.0) and CVE-2026-78661
-# (0.62.0), x/text CVE-2026-56851 (0.41.0) and Go CVE-2026-97054 (1.26.11).
+# (0.62.0) and x/text CVE-2026-56851 (0.41.0).
+# Moved to 1.37.3 on 2026-12-06: the newest release (stable.txt and
+# stable-1.37.txt), built on go1.26.11, which fixes Go CVE-2026-97054 (fixed in
+# 1.26.11); it still links x/net v0.57.0 and x/text v0.40.0 (read from the
+# binary's build info after its checksum matched, 2026-12-06).
 # The static binary from dl.k8s.io rather than Google's `kubectl` .deb, which
 # is 141 MB of several bundled versions. Checksum:
-# https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl.sha256.
+# https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl.sha256.
 # Google's newest gcloud, 594.0.0, ships gcloud-crc32c on go1.27.2 and
 # gke-gcloud-auth-plugin on go1.27.3 (each .deb's SHA256 matched the index,
-# 2026-11-20), so CVE-2026-97054 is accepted for them too.
-ARG KUBECTL_VERSION=1.37.2
-ARG KUBECTL_SHA256=c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4
+# 2026-11-20), so CVE-2026-97054 is accepted for them too. The newest on
+# 2026-12-06, 594.0.1, still ships both on the same Go (go1.27.2, go1.27.3).
+ARG KUBECTL_VERSION=1.37.3
+ARG KUBECTL_SHA256=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c
 # dpkg runs with /usr/sbin on PATH because it refuses to start without
 # ldconfig and start-stop-daemon, which live there and which the runtime PATH
 # deliberately omits; /usr/local/bin is there for the postinst's python3.
@@ -1028,12 +1033,14 @@ RUN --mount=type=bind,source=build/tool-mirror,target=/tmp/tool-mirror \
 # same minor reads and writes the same state and lock files. Checksum:
 # https://releases.hashicorp.com/terraform/1.17.1/terraform_1.17.1_SHA256SUMS.
 # Not moved on 2026-11-20 for CVE-2026-97054 (net/http MaxBytesReader, fixed in
-# Go 1.26.11 / 1.27.4): the newest, 1.17.2 (checkpoint-api.hashicorp.com),
-# is still go1.26.10, read with `go version -m` after its SHA256SUMS matched,
-# so the id is accepted for this binary in .trivyignore.yaml until a fixed
-# build ships.
-ARG TERRAFORM_VERSION=1.17.1
-ARG TERRAFORM_SHA256=4638628058e71a55212b1c563712eac03b902128f40740f3dc8174df12135061
+# Go 1.26.11 / 1.27.4): the newest then, 1.17.2, was still go1.26.10.
+# Moved to 1.17.3 on 2026-12-06: the newest (checkpoint-api.hashicorp.com),
+# built on go1.26.11 with golang.org/x/net v0.62.0, read from the binary's
+# build info after its SHA256SUMS matched; it fixes CVE-2026-97054 here, and
+# `trivy rootfs --severity HIGH,CRITICAL --ignore-unfixed` finds nothing in it.
+# Checksum: https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS.
+ARG TERRAFORM_VERSION=1.17.3
+ARG TERRAFORM_SHA256=c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
 # INSTALL_TOFU and INSTALL_TFLINT are each OFF by default because no published
 # release of tofu, and none of tflint, passes the promote gate, and the gate
 # refuses the whole image, not just the tool. Re-scanned on 2026-10-09 with
@@ -1131,13 +1138,17 @@ RUN --mount=type=bind,source=build/tool-mirror,target=/tmp/tool-mirror \
 # .github/workflows. Checksum from
 # https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_checksums.txt
 # (trivy_0.76.2_Linux-64bit.tar.gz), recomputed over the downloaded file.
-# trivy 0.76.2 is still the newest on 2026-11-20 and is go1.27.3, so
-# CVE-2026-97054 (fixed in Go 1.27.4) is accepted for this binary in
-# .trivyignore.yaml until a fixed build ships.
+# trivy 0.76.2 was still the newest on 2026-11-20 and is go1.27.3, so
+# CVE-2026-97054 (fixed in Go 1.27.4) was accepted for it.
+# Moved to 0.77.0 on 2026-12-06: the newest release (GitHub's latest), built
+# on go1.27.4 with golang.org/x/net v0.62.0, read from the binary's build info
+# after the checksum from trivy_0.77.0_checksums.txt matched; it fixes
+# CVE-2026-97054 here, and `trivy rootfs --severity HIGH,CRITICAL
+# --ignore-unfixed` finds nothing in it.
 ARG SHELLCHECK_VERSION=0.11.0
 ARG SHELLCHECK_SHA256=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
-ARG TRIVY_VERSION=0.76.2
-ARG TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 RUN --mount=type=bind,source=build/tool-mirror,target=/tmp/tool-mirror \
     mkdir -p /tmp/toolbox \
  && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o /tmp/toolbox/shellcheck.tar.gz \

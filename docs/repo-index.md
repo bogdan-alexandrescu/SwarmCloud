@@ -27,6 +27,8 @@ request (A) of §6.3 rather than adding a request.
 How agents come to learn a repository, graphify evaluated and a staged plan:
 [design/repository-knowledge.md](design/repository-knowledge.md).
 
+**Related 2026-12-06 (design, nothing built):** a layer of Markdown sections, their edges to files, symbols and other sections, and an overview of each repository, all built in the index job without a language model, are designed in [design/document-layer.md](design/document-layer.md).
+
 **Related 2026-10-09 to 2026-10-11:** a step whose commit was already
 known cloned it from a one-commit bundle under
 `tenants/<tenant>/bundles/<repo_id>/`, keyed by the same `repo_id` as this
