@@ -65,7 +65,8 @@ def dirty(*paths: str) -> Observation:
 
 def test_both_tools_are_listed_and_served():
     assert tools.TOOL_NAMES[-2:] == ("call_graph", "index")
-    assert set(tools.HANDLERS) == {*tools.TOOL_NAMES, tools.SLICE_TOOL["name"]}
+    # `lookup` serves the terse shape's shell command, never a listed tool.
+    assert set(tools.HANDLERS) == {*tools.TOOL_NAMES, tools.SLICE_TOOL["name"], "lookup"}
     schema = {t["name"]: t["inputSchema"] for t in tools.TOOLS}
     assert schema["call_graph"]["required"] == ["symbol"]
     assert schema["call_graph"]["properties"]["direction"]["enum"] == ["callers", "callees",
