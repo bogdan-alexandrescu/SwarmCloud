@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import unicodedata
@@ -260,19 +261,20 @@ def test_the_overview_pointer_appears_only_when_an_overview_is_stored(built, tmp
     assert community is not None
     label = community["label"]
     map_only, map_blobs = with_overview(built["manifest"], built["blobs"],
-                                        {"*": ["# Map", "src/pkg: 3 files"]})
+                                        {"*": ["MAPLINE_ZEBRA", "src/pkg: 3 files"]})
     text, pack = pack_of(built["repo"], map_only, map_blobs, tmp_path / "b")
     header = text.split("## Never cut", 1)[0]
     assert "Overview: `swarm-lookup overview` (map, about 1,500 tokens)\n" in header
     assert [r["shown"] for r in pack["rows"] if r["kind"] == "overview"] == [True]
 
     paged, paged_blobs = with_overview(built["manifest"], built["blobs"],
-                                       {"*": ["# Map"], str(community["id"]): ["# Page"]})
+                                       {"*": ["MAPLINE_ZEBRA"],
+                                        str(community["id"]): ["PAGELINE_OKAPI"]})
     text, _pack = pack_of(built["repo"], paged, paged_blobs, tmp_path / "c")
     assert (f"Overview: `swarm-lookup overview` (map, about 1,500 tokens); your files are "
             f"in `{label}` (`swarm-lookup overview {label}`)\n") in text
     # A pointer, never the map itself.
-    assert "# Map" not in text and "# Page" not in text
+    assert "MAPLINE_ZEBRA" not in text and "PAGELINE_OKAPI" not in text
 
 
 # --- PAGED_BY --------------------------------------------------------------------------------
@@ -358,9 +360,13 @@ def test_hostile_headings_and_paths_cannot_forge_framing(built, tmp_path):
     before, _before = pack_of(built["repo"], older, older_blobs, tmp_path / "b")
     evil = [r for r in _pointers(pack) if r["path"] == EVIL]
     assert evil, "the hostile doc links the seed"
-    # Every heading of the pack is one the pack writes itself.
-    assert [line for line in text.splitlines() if line.startswith("#")] == \
-        [line for line in before.splitlines() if line.startswith("#")]
+    # Every heading of the pack is one the pack writes itself (the ranked
+    # heading's counts aside: the pointers are rows).
+    def headings(pack_text: str) -> list[str]:
+        return [re.sub(r"\(\d+ of \d+ rows\)", "(n of n rows)", line)
+                for line in pack_text.splitlines() if line.startswith("#")]
+
+    assert headings(text) == headings(before)
     # No control, format or separator character but the line ends.
     assert not [c for c in text if c != "\n"
                 and unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")]
