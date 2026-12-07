@@ -29,8 +29,7 @@ import { HELP_ROUTE } from '../help'
 import { addressToPath, pathToAddress } from '../paths'
 import { PANEL_PAGES, SkyShell, hrefOf, voicePagesFor } from '../Spine'
 import { screenLoaded } from './screenLoaded'
-import { withoutWorkspace } from '../workspaceAddress'
-import { withWorkspace } from '../workspaceAddress'
+import { withWorkspace, withoutWorkspace } from '../workspaceAddress'
 
 /**
  * The props App hands the agent list, captured. The list itself is not what
