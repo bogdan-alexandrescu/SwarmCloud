@@ -824,12 +824,12 @@ def test_the_layer_holds_pointers_and_leads_never_text(shards):
 
 def test_a_second_build_over_an_unchanged_tree_carries_every_shard(shards, tmp_path):
     store = shards.LocalStore(str(tmp_path))
-    first = _md_write(shards, store, "one", MD_TREE)
-    second = _md_write(shards, store, "two", MD_TREE, base_commit="one")
-    assert "markdown_shards_rewritten" not in first  # no base, nothing to count against
-    assert second["blobs_written"] == 0, second
-    assert second["markdown_shards_rewritten"] == 0
-    assert second["markdown_shards_carried"] == sum(
+    one_report = _md_write(shards, store, "one", MD_TREE)
+    two_report = _md_write(shards, store, "two", MD_TREE, base_commit="one")
+    assert "markdown_shards_rewritten" not in one_report  # no base, nothing to count against
+    assert two_report["blobs_written"] == 0, two_report
+    assert two_report["markdown_shards_rewritten"] == 0
+    assert two_report["markdown_shards_carried"] == sum(
         len(keys) for keys in _md_manifest(store, "two")["markdown_shards"].values())
     assert _md_manifest(store, "two")["markdown"]["rebuilt"] == "incremental"
     assert _md_manifest(store, "two")["markdown"]["stability"] == 1.0
@@ -867,7 +867,7 @@ def test_changing_one_document_replaces_only_its_rows(shards, tmp_path):
     store = shards.LocalStore(str(tmp_path))
     _md_write(shards, store, "one", MD_TREE)
     tree = {**MD_TREE, "docs/other.md": b"# Other\n\nNow it names `src/alpha_module.py`.\n"}
-    report = _md_write(shards, store, "two", tree, base_commit="one")
+    changed_report = _md_write(shards, store, "two", tree, base_commit="one")
     before, after = _rows_by_shard(shards, store, "one"), _rows_by_shard(shards, store, "two")
     manifest_one, manifest_two = _md_manifest(store, "one"), _md_manifest(store, "two")
     rewritten = 0
@@ -881,7 +881,7 @@ def test_changing_one_document_replaces_only_its_rows(shards, tmp_path):
             manifest_two["markdown_shards"][layer][key]["blob"]
         assert same or touched, (layer, key)
         rewritten += not same
-    assert report["markdown_shards_rewritten"] == rewritten > 0
+    assert changed_report["markdown_shards_rewritten"] == rewritten > 0
     new = [r for rows in after.values() for r in rows if _of(r, "docs/other.md")]
     assert any(r.get("to") == "src/alpha_module.py" for r in new)
     assert not any(r.get("to") == "src/beta_module.py" and _of(r, "docs/other.md")
@@ -1032,8 +1032,8 @@ def test_over_the_ceiling_the_markdown_groups_go_first_in_the_designs_order(shar
 def test_one_shard_over_its_cap_keeps_its_first_rows_and_says_so(shards, monkeypatch):
     markdown = _md_rows(shards, MD_TREE)
     docs = [r for r in markdown["rows"]["sections"] if r["path"].startswith("docs/")]
-    first = len(shards.canonical(_sorted(shards, "sections", docs)[0])) + 1
-    monkeypatch.setattr(shards, "MAX_MARKDOWN_SHARD_BYTES", first)
+    shard_cap = len(shards.canonical(_sorted(shards, "sections", docs)[0])) + 1
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_SHARD_BYTES", shard_cap)
     _key, raw, blobs = shards.build(_md_graph("one", MD_TREE), tenant_id=TENANT,
                                     repo_id=REPO_ID, markdown=markdown)
     manifest = json.loads(raw)
@@ -1104,6 +1104,6 @@ def test_the_cli_builds_on_the_bases_markdown(shards, tmp_path):
         return json.loads((store / shards_manifest_key(commit)).read_text())
 
     run("one", MD_TREE)
-    second = run("two", MD_TREE, "--base-commit", _sha("one"))
-    assert second["markdown"]["rebuilt"] == "incremental"
-    assert second["markdown_shards"] == run("one", MD_TREE)["markdown_shards"]
+    carried = run("two", MD_TREE, "--base-commit", _sha("one"))
+    assert carried["markdown"]["rebuilt"] == "incremental"
+    assert carried["markdown_shards"] == run("one", MD_TREE)["markdown_shards"]
