@@ -785,9 +785,12 @@ def test_the_extractors_rows_are_stored_and_read_back_identical(shards, tmp_path
     manifest = _md_manifest(store, "one")
     assert manifest["markdown"]["available"] is True
     assert manifest["markdown"]["version"] == shards.MARKDOWN_VERSION
+    overview = _md_read(shards, store, "one", "overview")
+    assert overview, "the overview lane's map is stored beside the layer"
     assert manifest["markdown"]["counts"] == {"sections": len(rows["sections"]),
                                               "doc_edges": len(rows["edges"]),
-                                              "doc_out": len(rows["edges"])}
+                                              "doc_out": len(rows["edges"]),
+                                              "overview": len(overview)}
     # Sections by the doc's directory, edges by the target's and by the source's.
     assert set(manifest["markdown_shards"]["sections"]) == {".", "docs"}
     assert set(manifest["markdown_shards"]["doc_edges"]) == {
@@ -1007,7 +1010,14 @@ def test_over_the_ceiling_the_markdown_groups_go_first_in_the_designs_order(shar
         return json.loads(raw), sum(len(b) for b in blobs.values())
 
     _, without_heuristic = stored(_heuristic_free(markdown, shards))
+    full, _ = stored(markdown)
+    # The overview is kept under every drop (document-layer.md, "Where it
+    # lives"): the floor is the graph, the context and the overview's blobs.
+    overview_bytes = sum(entry["bytes"]
+                         for entry in full["markdown_shards"]["overview"].values())
+    assert overview_bytes > 0
     _, without_markdown = stored(None)
+    without_markdown += overview_bytes
     manifest, total = stored(markdown, max_commit_bytes=without_heuristic)
     assert total <= without_heuristic
     assert "markdown:heuristic" in manifest["truncated"]
@@ -1019,8 +1029,9 @@ def test_over_the_ceiling_the_markdown_groups_go_first_in_the_designs_order(shar
     manifest, total = stored(markdown, max_commit_bytes=without_markdown)
     assert {"markdown:heuristic", "markdown:edges", "markdown:sections"} <= \
         set(manifest["truncated"])
-    assert manifest["markdown_shards"] == {}
-    assert manifest["markdown"]["counts"] == {}
+    assert set(manifest["markdown_shards"]) == {"overview"}
+    assert manifest["markdown_shards"]["overview"] == full["markdown_shards"]["overview"]
+    assert set(manifest["markdown"]["counts"]) == {"overview"}
     assert not [t for t in manifest["truncated"] if t.startswith("context:")]
     assert "history" in manifest["context_shards"]
     # Below that, the context goes next, and cannot_push never.
@@ -1062,7 +1073,8 @@ def test_the_layer_over_its_byte_cap_drops_heuristic_edges_first(shards, monkeyp
     manifest = json.loads(raw)
     assert manifest["markdown"]["truncated"] == [
         "markdown:edges", "markdown:heuristic", "markdown:sections"]
-    assert manifest["markdown_shards"] == {}
+    # The overview is bounded on its own and kept: it is not in the layer cap.
+    assert set(manifest["markdown_shards"]) == {"overview"}
 
 
 def test_the_cli_mines_the_markdown_of_the_clone(shards, tmp_path):
@@ -1107,3 +1119,167 @@ def test_the_cli_builds_on_the_bases_markdown(shards, tmp_path):
     carried = run("two", MD_TREE, "--base-commit", _sha("one"))
     assert carried["markdown"]["rebuilt"] == "incremental"
     assert carried["markdown_shards"] == run("one", MD_TREE)["markdown_shards"]
+
+
+# --------------------------------------------------------------------------
+# the overview (docs/design/document-layer.md, "The overview", lane
+# "Overview"): `repo_index_overview.render`, called once by `build`, stored
+# as the `overview` layer of `markdown_shards`, a map under `*` and a page per
+# community under its id.
+# --------------------------------------------------------------------------
+
+OVERVIEW = TOOL_DIR / "repo_index_overview.py"
+
+
+def _md_graph_with_communities(commit: str, tree: dict[str, bytes]) -> dict:
+    graph = _md_graph(commit, tree)
+    graph["communities"] = [{"id": "c0001", "label": "src",
+                             "files": ["src/alpha_module.py", "src/beta_module.py"],
+                             "size": 2, "symbols": 2, "cohesion": 1.0}]
+    return graph
+
+
+def test_build_calls_the_overview_once_and_stores_its_rows_by_page(shards, monkeypatch):
+    overview = _load("repo_index_overview", OVERVIEW)
+    calls: list[dict] = []
+
+    def render(**kwargs: Any) -> dict:
+        calls.append(kwargs)
+        return overview.render(**kwargs)
+
+    monkeypatch.setattr(shards, "_overview_module", lambda: type(
+        "Overview", (), {"render": staticmethod(render)}))
+    document = _md_graph_with_communities("one", MD_TREE)
+    markdown = _md_rows(shards, MD_TREE)
+    _key, raw, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
+                                    context=_context(), markdown=markdown)
+    assert len(calls) == 1
+    # It reads rows only: the graph, the context layers, the document's
+    # sections and the markdown rows; the repository is named by its id.
+    assert set(calls[0]) == {"repo", "graph", "index", "context", "markdown"}
+    assert calls[0]["repo"] == REPO_ID
+    assert calls[0]["markdown"] == markdown["rows"]
+    expected = overview.render(**calls[0])
+    manifest = json.loads(raw)
+    table = manifest["markdown_shards"]["overview"]
+    assert set(table) == {"*", "c0001"}
+    stored = []
+    for key, entry in table.items():
+        rows = shards.decode_shard(blobs[entry["blob"].split(":", 1)[1]])
+        assert {row["page"] for row in rows} == {key}
+        assert [row["line"] for row in rows] == list(range(1, len(rows) + 1))
+        stored.extend(rows)
+    assert _sorted(shards, "overview", stored) == _sorted(shards, "overview", expected["rows"])
+    assert manifest["markdown"]["counts"]["overview"] == len(expected["rows"])
+
+
+def test_the_overview_reads_back_through_read_markdown(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    shards.write_graph(_md_graph_with_communities("one", MD_TREE), store, tenant_id=TENANT,
+                       repo_id=REPO_ID, markdown=_md_rows(shards, MD_TREE))
+    rows = _md_read(shards, store, "one", "overview")
+    pages = {row["page"] for row in rows}
+    assert pages == {"*", "c0001"}
+    first = [row["text"] for row in _sorted(shards, "overview", rows) if row["page"] == "*"]
+    assert first[0].startswith(f"# Overview of `{REPO_ID}`: ")
+
+
+def test_the_overview_has_its_order(shards):
+    order = shards._ORDER["overview"]
+    rows = [{"page": "c0002", "line": 1, "text": "b"}, {"page": "*", "line": 10, "text": "a"},
+            {"page": "*", "line": 2, "text": "c"}]
+    assert sorted(rows, key=order) == [rows[2], rows[1], rows[0]]
+
+
+def test_an_unchanged_tree_carries_the_overviews_blobs(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    for commit, base in (("one", None), ("two", "one")):
+        markdown = _md_rows(shards, MD_TREE, None if base is None else shards.base_markdown(
+            store, tenant_id=TENANT, repo_id=REPO_ID, base_commit=_sha(base)))
+        report = shards.write_graph(_md_graph_with_communities(commit, MD_TREE), store,
+                                    tenant_id=TENANT, repo_id=REPO_ID, markdown=markdown,
+                                    base_commit=None if base is None else _sha(base))
+    assert report["blobs_written"] == 0, report
+    assert report["markdown_shards_rewritten"] == 0
+    one, two = _md_manifest(store, "one"), _md_manifest(store, "two")
+    assert set(two["markdown_shards"]["overview"]) == {"*", "c0001"}
+    assert two["markdown_shards"]["overview"] == one["markdown_shards"]["overview"]
+
+
+def test_a_changed_community_rewrites_its_page_and_the_map_only(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    graph = _md_graph_with_communities("one", MD_TREE)
+    graph["communities"].append({"id": "c0002", "label": "docs", "files": ["docs/guide.md"],
+                                 "size": 1, "symbols": 0, "cohesion": 0.0})
+    markdown = _md_rows(shards, MD_TREE)
+    shards.write_graph(graph, store, tenant_id=TENANT, repo_id=REPO_ID, markdown=markdown)
+    changed = copy.deepcopy(graph)
+    changed["commit_sha"] = _sha("two")
+    changed["communities"][1]["files"].append("docs/other.md")
+    changed["communities"][1]["size"] = 2
+    shards.write_graph(changed, store, tenant_id=TENANT, repo_id=REPO_ID, markdown=markdown)
+    one = _md_manifest(store, "one")["markdown_shards"]["overview"]
+    two = _md_manifest(store, "two")["markdown_shards"]["overview"]
+    assert one["c0001"] == two["c0001"]
+    assert one["c0002"] != two["c0002"] and one["*"] != two["*"]
+
+
+def test_without_the_markdown_layer_no_overview_is_stored(shards):
+    _key, raw, _ = shards.build(_md_graph_with_communities("one", MD_TREE), tenant_id=TENANT,
+                                repo_id=REPO_ID, context=_context(), markdown=None)
+    manifest = json.loads(raw)
+    assert manifest["markdown"]["available"] is False
+    assert manifest["markdown_shards"] == {}
+
+
+def test_an_overview_that_cannot_be_rendered_leaves_the_graph_written(shards, monkeypatch):
+    def missing() -> Any:
+        raise OSError("repo_index_overview.py is not installed beside the writer")
+
+    monkeypatch.setattr(shards, "_overview_module", missing)
+    markdown = _md_rows(shards, MD_TREE)
+    _key, raw, _ = shards.build(_md_graph_with_communities("one", MD_TREE), tenant_id=TENANT,
+                                repo_id=REPO_ID, markdown=markdown)
+    manifest = json.loads(raw)
+    assert "overview" not in manifest["markdown_shards"]
+    assert manifest["markdown_shards"]["sections"]
+    assert "markdown:overview" in manifest["markdown"]["truncated"]
+    assert "overview" not in manifest["markdown"]["counts"]
+
+
+def test_the_overviews_own_cuts_are_named_in_the_block(shards, monkeypatch):
+    overview = _load("repo_index_overview", OVERVIEW)
+    monkeypatch.setattr(overview, "MAX_PAGES", 0)
+    monkeypatch.setattr(shards, "_overview_module", lambda: overview)
+    _key, raw, _ = shards.build(_md_graph_with_communities("one", MD_TREE), tenant_id=TENANT,
+                                repo_id=REPO_ID, markdown=_md_rows(shards, MD_TREE))
+    manifest = json.loads(raw)
+    assert set(manifest["markdown_shards"]["overview"]) == {"*"}
+    assert "markdown:overview:pages" in manifest["markdown"]["truncated"]
+    assert manifest["markdown"]["dropped"]["markdown:overview:pages"] == 1
+
+
+def test_the_image_ships_the_overview_beside_the_writer():
+    text = DOCKERFILE.read_text()
+    assert "images/agent-runtime-indexer/repo-index/repo_index_overview.py /opt/repo-index/" \
+        in text
+    assert "chmod 0644" in text and "/opt/repo-index/repo_index_overview.py" in text
+    copy_line = next(line for line in text.splitlines()
+                     if line.startswith("COPY ") and "repo_graph_shards.py" in line)
+    assert "repo-index/repo_index_overview.py" in copy_line
+    chmod_line = next(line for line in text.splitlines()
+                      if "chmod 0644 /opt/repo-index/repo_graph_shards.py" in line)
+    assert "/opt/repo-index/repo_index_overview.py" in chmod_line
+
+
+def test_the_self_test_renders_the_overview(shards, capsys, monkeypatch):
+    calls: list[int] = []
+    real = shards._overview_module
+
+    def counted() -> Any:
+        calls.append(1)
+        return real()
+
+    monkeypatch.setattr(shards, "_overview_module", counted)
+    assert shards.main(["--self-test"]) == 0
+    assert calls
