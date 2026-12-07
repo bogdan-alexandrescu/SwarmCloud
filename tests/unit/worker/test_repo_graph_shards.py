@@ -805,7 +805,9 @@ def test_the_extractors_rows_are_stored_and_read_back_identical(shards, tmp_path
         row for row in _sorted(shards, "sections", rows["sections"])
         if row["path"] == "docs/guide.md"]
     into = _md_read(shards, store, "one", "doc_edges", "src/alpha_module.py")
-    assert into and {edge["to"] for edge in into} == {"src/alpha_module.py"}
+    # The file itself and the symbols in it.
+    assert {edge["to"] for edge in into} == {"src/alpha_module.py",
+                                             "src/alpha_module.py#alpha_entry"}
     assert {edge["from"].split("#")[0] for edge in into} == {"README.md", "docs/guide.md"}
     out = _md_read(shards, store, "one", "doc_out", "src/alpha_module.py")
     assert [(edge["kind"], edge["to"]) for edge in out] == [
