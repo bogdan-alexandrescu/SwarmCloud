@@ -980,6 +980,18 @@ def _atx(texts: list[str]) -> list[tuple[int, int, str]]:
     return out
 
 
+def _subtree_end(row: Mapping[str, Any], last: int) -> int:
+    """The stored last line of the section's subtree, else its own last line."""
+    end = row.get("subtree_end")
+    return end if isinstance(end, int) else last
+
+
+def _line_of(row: Mapping[str, Any]) -> int:
+    """An overview row's stored line, 0 when it has none (sort key)."""
+    line = row.get("line")
+    return line if isinstance(line, int) else 0
+
+
 def _relocate(row: Mapping[str, Any], raw: list[bytes], texts: list[str]
               ) -> tuple[int, int, int] | None:
     """(first, last, subtree end) of the section in the CHANGED file: the same
@@ -988,12 +1000,12 @@ def _relocate(row: Mapping[str, Any], raw: list[bytes], texts: list[str]
     first, last = _span(row)
     length = last - first
     digest = str(row.get("digest") or "")
-    subtree = row.get("subtree_end") if isinstance(row.get("subtree_end"), int) else last
+    subtree = _subtree_end(row, last)
     starts = sorted(range(1, len(raw) - length + 1), key=lambda n: (abs(n - first), n))
     for start in starts:
         if _digest(raw, start, start + length) == digest:
             shift = start - first
-            return start, start + length, int(subtree) + shift
+            return start, start + length, subtree + shift
     heading = row.get("heading")
     level = row.get("level")
     if not isinstance(heading, list) or not heading or not isinstance(level, int) or level < 1:
@@ -1063,7 +1075,7 @@ def _doc_section(graph: Graph, args: argparse.Namespace, argv: list[str], write:
     raw = _raw_lines(data)
     texts = [_text(chunk) for chunk in raw]
     first, last = _span(row)
-    subtree = row.get("subtree_end") if isinstance(row.get("subtree_end"), int) else last
+    subtree = _subtree_end(row, last)
     told: list[str] = []
     if first < 1 or last > len(raw) or _digest(raw, first, last) != row.get("digest"):
         moved = _relocate(row, raw, texts) if first >= 1 else None
@@ -1078,22 +1090,22 @@ def _doc_section(graph: Graph, args: argparse.Namespace, argv: list[str], write:
                             f"changed since: showing the current section at lines "
                             f"{moved[0]}-{moved[1]}  STALE (changed since the index)"))
         first, last, subtree = moved
-    end = max(int(subtree), last) if args.subtree else last
+    end = max(subtree, last) if args.subtree else last
     start = first if args.from_line is None else args.from_line
     if not first <= start <= end:
         raise Usage(f"--from-line {start} is not inside the section's lines {first}-{end}")
     hidden = {first + i for i in _withheld(texts[first - 1:end])}
     body = [visible(f"{path}:{n}  " + (WITHHELD.format(number=n) if n in hidden
                                        else texts[n - 1])) for n in range(start, end + 1)]
-    inner = [r for r in rows if r is not row and last < _span(r)[0] <= int(subtree)]
+    inner = [r for r in rows if r is not row and last < _span(r)[0] <= subtree]
     top += told
 
     def trailers(count: int) -> list[str]:
         printed_to = start + count - 1
         parts: list[str] = []
         spans = [(a, b) for a, b in ((first, start - 1), (printed_to + 1, end)) if a <= b]
-        if not args.subtree and int(subtree) > last:
-            spans.append((last + 1, int(subtree)))
+        if not args.subtree and subtree > last:
+            spans.append((last + 1, subtree))
         if spans:
             piece = f"lines {_ranges(spans)}"
             if inner and not args.subtree:
@@ -1289,7 +1301,7 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
             return EXIT_UNKNOWN
         key = matches[0]
     _head, page, _ = _index(graph, "overview", key=key)
-    page.sort(key=lambda r: r.get("line") if isinstance(r.get("line"), int) else 0)
+    page.sort(key=_line_of)
     rows = [(f"overview/{key}:{r.get('line')}", str(r.get("text") or "")) for r in page]
     empty = (NO_PAGE.format(label=label) if label else
              f"unknown: this snapshot stores no map at `{_sha(block)}`")

@@ -339,7 +339,7 @@ def test_section_prints_one_sections_own_lines_from_the_checkout(staged, built, 
     assert head[1] == lookup.FRAME.format(where=f"`{GUIDE}`", sha=_sha(built))
     assert head[2:] == [f"{GUIDE}:{n}  {_guide_lines(built)[n - 1]}"
                         for n in range(first, last + 1)]
-    assert notes == [f"left out: lines 7-10 (1 subsection: Details; --subtree prints them)",
+    assert notes == ["left out: lines 7-10 (1 subsection: Details; --subtree prints them)",
                      f"cut 0 of {last - first + 1}"]
 
 
@@ -637,7 +637,9 @@ def test_every_command_the_pack_prints_answers(tmp_path, built):
         assert code == lookup.EXIT_OK, (command, out)
     page = next(c for c in commands if c.startswith("swarm-lookup overview "))
     out, _code = _run(delivery, *shlex.split(page)[1:])
-    ident = _snap(built).community_of(STORE)["id"]
+    community = _snap(built).community_of(STORE)
+    assert community is not None
+    ident = community["id"]
     assert out.splitlines()[2].startswith(f"overview/{ident}:1  # Community ")
 
 
