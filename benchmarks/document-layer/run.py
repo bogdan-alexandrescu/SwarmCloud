@@ -492,10 +492,14 @@ def measure_overview(look: Lookup, tree: Path) -> dict:
     tracked = set(must(["git", "-C", str(tree), "ls-files"]).stdout.split("\n"))
     dirs = {"/".join(p.split("/")[:i]) for p in tracked for i in range(1, p.count("/") + 1)}
     missing = [n for n in names if n.rstrip("/") not in tracked and n.rstrip("/") not in dirs]
+    # The names the map itself prints, checked the same way.
+    in_map = [m.group(1) for m in map(_MAP_NAME.match, text.split("\n")) if m]
+    map_missing = [n for n in in_map if n.rstrip("/") not in tracked and n.rstrip("/") not in dirs]
     return {"map_exit": code, "map_bytes": size, "map_tokens": tokens(size),
             "map_within_bar": tokens(size) <= OVERVIEW_TOKENS, "map": text,
             "map_lookups": [e["argv"] for e in map_log],
             "all_exit": code_all, "names": names, "names_not_paths": missing,
+            "map_names": in_map, "map_names_not_paths": map_missing,
             "listing": listing}
 
 
@@ -624,6 +628,10 @@ def main(argv: list[str] | None = None) -> int:
         (HERE / "score-baseline.txt").write_text(
             must([sys.executable, str(HERE / "score.py"), "score", "--answers",
                   str(HERE / "answers-baseline.jsonl")]).stdout, encoding="utf-8")
+        scored = json.loads((HERE / "score-layer.json").read_text(encoding="utf-8"))
+        (HERE / "diagnosis.json").write_text(json.dumps(
+            diagnose(questions, scored, answers, logs, sections, built), indent=2,
+            sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
         print((HERE / "score-layer.txt").read_text(encoding="utf-8").split("\n\n", 1)[-1])
         print(json.dumps({k: built[k] for k in ("extract_seconds", "write_seconds", "read_back")}, indent=2))
         ov = built["overview"]
@@ -634,6 +642,113 @@ def main(argv: list[str] | None = None) -> int:
         if not args.keep:
             shutil.rmtree(scratch, ignore_errors=True)
     return 0
+
+
+_EVIDENCE = re.compile(r"names (it|`[^`]*`) \(([a-z-]+) ([0-9.]+)\)")
+_MAP_NAME = re.compile(r"^overview/\*:\d+  - `([^`]+)` `(c\d+)`")
+
+
+def diagnose(questions: list[dict], scored: dict, answers: list[dict], logs: list[dict],
+             sections: list[dict], built: dict) -> dict:
+    """Why each design question the layer got wrong was wrong, read mechanically
+    from the index's rows and what the lookups printed (no judgement)."""
+    indexed_docs = {str(s.get("path")) for s in sections}
+    starts = {(str(s.get("path")), (s.get("lines") or [0])[0]) for s in sections}
+    by_id = {q["id"]: q for q in questions}
+    ans = {a["id"]: a for a in answers}
+    log = {entry["id"]: entry for entry in logs}
+    out: dict[str, Any] = {"questions": {}}
+    gold_total = gold_indexed = 0
+    for q in questions:
+        for g in q["gold"]:
+            gold_total += 1
+            gold_indexed += (g["path"], g["heading_line"]) in starts
+    out["gold_sections_in_index"] = {"indexed": gold_indexed, "total": gold_total}
+    for row in scored["questions"]:
+        q = by_id[row["id"]]
+        if row["correct"] or q["kind"] == "undocumented":
+            continue
+        gold = [{"path": g["path"], "heading_line": g["heading_line"],
+                 "heading": " > ".join(g["heading"]),
+                 "doc_indexed": g["path"] in indexed_docs,
+                 "section_indexed": (g["path"], g["heading_line"]) in starts,
+                 "evidence": g["evidence"]} for g in q["gold"]]
+        entry: dict[str, Any] = {"kind": q["kind"], "gold": gold}
+        printed = "".join(e["output"] for e in log[q["id"]]["lookups"])
+        if q["kind"] == "explains":
+            entry["printed_rows"] = [f"{r['path']}:{r['lines'][0]}-{r['lines'][1]}  {r['rest'][:160]}"
+                                     for r in rows_of(printed)][:3]
+            entry["cause"] = ("gold document has no section in the index" if not all(g["doc_indexed"] for g in gold)
+                              else "gold section indexed but not in doc-search's first three")
+        elif q["kind"] == "says":
+            entry["asked"] = log[q["id"]].get("asked")
+            entry["section_exit"] = log[q["id"]].get("section_exit")
+            last = [line for line in printed.split("\n") if line.startswith(("unknown", "ambiguous"))]
+            entry["printed_note"] = last[:2]
+            g = gold[0]
+            if entry["asked"] and entry["asked"].get("name") is None:
+                entry["cause"] = "no section name in the question; the doc-search fallback found no row in the document"
+            elif not g["doc_indexed"]:
+                entry["cause"] = "gold document has no section in the index"
+            elif entry["section_exit"] == 4:
+                entry["cause"] = "document indexed; the section name as the question gives it matched no heading"
+            else:
+                entry["cause"] = "printed, but not the gold lines"
+        else:
+            rows = rows_of(printed)
+            gold_pointers = [(g["path"], g["lines"]) for g in q["gold"]]
+            missed = [g for g, gp in zip(gold, q["gold"])
+                      if not any(p["path"] == gp["path"] and p["lines"][0] <= gp["lines"][1]
+                                 and gp["lines"][0] <= p["lines"][1] for p in ans[q["id"]]["pointers"])]
+            false_rows = [r for r in rows if not any(r["path"] == gpath and r["lines"][0] <= gl[1]
+                                                     and gl[0] <= r["lines"][1] for gpath, gl in gold_pointers)]
+            kinds: dict[str, int] = {}
+            for r in false_rows:
+                m = _EVIDENCE.search(r["rest"])
+                key = "unparsed" if not m else (("the subject" if m.group(1) == "it" else "another target")
+                                                + f", {m.group(2)}")
+                kinds[key] = kinds.get(key, 0) + 1
+            entry["docs_for_exit"] = log[q["id"]].get("docs_for_exit")
+            entry["missed"] = missed
+            entry["false_pointers_by_edge"] = dict(sorted(kinds.items()))
+            entry["false_rows"] = [f"{r['path']}:{r['lines'][0]}-{r['lines'][1]}  {r['rest'][:160]}"
+                                   for r in false_rows][:8]
+        out["questions"][q["id"]] = entry
+    names_missed = [g for e in out["questions"].values() if e["kind"] == "names" for g in e["missed"]]
+    out["names_missed_by_cause"] = {
+        "gold document has no section in the index": sum(1 for g in names_missed if not g["doc_indexed"]),
+        "gold document indexed": sum(1 for g in names_missed if g["doc_indexed"]),
+    }
+    totals: dict[str, int] = {}
+    for e in out["questions"].values():
+        for k, v in (e.get("false_pointers_by_edge") or {}).items():
+            totals[k] = totals.get(k, 0) + v
+    out["names_false_pointers_by_edge"] = dict(sorted(totals.items()))
+    causes: dict[str, dict[str, int]] = {}
+    for e in out["questions"].values():
+        if "cause" in e:
+            causes.setdefault(e["kind"], {})
+            causes[e["kind"]][e["cause"]] = causes[e["kind"]].get(e["cause"], 0) + 1
+    out["causes"] = causes
+    ov = built["overview"]
+    map_rows = [line for line in ov["map"].split("\n") if line.startswith("overview/*:")]
+    map_names = [(m.group(1), m.group(2)) for m in map(_MAP_NAME.match, map_rows) if m]
+    listed = {}
+    for line in ov["listing"].split("\n"):
+        if line.startswith("swarm-lookup overview "):
+            cmd, rest = line.split("  ", 1)
+            listed[rest.split()[0]] = " ".join(shlex.split(cmd)[2:])
+    heading = re.search(r"(\d+) communities", ov["map"])
+    out["overview"] = {
+        "map_row_text_bytes": sum(len(r.split("  ", 1)[1].encode("utf-8")) + 1 for r in map_rows),
+        "map_row_text_tokens": tokens(sum(len(r.split("  ", 1)[1].encode("utf-8")) + 1 for r in map_rows)),
+        "communities_in_map_heading": int(heading.group(1)) if heading else None,
+        "pages_listed_by_all": len(listed),
+        "map_names_not_listed_by_all": [f"{n} {c}" for n, c in map_names if c not in listed],
+        "map_and_all_disagree": [f"{c}: map {n!r}, --all {listed[c]!r}" for n, c in map_names
+                                 if c in listed and listed[c] != n],
+    }
+    return out
 
 
 def write_jsonl(path: Path, rows: list[dict]) -> None:
