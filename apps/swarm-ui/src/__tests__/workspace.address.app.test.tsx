@@ -1,0 +1,317 @@
+/**
+ * THE SELECTED WORKSPACE IS PART OF THE ADDRESS (issue 521, step 2; owner's
+ * decisions 2026-11-29), mounting the whole App over a stubbed API:
+ *
+ *   * a scoped page's `?workspace=<id>` wins over the tab's remembered pick:
+ *     its reads carry that X-Swarm-Tenant, the switcher names it, the bar keeps it;
+ *   * an address naming none is rewritten IN PLACE to name the remembered or
+ *     default workspace (no history entry; no pick stored for a default);
+ *   * a switch from the switcher PUSHES, and Back returns to the previous
+ *     workspace's address and reads;
+ *   * a workspace the reader is not in: ONE notice, the default named, in place;
+ *   * Help, Settings › Profile and Admin's platform pages never gain the key;
+ *   * /admin/workspaces/<tenant> views its workspace without storing a pick,
+ *     and a refused one lands on the Workspaces list in place;
+ *   * the Submit form keeps its draft across a switch, which still pushes.
+ *
+ * Stubbed fetch only; no network, no credentials.
+ */
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+type Json = Record<string, unknown>
+
+const HEADER = 'X-Swarm-Tenant'
+const PREF = 'swarm.tenant'
+const DEFAULT = 'u-ana'
+const NOT_FOUND = 'Workspace in this link not found.'
+
+const MINE: Json[] = [
+  { tenant_id: DEFAULT, display_name: 'ana.b@example.com', kind: 'user', via: 'personal', role: { name: 'admin', source: 'personal' } },
+  { tenant_id: 'eng', display_name: 'eng@example.com', kind: 'group', via: 'member', role: { name: 'admin', source: 'override' } },
+  { tenant_id: 'ops', display_name: 'ops@example.com', kind: 'group', via: 'member', role: { name: 'admin', source: 'override' } },
+]
+const NAMES: Record<string, string> = { [DEFAULT]: 'Your workspace', eng: 'Engineering', ops: 'Operations' }
+
+function me(id: string): Json {
+  return {
+    tenant: { tenant_id: id, kind: id === DEFAULT ? 'user' : 'group', display_name: NAMES[id] },
+    principal: { email: 'ana.b@example.com', domain: 'example.com', groups: [], is_admin: false },
+    environment: 'dev',
+    environment_declared: true,
+  }
+}
+
+/** `/v1/capacity` as the Submit form reads it: one runner profile over three pools. */
+const admission = { units: 1, headroom: 4, basis: 'measured', blockers: [], binding: [], counterfactual: [], complete: true, unread: [], uncapped: [] }
+const pool = (name: string) => ({
+  name, hard_limit: 10, adaptive_target: null, quota_derived_limit: null, effective_limit: 10,
+  active: 2, available: 8, enabled: true, updated_at: '2026-10-02T10:00:00Z',
+})
+const capacity = (tenant: string) => ({
+  pools: [pool('global'), pool(`tenant:${tenant}`), pool('resource:standard')],
+  runner_profiles: {
+    'claude-code': { resource_class: 'standard', backend: 'CLOUD_RUN_JOB', provider: 'anthropic', units: 1, pools: ['global', `tenant:${tenant}`, 'resource:standard'], admission },
+  },
+  tenant_id: tenant,
+  generated_at: '2026-10-02T10:00:00Z',
+})
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+/** Every request: its path and the X-Swarm-Tenant it carried (null: none). */
+type Call = { url: string; tenant: string | null }
+
+/** The API: the caller is in DEFAULT, eng and ops; any other X-Swarm-Tenant is a 403 tenant_not_member. */
+function api(): Call[] {
+  const calls: Call[] = []
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const tenant = new Headers(init?.headers).get(HEADER)
+    calls.push({ url, tenant })
+    if (tenant !== null && !MINE.some((m) => m.tenant_id === tenant)) {
+      return json(403, { code: 'tenant_not_member', message: 'You are not a member of that workspace.' })
+    }
+    if (url.includes('/v1/tenants/mine')) return json(200, MINE)
+    if (url.includes('/v1/tenants/me')) return json(200, me(tenant ?? DEFAULT))
+    if (url.includes('/v1/capacity')) return json(200, capacity(tenant ?? DEFAULT))
+    return json(200, { pools: [] })
+  }) as unknown as typeof fetch
+  return calls
+}
+
+async function mount(path: string, opts: { pick?: string } = {}) {
+  vi.stubEnv('VITE_LIVE', '1')
+  // The previous case's lazy screen chunks settle before the graph is reset
+  // (route.badlinks.test.tsx `freshAppGraph` says why: a reset mid-import hangs).
+  await vi.dynamicImportSettled()
+  vi.resetModules()
+  if (opts.pick !== undefined) window.sessionStorage.setItem(PREF, opts.pick)
+  const calls = api()
+  const mod = await import('../App')
+  const fetchMod = await import('../fetch')
+  window.history.replaceState(null, '', path)
+  render(<mod.App />)
+  return { calls, mod, fetchMod }
+}
+
+const bar = () => window.location.pathname + window.location.search
+const named = () => document.querySelector('.sk-tenant b')?.textContent ?? null
+const notices = () => [...document.querySelectorAll('[role="status"]')].map((e) => (e.textContent ?? '').trim()).filter((t) => t === NOT_FOUND || t.startsWith('Ignored '))
+const switcher = () => document.querySelector<HTMLButtonElement>('.sk-tenant .sk-tsw')
+const rowFor = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.sk-tpop .sk-to')].find((b) => b.querySelector('b')?.textContent === name)
+
+/** Let pending reads, effects and a queued popstate land. */
+async function settle(ms = 60) {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, ms))
+  })
+}
+
+async function back() {
+  await act(async () => {
+    window.history.back()
+    await new Promise((r) => setTimeout(r, 60))
+  })
+}
+
+/** Puts the bar at the end of history, so a push adds an entry rather than dropping forward ones. */
+function freshHistory(path = '/help') {
+  window.history.pushState(null, '', path)
+}
+
+async function choose(name: string) {
+  await waitFor(() => expect(switcher()).not.toBeNull())
+  fireEvent.click(switcher()!)
+  await waitFor(() => expect(rowFor(name)).toBeDefined())
+  await act(async () => {
+    fireEvent.click(rowFor(name)!)
+  })
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+  window.sessionStorage.clear()
+  window.localStorage.clear()
+})
+
+describe('the address wins over the remembered pick', () => {
+  it('(a) /runs?workspace=eng with a stored ops reads eng, names eng and keeps the bar', async () => {
+    freshHistory()
+    const { calls } = await mount('/runs?workspace=eng', { pick: 'ops' })
+    await waitFor(() => expect(named()).toBe('Engineering'))
+    await settle()
+    expect(calls.length).toBeGreaterThan(0)
+    // MUTATION: drop the layout effect's chooseTenant -> the reads carry ops and this fails.
+    expect(calls.filter((c) => c.tenant !== 'eng')).toEqual([])
+    expect(bar()).toBe('/runs?workspace=eng')
+    expect(notices()).toEqual([])
+  })
+})
+
+describe('an address that names no workspace', () => {
+  it('(b) names the stored pick in place, adding no history entry', async () => {
+    freshHistory()
+    const before = window.history.length
+    await mount('/runs', { pick: 'ops' })
+    await waitFor(() => expect(bar()).toBe('/runs?workspace=ops'))
+    expect(window.history.length).toBe(before)
+  })
+
+  it('(b) names the default once `me` answers, in place, and stores no pick', async () => {
+    freshHistory()
+    const before = window.history.length
+    await mount('/runs')
+    await waitFor(() => expect(bar()).toBe(`/runs?workspace=${DEFAULT}`))
+    expect(window.history.length).toBe(before)
+    expect(window.sessionStorage.getItem(PREF)).toBeNull()
+  })
+})
+
+describe('a switch from the switcher', () => {
+  it('(c) pushes one entry naming it, and Back restores the previous address and reads', async () => {
+    freshHistory()
+    const { calls, fetchMod } = await mount('/runs?workspace=eng', { pick: 'eng' })
+    await waitFor(() => expect(named()).toBe('Engineering'))
+    await settle()
+    const before = window.history.length
+    await choose('ops')
+    await waitFor(() => expect(bar()).toBe('/runs?workspace=ops'))
+    await waitFor(() => expect(named()).toBe('Operations'))
+    // MUTATION: replace instead of push -> the length is unchanged and this fails.
+    expect(window.history.length).toBe(before + 1)
+    await settle()
+    const mark = calls.length
+    await back()
+    await waitFor(() => expect(bar()).toBe('/runs?workspace=eng'))
+    expect(fetchMod.chosenTenant()).toBe('eng')
+    await waitFor(() => expect(named()).toBe('Engineering'))
+    const after = calls.slice(mark)
+    expect(after.length).toBeGreaterThan(0)
+    expect(after.filter((c) => c.tenant !== 'eng')).toEqual([])
+  })
+})
+
+describe('a workspace the reader is not in', () => {
+  it('(d) says so once, names the default in place and adds no entry', async () => {
+    freshHistory()
+    const before = window.history.length
+    await mount('/runs?workspace=nope')
+    await waitFor(() => expect(bar()).toBe(`/runs?workspace=${DEFAULT}`))
+    await waitFor(() => expect(notices()).toEqual([NOT_FOUND]))
+    await settle()
+    expect(notices()).toEqual([NOT_FOUND])
+    expect(window.history.length).toBe(before)
+    expect(bar()).toBe(`/runs?workspace=${DEFAULT}`)
+  })
+})
+
+describe('pages that are not workspace-scoped', () => {
+  for (const path of ['/help', '/settings/profile', '/admin/limits']) {
+    it(`(e) ${path} never gains workspace=`, async () => {
+      await mount(path, { pick: 'eng' })
+      await waitFor(() => expect(named()).toBe('Engineering'))
+      await settle()
+      expect(window.location.search).toBe('')
+      expect(window.location.pathname).toBe(path)
+    })
+  }
+
+  it('(e) /help?workspace=x is handled as any unknown key', async () => {
+    await mount('/help?zz=x')
+    await settle(200)
+    const unknown = { bar: bar(), notices: notices() }
+    cleanup()
+    await mount('/help?workspace=x')
+    await settle(200)
+    expect({ bar: bar(), notices: notices().map((t) => t.replace('workspace=', 'zz=')) }).toEqual(unknown)
+    expect(bar()).not.toContain('workspace=')
+  })
+})
+
+describe('/admin/workspaces/<tenant>', () => {
+  it('(f) draws that workspace without storing a pick, and Back reads the previous workspace again', async () => {
+    freshHistory()
+    const { calls, fetchMod } = await mount('/runs?workspace=eng')
+    await waitFor(() => expect(named()).toBe('Engineering'))
+    expect(window.sessionStorage.getItem(PREF)).toBe('eng')
+    const a = document.createElement('a')
+    a.setAttribute('href', '/admin/workspaces/ops')
+    a.textContent = 'to ops'
+    document.body.appendChild(a)
+    fireEvent.click(a)
+    a.remove()
+    await waitFor(() => expect(window.location.pathname).toBe('/admin/workspaces/ops'))
+    await waitFor(() => expect(document.querySelector('.wpg-page')).not.toBeNull(), { timeout: 10_000 })
+    expect(fetchMod.chosenTenant()).toBe('ops')
+    // MUTATION: keep chooseTenant(tenant) in WorkspacePageRoute -> the pick is ops and this fails.
+    expect(window.sessionStorage.getItem(PREF)).toBe('eng')
+    await settle()
+    const mark = calls.length
+    await back()
+    await waitFor(() => expect(bar()).toBe('/runs?workspace=eng'))
+    await waitFor(() => expect(named()).toBe('Engineering'))
+    await settle()
+    const after = calls.slice(mark)
+    expect(after.length).toBeGreaterThan(0)
+    expect(after.filter((c) => c.tenant !== 'eng')).toEqual([])
+  })
+
+  it('(g) a workspace the reader is not in lands on the list with one notice, in place, and Back leaves', async () => {
+    window.history.pushState(null, '', '/help')
+    window.history.pushState(null, '', '/admin/workspaces/nope')
+    const before = window.history.length
+    await mount('/admin/workspaces/nope')
+    await waitFor(() => expect(bar()).toBe('/admin/workspaces'))
+    await waitFor(() => expect(notices()).toEqual([NOT_FOUND]))
+    await settle()
+    expect(notices()).toEqual([NOT_FOUND])
+    expect(window.history.length).toBe(before)
+    await back()
+    await waitFor(() => expect(window.location.pathname).toBe('/help'))
+  })
+})
+
+describe('the Submit form across a switch', () => {
+  it('(h) keeps its draft and pushes', async () => {
+    freshHistory()
+    await mount('/submit/task?workspace=eng', { pick: 'eng' })
+    await waitFor(() => expect(named()).toBe('Engineering'))
+    // The repository the form will open its pull request against: typed, not yet sent.
+    const repo = () => document.querySelector<HTMLInputElement>('#dsp-repo')
+    await waitFor(() => expect(repo()).not.toBeNull(), { timeout: 10_000 })
+    const draft = 'https://github.com/example-org/example-api.git'
+    fireEvent.change(repo()!, { target: { value: draft } })
+    expect(repo()!.value).toBe(draft)
+    const before = window.history.length
+    await choose('ops')
+    await waitFor(() => expect(bar()).toBe('/submit/task?workspace=ops'))
+    expect(window.history.length).toBe(before + 1)
+    // MUTATION: put the workspace in readsKey or canonical -> the page remounts and the draft is gone.
+    expect(repo()?.value).toBe(draft)
+  })
+})
+
+describe('the route and the key', () => {
+  it('(i) a scoped page keeps its other keys: the route round-trips', async () => {
+    const { mod } = await mount('/workflows/wf_1?owner=me&workspace=eng', { pick: 'eng' })
+    const r = mod.fromLocation()
+    expect(r.workspace).toBe('eng')
+    expect(r.view ?? '').not.toContain('workspace')
+    expect(r.notice ?? null).toBeNull()
+    await waitFor(() => expect(named()).toBe('Engineering'))
+    await settle()
+    expect(bar()).toBe('/workflows/wf_1?owner=me&workspace=eng')
+    expect(notices()).toEqual([])
+  })
+
+  it('canonical and readsKey never hold the workspace', async () => {
+    const { mod } = await mount('/runs?workspace=eng', { pick: 'eng' })
+    const r = mod.fromLocation()
+    expect(r.workspace).toBe('eng')
+    expect(mod.canonical(r)).not.toContain('workspace')
+    expect(mod.readsKey(r)).not.toContain('workspace')
+    expect(mod.readsKey(r)).toBe(mod.readsKey({ ...r, workspace: 'ops' }))
+  })
+})
