@@ -46,6 +46,34 @@ digest a graph ticket pins covers it too. Its rows are the section's, in
 stored order; this reader only names the layer and pages it
 (`tools.tool_index`).
 
+THE MARKDOWN LAYERS (docs/design/document-layer.md, "Where it lives"; the
+build plan's "Reader" lane over the "Writer" lane's
+`repo_graph_shards.build`). Under a fifth manifest key, `markdown_shards`,
+with a `markdown` block beside it, NOT `document_shards`:
+
+  sections   one row per Markdown section, by `module_of` of the doc: {id,
+             path, heading, level, anchor, number, lines, subtree_end,
+             digest, lead, counts, ambiguous[, renamed_from]}
+  doc_edges  every edge, by `module_of` of its target (a section's or a
+             symbol's file), as `callers` is keyed by the callee: {kind,
+             from, to, line, evidence, confidence}
+  doc_out    the same edges, by `module_of` of where they start
+  overview   the overview lane's map (`WHOLE`) and one page per community,
+             "rows of lines". Nothing writes it yet: until a manifest names
+             it, it reads as absent, and its rows are paged as stored, with
+             no shape assumed beyond the design's.
+
+The rows are `repo_index_markdown.extract`'s, read as written (`markdown`).
+The layer is read only when the `markdown` block says it is `available` and
+at `MARKDOWN_VERSION`, as the writer's own `read_markdown` reads it: a newer
+version is the layer being absent. A DOCUMENT LAYER NEVER FAILS A TASK. Any
+shard of it that cannot be read -- not staged, its bytes not its name, a blob
+name that is not a digest, a staged file that resolves outside the
+snapshot's `blobs/`, bytes that do not decode -- makes THAT layer absent
+(named in `unreadable` with why), and every other layer and tool answers as
+before. The code layers keep their stricter rule (a bad blob is refused and
+the question errors): they are the graph, and this layer is advisory.
+
 A LAYER WHOSE BLOBS WERE NOT STAGED reads as absent, never as an error: a
 staged directory that lacks any blob of a context or document layer (a
 stager that stages only `shards` and `index_shards`) leaves that layer out of
@@ -92,6 +120,7 @@ import json
 import math
 import posixpath
 import re
+import zlib
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Iterable, Protocol
@@ -117,8 +146,14 @@ CONTEXT_SHARD_LAYERS = ("history", "co_change", "test_fixes", "rules", "cannot_p
 DOCUMENT_LAYER = "document"
 DOCUMENT_SECTIONS = ("modules", "entry_points", "routes", "test_layout", "test_map",
                      "territory", "commands", "hot_spots", "notes")
-#: Every layer `tools.tool_index` pages, in the order it lists them.
-ALL_LAYERS = LAYERS + INDEX_LAYERS + CONTEXT_LAYERS + (DOCUMENT_LAYER,)
+#: The document layer (docs/design/document-layer.md), under `markdown_shards`
+#: (`repo_graph_shards.MARKDOWN_LAYERS`, held equal by a test), and the version
+#: of its row shapes this reader knows (`markdown.version`).
+MARKDOWN_LAYERS = ("sections", "doc_edges", "doc_out", "overview")
+MARKDOWN_VERSION = 1
+#: Every layer `tools.tool_index` pages, in the order it lists them. The
+#: markdown layers are appended, so every earlier layer keeps its place.
+ALL_LAYERS = LAYERS + INDEX_LAYERS + CONTEXT_LAYERS + (DOCUMENT_LAYER,) + MARKDOWN_LAYERS
 #: The key of a layer stored as one shard (`repo_graph_shards.WHOLE`).
 WHOLE = "*"
 #: `repo_graph_shards.TERM_BUCKET_CHARS`: the hex characters of a term's bucket.
@@ -133,6 +168,14 @@ _HEX = re.compile(r"^sha256:([0-9a-f]{64})$")
 
 class SnapshotError(Exception):
     """The snapshot cannot be read as it is. Never answered from."""
+
+
+class CorruptBlob(SnapshotError):
+    """A blob's own bytes are refused: not its name, not gzip, not JSON lines, a
+    name that is not a digest, or a file outside the staged `blobs/`. Unlike a
+    store fault (a `SnapshotError` subclass that is not this one: a 503, a
+    missing object) it will be the same on every read, so a markdown layer
+    holding one reads as absent for good."""
 
 
 # --- the tokenizer and BM25, restated from repo_graph_shards ------------------
@@ -249,7 +292,7 @@ def blob_hexdigest(entry: dict) -> str:
     """The hex sha256 a manifest entry names its blob by; refused if it names none."""
     match = _HEX.match(str(entry.get("blob") or ""))
     if not match:
-        raise SnapshotError(f"the manifest names a blob {entry.get('blob')!r} that is "
+        raise CorruptBlob(f"the manifest names a blob {entry.get('blob')!r} that is "
                             "not a sha256 digest")
     return match.group(1)
 
@@ -257,7 +300,7 @@ def blob_hexdigest(entry: dict) -> str:
 def decode_blob(hexdigest: str, data: bytes) -> _Shard:
     """`data` checked against its name, decompressed and parsed: every source's reader."""
     if hashlib.sha256(data).hexdigest() != hexdigest:
-        raise SnapshotError(f"blob {hexdigest[:12]} does not match its name; refused")
+        raise CorruptBlob(f"blob {hexdigest[:12]} does not match its name; refused")
     raw = gzip.decompress(data)
     # One parse of the whole shard as a JSON array: a line is a canonical
     # JSON object, which never holds a raw newline, and one `loads` over
@@ -266,9 +309,9 @@ def decode_blob(hexdigest: str, data: bytes) -> _Shard:
     try:
         rows = json.loads(b"[" + body.replace(b"\n", b",") + b"]") if body else []
     except ValueError:
-        raise SnapshotError(f"blob {hexdigest[:12]} is not JSON lines") from None
+        raise CorruptBlob(f"blob {hexdigest[:12]} is not JSON lines") from None
     if not all(isinstance(row, dict) for row in rows):
-        raise SnapshotError(f"blob {hexdigest[:12]} holds a line that is not a JSON "
+        raise CorruptBlob(f"blob {hexdigest[:12]} holds a line that is not a JSON "
                             "object")
     return _Shard(rows, len(raw))
 
@@ -299,6 +342,18 @@ class DirectorySource:
         """Whether the blob was staged (not whether it is sound: `decoded` checks that)."""
         return (self.root / BLOBS_DIR / f"{hexdigest}{BLOB_SUFFIX}").is_file()
 
+    def inside(self, hexdigest: str) -> bool:
+        """Whether the staged blob is a regular file that resolves inside this
+        snapshot's `blobs/`: a link out of it is not this task's snapshot."""
+        blobs = self.root / BLOBS_DIR
+        path = blobs / f"{hexdigest}{BLOB_SUFFIX}"
+        try:
+            return (not blobs.is_symlink() and not path.is_symlink() and path.is_file()
+                    and blobs.resolve() == self.root.resolve() / BLOBS_DIR
+                    and path.resolve().parent == blobs.resolve())
+        except OSError:
+            return False
+
     def decoded(self, hexdigest: str) -> _Shard:
         cached = self._cache.get(hexdigest)
         if cached is not None:
@@ -308,7 +363,7 @@ class DirectorySource:
         try:
             data = path.read_bytes()
         except OSError:
-            raise SnapshotError(f"blob {hexdigest[:12]} is named by the manifest but not "
+            raise CorruptBlob(f"blob {hexdigest[:12]} is named by the manifest but not "
                                 "staged") from None
         shard = decode_blob(hexdigest, data)
         self._cache[hexdigest] = shard
@@ -324,6 +379,25 @@ def _table(manifest: dict, key: str, layer: str) -> dict:
     table = manifest.get(key)
     found = table.get(layer) if isinstance(table, dict) else None
     return dict(found) if isinstance(found, dict) else {}
+
+
+def _markdown_offered(manifest: dict) -> str | None:
+    """None when the manifest offers a markdown layer this reader knows, else why not
+    (the writer's `_markdown_rows` refuses the same manifests)."""
+    meta = manifest.get("markdown")
+    if not isinstance(meta, dict):
+        return "the manifest has no markdown block (indexed before the document layer)"
+    if meta.get("version") != MARKDOWN_VERSION:
+        return (f"the markdown layer is version {meta.get('version')!r}; this reader "
+                f"knows {MARKDOWN_VERSION}")
+    if meta.get("available") is not True:
+        return f"the markdown layer is not available: {meta.get('reason') or 'no reason'}"
+    return None
+
+
+#: What reading a markdown shard can raise that makes the layer absent for good:
+#: `CorruptBlob`, and bytes that match their name but are not gzip (`OSError`, `EOFError`, `zlib.error`).
+_UNREADABLE = (CorruptBlob, OSError, EOFError, zlib.error)
 
 
 def _staged(has: Any, entry: Any) -> bool:
@@ -458,11 +532,16 @@ class Snapshot:
         self._tables.update({layer: _table(manifest, "context_shards", layer)
                              for layer in CONTEXT_SHARD_LAYERS})
         self._tables[DOCUMENT_LAYER] = _table(manifest, "document_shards", DOCUMENT_LAYER)
+        offered = _markdown_offered(manifest)
+        self._tables.update({layer: {} if offered else _table(manifest, "markdown_shards", layer)
+                             for layer in MARKDOWN_LAYERS})
+        #: Markdown layers named by the manifest but refused when read, and why.
+        self.unreadable: dict[str, str] = {}
         #: Context and document layers named by the manifest but not staged.
         self.unstaged: list[str] = []
         has = getattr(source, "has", None)
         if callable(has):
-            for layer in CONTEXT_SHARD_LAYERS + (DOCUMENT_LAYER,):
+            for layer in CONTEXT_SHARD_LAYERS + (DOCUMENT_LAYER,) + MARKDOWN_LAYERS:
                 if not all(_staged(has, entry) for entry in self._tables[layer].values()):
                     self._tables[layer] = {}
                     self.unstaged.append(layer)
@@ -480,11 +559,33 @@ class Snapshot:
         return entry if isinstance(entry, dict) else None
 
     def shard(self, layer: str, key: str) -> _Shard:
-        """The decoded shard of `layer` for `key`; an empty one if there is none."""
+        """The decoded shard of `layer` for `key`; an empty one if there is none.
+
+        A markdown layer's shard whose bytes are refused makes the layer absent
+        (`_drop`) and reads empty. A store fault (a `SnapshotError` that is not
+        `CorruptBlob`) propagates and changes nothing: the snapshot is cached
+        and the next read may succeed.
+        """
         entry = self.entry(layer, key)
         if entry is None:
             return _Shard([], 0)
-        return self._decode(entry)
+        if layer not in MARKDOWN_LAYERS:
+            return self._decode(entry)
+        try:
+            hexdigest = blob_hexdigest(entry)
+            inside = getattr(self.source, "inside", None)
+            if callable(inside) and not inside(hexdigest):
+                raise CorruptBlob(f"blob {hexdigest[:12]} is not a file inside the staged "
+                                    "snapshot; refused")
+            return self.source.decoded(hexdigest)
+        except _UNREADABLE as exc:
+            self._drop(layer, str(exc) or type(exc).__name__)
+            return _Shard([], 0)
+
+    def _drop(self, layer: str, why: str) -> None:
+        """`layer` reads as absent from now on, and `unreadable` says why."""
+        self._tables[layer] = {}
+        self.unreadable[layer] = why
 
     def _decode(self, entry: dict) -> _Shard:
         return self.source.decoded(blob_hexdigest(entry))
@@ -535,6 +636,32 @@ class Snapshot:
         """`layer`'s rows whose `field` is `path`: its module's shard, then a `WHOLE` one."""
         rows = list(self.shard(layer, module_of(path)).by(field).get(path) or [])
         return rows + list(self.shard(layer, WHOLE).by(field).get(path) or [])
+
+    def markdown(self, layer: str, path: str | None = None) -> list[dict]:
+        """A markdown layer's rows as the writer stored them: every row, in key
+        then stored order, or those a reader of `path` reads, as the writer's
+        `read_markdown` gives them -- the shard of `module_of(path)`, keeping
+        that doc's sections (`sections`), the edges into the path or a section
+        or symbol of it (`doc_edges`), or the edges out of it (`doc_out`).
+        The overview's `path` is its key: a community id, or `WHOLE` for the map.
+        `[]` when the layer is absent or unreadable: unknown, never an error."""
+        if layer not in MARKDOWN_LAYERS:
+            raise SnapshotError(f"{layer!r} is not a markdown layer")
+        if path is None:
+            rows = [row for key in self.keys(layer) for row in self.shard(layer, key).rows]
+        else:
+            # The overview is keyed by community (`WHOLE` for the map), not by module.
+            key = path if layer == "overview" else module_of(path)
+            rows = list(self.shard(layer, key).rows)
+        if not self.has_layer(layer):
+            return []
+        if path is None or layer == "overview":
+            return rows
+        if layer == "sections":
+            return [row for row in rows if row.get("path") == path]
+        name = "to" if layer == "doc_edges" else "from"
+        return [row for row in rows if str(row.get(name)) == path
+                or str(row.get(name)).startswith(path + "#")]
 
     def history(self, path: str) -> list[dict]:
         """Layer H's facts for one file, one row each (the module docstring's
