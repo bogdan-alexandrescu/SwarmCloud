@@ -51,7 +51,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 function serve() {
   globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const url = urlOf(input)
     const tenant = new Headers(init?.headers).get('X-Swarm-Tenant')
     if (tenant !== null && !MINE.some((m) => m.tenant_id === tenant)) return Promise.resolve(json({ code: 'tenant_not_member', message: 'not a member' }, 403))
     if (url.includes('/v1/tenants/mine')) return Promise.resolve(json(MINE))
@@ -64,7 +64,12 @@ function serve() {
     if (url.includes('/v1/workspace/members')) return Promise.resolve(json({ members: [] }))
     if (url.includes('/v1/runs')) return Promise.resolve(json({ runs: [], next_page_token: null }))
     return Promise.resolve(json({ pools: [] }))
-  }) as unknown as typeof fetch
+  })
+}
+
+function urlOf(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input
+  return input instanceof URL ? input.href : input.url
 }
 
 const go = vi.fn()
