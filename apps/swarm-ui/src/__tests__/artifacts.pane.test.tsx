@@ -443,7 +443,12 @@ describe('Outputs: the answer first, then every file', () => {
     }
     for (const a of drawer().querySelectorAll<HTMLAnchorElement>('a[href]')) {
       const href = a.getAttribute('href') ?? ''
-      expect(href.startsWith('/v1/') || href.startsWith('#'), `a link leaves the API: ${href}`).toBe(true)
+      // The inspector's own pane tabs are links into the app (issue 522, row
+      // 12); every other link goes through the API, never to a bucket.
+      expect(
+        href.startsWith('/v1/') || href.startsWith('#') || href.startsWith('/agents/'),
+        `a link leaves the API: ${href}`,
+      ).toBe(true)
     }
   })
 
