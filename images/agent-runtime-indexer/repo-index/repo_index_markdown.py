@@ -92,10 +92,17 @@ DETAILS THE DESIGN LEAVES OPEN, decided the stricter way:
     link definition. A line that starts inside a fence or an HTML comment is
     not a heading. Fences open with three or more backticks or tildes and close
     with the same character at least as long; an unclosed fence runs to the end
-    of the file. Indented code is not recognised as code (only fences are, as
-    the design names only fences), but four spaces of indent is never a heading.
-  * HTML comments (`<!-- ... -->`, across lines too) are not rendered, so they
-    give no heading, lead or edge.
+    of the file. A fence inside a block quote or a list item counts too (any
+    indent, after `>` markers): it ends with its quote, or, opened four or more
+    spaces in, at a less indented line. Indented code is not recognised as code
+    (only fences are, as the design names only fences), but four spaces of
+    indent is never a heading.
+  * HTML is not Markdown. A comment block (a line opening `<!--`, to the line
+    holding `-->`), a raw block (`<script>`, `<pre>`, `<style>`, `<textarea>`,
+    to its end tag) and a block-level tag block (CommonMark's type 6, such as
+    `<details>` or `<p>`, to a blank line) give no heading, lead or edge. Inside
+    a line, a comment closed on that line is removed; an unclosed `<!--` there
+    is literal text, so one stray marker cannot hide the rest of a file.
   * `anchor` is the renderer's: lowercased, punctuation dropped, each space a
     `-`, duplicates `-1`, `-2` over the whole document. The id's slugs are the
     same text, made unique among siblings with `-2`, `-3`, as the design says;
@@ -197,10 +204,21 @@ _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ATX = re.compile(r" {0,3}(#{1,6})(?=[ \t]|$)")
 _SETEXT = re.compile(r" {0,3}(=+|-+)[ \t]*$")
 _THEMATIC = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
-_FENCE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)$")
+_FENCE = re.compile(r"(`{3,}|~{3,})(.*)$")
+_TABLE_CELL = re.compile(r":?-+:?")
+_HTML_OPEN = re.compile(r" {0,3}<(?:(!--)|/?([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$))")
+_HTML_RAW = frozenset({"script", "pre", "style", "textarea"})
+#: CommonMark's type-6 block tags: such a block runs to the next blank line.
+_HTML_BLOCK_TAGS = frozenset({
+    "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption",
+    "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt",
+    "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2",
+    "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe", "legend", "li", "link",
+    "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option", "p", "param",
+    "search", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title",
+    "tr", "track", "ul",
+})
 _NOT_PARAGRAPH = re.compile(r" {0,3}(?:[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|>|\||<)")
-_TABLE_DELIMITER = re.compile(
-    r" {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
 _DEFINITION = re.compile(r" {0,3}\[([^\[\]]+)\]:[ \t]*(\S+)")
 _LIST_MARK = re.compile(r"[ \t]*(?:>[ \t]?)*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?")
 #: A sentence ends at . ! or ? (and any closing emphasis, quote or bracket) before a
@@ -217,7 +235,9 @@ _AUTOLINK = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>")
 _URL = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://[^\s<>()]*")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _BARE_PATH = re.compile(r"(?<![\w./`-])((?:[\w.-]+/)+[\w.-]*)")
-_DOC_NAME = re.compile(r"(?<![\w./-])((?:\.\.?/)*(?:[\w.-]+/)*[\w.-]+\.mdx?)(?![\w/])")
+#: A Markdown path in a source line. `[\w.-]` already covers `.` and `..`, so a
+#: `../` has one way to match and the pattern stays linear.
+_DOC_NAME = re.compile(r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.mdx?)(?![\w/])")
 _DOC_ANCHOR = re.compile(r"#([\w-]+)")
 _DOC_NUMBER = re.compile(r"[ \t]*§[ \t]*(\d+(?:\.\d+)*)")
 _SLUG_DROP = re.compile(r"[^\w\- ]")
@@ -318,17 +338,14 @@ class _Line:
     `sys.modules`, and this file is loaded by path.
     """
 
-    __slots__ = ("kind", "plain", "prose", "codes", "starts_in_comment", "definition",
-                 "table_row", "fence_open")
+    __slots__ = ("kind", "plain", "prose", "codes", "definition", "table_row", "fence_open")
 
     def __init__(self, kind: str, plain: str = "", prose: str = "",
-                 codes: list[str] | None = None, starts_in_comment: bool = False,
-                 fence_open: bool = False) -> None:
-        self.kind = kind  # "text", "fence" (a fence line or inside one), "front"
+                 codes: list[str] | None = None, fence_open: bool = False) -> None:
+        self.kind = kind  # "text", "fence" (a fence line or inside one), "html", "front"
         self.plain = plain  # the text with HTML comments removed
         self.prose = prose  # `plain` with every code span replaced by a space
         self.codes = codes or []
-        self.starts_in_comment = starts_in_comment
         self.definition = False
         self.table_row = False
         self.fence_open = fence_open
@@ -378,8 +395,13 @@ def _split(data: bytes) -> tuple[list[str], list[int]]:
     return texts, offsets
 
 
-def _inline(text: str, in_comment: bool) -> tuple[str, str, list[str], bool]:
-    """(plain, prose, code spans, in a comment at the end) for one line."""
+def _inline(text: str) -> tuple[str, str, list[str]]:
+    """(plain, prose, code spans) for one line.
+
+    An inline HTML comment is one that closes on the same line (`<!-->` and
+    `<!--->` close themselves); an unclosed `<!--` is literal text, so one stray
+    marker cannot hide the rest of the file.
+    """
     runs = [(m.start(), m.end()) for m in _TICKS.finditer(text)] if "`" in text else []
     by_length: dict[int, list[int]] = {}
     for index, (start, end) in enumerate(runs):
@@ -390,18 +412,14 @@ def _inline(text: str, in_comment: bool) -> tuple[str, str, list[str], bool]:
     size = len(text)
     at = 0
     run = 0
-    comment = -2  # cached position of the next "<!--"; -2 = not looked up
+    comment = -2  # cached position of the next closed "<!--"; -2 = not looked up
+    comment_end = -1
     while at < size:
-        if in_comment:
-            close = text.find("-->", at)
-            if close < 0:
-                at = size
-                break
-            at = close + 3
-            in_comment = False
-            continue
         if comment != -1 and comment < at:
             comment = text.find("<!--", at)
+            comment_end = text.find("-->", comment + 2) if comment >= 0 else -1
+            if comment_end < 0:
+                comment = -1  # no "-->" after it: no later "<!--" closes either
         while run < len(runs) and runs[run][0] < at:
             run += 1
         tick = runs[run][0] if run < len(runs) else -1
@@ -412,8 +430,7 @@ def _inline(text: str, in_comment: bool) -> tuple[str, str, list[str], bool]:
         if comment >= 0 and (tick < 0 or comment < tick):
             plain.append(text[at:comment])
             prose.append(text[at:comment])
-            in_comment = True
-            at = comment + 4
+            at = comment_end + 3
             continue
         start, end = runs[run]
         same = by_length[end - start]
@@ -435,7 +452,54 @@ def _inline(text: str, in_comment: bool) -> tuple[str, str, list[str], bool]:
         prose.append(text[at:start] + " ")
         at = close_end
         run = closing + 1
-    return "".join(plain), "".join(prose), codes, in_comment
+    return "".join(plain), "".join(prose), codes
+
+
+def _container(text: str) -> tuple[int, bool]:
+    """(where the content starts, whether a block quote marker came before it)."""
+    at = 0
+    quoted = False
+    while at < len(text) and text[at] in " \t>":
+        quoted = quoted or text[at] == ">"
+        at += 1
+    return at, quoted
+
+
+def _fence_mark(text: str) -> tuple[str, int, str, int, bool] | None:
+    """(character, length, info, indent, quoted) when `text` is a fence line."""
+    at, quoted = _container(text)
+    match = _FENCE.match(text, at)
+    if match is None:
+        return None
+    mark = match.group(1)
+    return mark[0], len(mark), match.group(2), at, quoted
+
+
+def _is_delimiter(text: str) -> bool:
+    """A table's delimiter row (`|---|:--:|`), checked cell by cell in linear time."""
+    if "|" not in text or "-" not in text:
+        return False
+    body = text.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|"):
+        body = body[:-1]
+    return all(_TABLE_CELL.fullmatch(cell.strip()) for cell in body.split("|"))
+
+
+def _html_block(text: str) -> str:
+    """The HTML block `text` opens: "" for none, else the marker its end is found by."""
+    match = _HTML_OPEN.match(text)
+    if match is None:
+        return ""
+    if match.group(1):  # a comment, CommonMark type 2: ends at the line holding -->
+        return "-->"
+    name = match.group(2).lower()
+    if name in _HTML_RAW:  # type 1: ends at the line holding its end tag
+        return f"</{name}>"
+    if name in _HTML_BLOCK_TAGS:  # type 6: ends at a blank line
+        return "\n"
+    return ""
 
 
 def _atx(text: str) -> tuple[int, str] | None:
@@ -471,35 +535,51 @@ def _parse(path: str, data: bytes) -> _Doc:
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
                 value = value[1:-1]
             title = value.strip()
-    fence: tuple[str, int] | None = None
-    in_comment = False
+    fence: tuple[str, int, int, bool] | None = None  # (character, length, indent, quoted)
+    html = ""  # the end marker of the open HTML block, "" when none
     paragraph: int | None = None  # 0-based start of the open paragraph
     eligible = False  # the open paragraph may become a setext heading
     table = False  # inside a table's body rows
     for index in range(front_end, len(texts)):
         text = texts[index]
         if fence is not None:
-            lines.append(_Line("fence"))
-            match = _FENCE.match(text)
-            if match and match.group(2)[0] == fence[0] and len(match.group(2)) >= fence[1] \
-                    and not match.group(3).strip():
-                fence = None
-            continue
-        starts_in_comment = in_comment
-        if not starts_in_comment:
-            match = _FENCE.match(text)
-            if match and not (match.group(2)[0] == "`" and "`" in match.group(3)):
-                fence = (match.group(2)[0], len(match.group(2)))
-                lines.append(_Line("fence", fence_open=True))
-                paragraph = None
-                table = False
+            mark = _fence_mark(text)
+            at, quoted = _container(text)
+            if fence[3] and not quoted and text.strip():
+                fence = None  # the quote that held the fence ended, and the fence with it
+            elif not fence[3] and fence[2] >= 4 and text.strip() and at < fence[2]:
+                fence = None  # the list item that held the fence ended, and the fence with it
+            else:
+                lines.append(_Line("fence"))
+                if mark is not None and mark[0] == fence[0] and mark[1] >= fence[1] \
+                        and not mark[2].strip():
+                    fence = None
                 continue
-        plain, prose, codes, in_comment = _inline(text, in_comment)
-        line = _Line("text", plain, prose, codes, starts_in_comment)
-        lines.append(line)
-        if starts_in_comment:
+        if html:
+            lines.append(_Line("html"))
+            if (html == "\n" and not text.strip()) or (html != "\n" and html in text.lower()):
+                html = ""
             paragraph = None
             continue
+        mark = _fence_mark(text)
+        if mark is not None and not (mark[0] == "`" and "`" in mark[2]):
+            fence = (mark[0], mark[1], mark[3], mark[4])
+            lines.append(_Line("fence", fence_open=True))
+            paragraph = None
+            table = False
+            continue
+        opened = _html_block(text)
+        if opened:
+            lines.append(_Line("html"))
+            start = text.find("<!--") + 2 if opened == "-->" else 0
+            closes = opened != "\n" and opened in text.lower()[start:]
+            html = "" if closes else opened
+            paragraph = None
+            table = False
+            continue
+        plain, prose, codes = _inline(text)
+        line = _Line("text", plain, prose, codes)
+        lines.append(line)
         atx = _atx(plain) if "<!--" in text else _atx(text)
         if atx is not None:
             level, content = atx
@@ -522,8 +602,7 @@ def _parse(path: str, data: bytes) -> _Doc:
                 line.table_row = True
                 continue
             table = False
-        if _TABLE_DELIMITER.match(text) and "|" in text and paragraph == index - 1 \
-                and "|" in lines[index - 1].plain:
+        if paragraph == index - 1 and "|" in lines[index - 1].plain and _is_delimiter(text):
             lines[index - 1].table_row = True
             table = True
             paragraph = None
@@ -595,8 +674,8 @@ def _lead(doc: _Doc, first: int, last: int, withhold: Withhold | None) -> str:
     for number in range(first, last + 1):
         line = doc.lines[number - 1]
         if line.kind != "text":
-            if parts or line.kind == "fence":
-                break
+            if parts or line.kind in ("fence", "html"):
+                break  # the paragraph ended, or the section opens with code or HTML
             continue
         if line.definition or not line.plain.strip():
             if parts:
@@ -646,8 +725,8 @@ def _sections(doc: _Doc, withhold: Withhold | None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     headings = doc.headings
     first_heading = headings[0].start if headings else total + 1
-    if any(doc.lines[k].kind == "front" or (doc.lines[k].kind == "fence")
-           or doc.lines[k].plain.strip() for k in range(first_heading - 1)):
+    if any(doc.lines[k].kind != "text" or doc.lines[k].plain.strip()
+           for k in range(first_heading - 1)):
         end = first_heading - 1
         rows.append({
             "id": f"{doc.path}#", "path": doc.path,
@@ -902,8 +981,8 @@ class _Extractor:
             if line.kind != "text" or line.definition or not line.plain.strip():
                 continue
             owner = bisect_right(starts, number) - 1
-            if owner < 0:
-                continue
+            if owner < 0 or number > sections[owner]["lines"][1]:
+                continue  # before the first section, or in one MAX_SECTIONS cut
             section = sections[owner]["id"]
             tally = tallies[section]
             self.prose(doc.path, section, number, line.prose, doc.definitions, tally)

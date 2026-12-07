@@ -155,6 +155,33 @@ def test_headings_inside_fences_and_html_comments_are_not_headings(md):
     assert rows[0]["counts"]["fences"] == 2
 
 
+def test_a_stray_comment_marker_hides_nothing_and_short_comments_close(md):
+    text = "# A\n\nUse the <!-- marker to open.\n\n# B\n\nsee [x](x.py)\n\n<!-->\n\n# C\n"
+    result = _run(md, {"a.md": text.encode(), "x.py": b""})
+    assert [r["id"] for r in result["sections"]] == ["a.md#a", "a.md#b", "a.md#c"]
+    assert [(e["from"], e["to"]) for e in result["edges"]] == [("a.md#b", "x.py")]
+
+
+def test_html_blocks_hold_no_headings_and_no_edges(md):
+    text = ("<details>\n<summary>More</summary>\n## Hidden\n[x](x.py)\n</details>\n\n"
+            "<p align=\"center\">\n# Logo\n</p>\n\n<pre>\n# no\n\n# still no\n</pre>\n"
+            "# Real\n")
+    result = _run(md, {"a.md": text.encode(), "x.py": b""})
+    assert [r["id"] for r in result["sections"]] == ["a.md#", "a.md#real"]
+    assert result["edges"] == []
+
+
+def test_fences_inside_quotes_and_list_items_make_no_edges(md):
+    text = ("# A\n> ```\n> [x](x.py)\n> ```\n\n- step:\n\n    ```sh\n    cat docs/x.py  [x](x.py)\n"
+            "    ```\n\n> ```\n> unclosed in a quote\n\n# B\n[y](x.py)\n\n- item\n\n    ```\n"
+            "    unclosed in a list item\nback at the margin `x.py`\n")
+    result = _run(md, {"a.md": text.encode(), "x.py": b"", "docs/x.py": b""})
+    assert [r["id"] for r in result["sections"]] == ["a.md#a", "a.md#b"]
+    assert _by_id(result)["a.md#a"]["counts"]["fences"] == 3
+    assert [(e["from"], e["line"]) for e in result["edges"]] == [("a.md#b", 17),
+                                                               ("a.md#b", 23)]
+
+
 def test_an_unclosed_fence_runs_to_the_end_of_the_file(md):
     text = "# A\n```\n# hidden\n`docs/x.md`\n"
     result = _run(md, {"f.md": text.encode(), "docs/x.md": b"x\n"})
@@ -354,6 +381,28 @@ def test_the_file_section_and_edge_caps(md, monkeypatch):
     assert sorted(e["evidence"] for e in result["edges"]) == ["code-path", "link"]
     assert result["dropped"]["markdown:edges"] == 1
     assert "markdown:edges" in result["truncated"]
+
+
+def test_edges_of_a_section_cut_by_the_cap_go_with_it(md, monkeypatch):
+    monkeypatch.setattr(md, "MAX_SECTIONS", 2)
+    text = "# A\n\n# B\n[x](x.py)\n\n# C\ndocs/y.py\n"
+    result = _run(md, {"a.md": text.encode(), "x.py": b"", "docs/y.py": b""})
+    assert [(e["from"], e["to"]) for e in result["edges"]] == [("a.md#b", "x.py")]
+    assert _by_id(result)["a.md#b"]["counts"]["edges"] == 1
+
+
+@pytest.mark.parametrize("files", [
+    {"a.md": b"-" + b" " * 200_000 + b"x\n"},
+    {"a.md": b"|-" + b"\t" * 200_000 + b"x\n"},
+    {"a.md": b"x\n", "s.py": b"../" * 200_000 + b"x .md\n"},
+    {"a.md": b"# A\n" + b"<!-- " * 100_000 + b"\n"},
+])
+def test_hostile_lines_take_linear_time(md, files):
+    import time
+
+    started = time.monotonic()
+    _run(md, files)
+    assert time.monotonic() - started < 10, "a quadratic path: 200,000 characters take hours"
 
 
 def test_the_default_caps_are_the_designs(md):
