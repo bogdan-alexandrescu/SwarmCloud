@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import unicodedata
@@ -327,7 +328,10 @@ def test_the_overview_pointer_names_the_page_the_way_the_overview_names_it(tmp_p
     page = snap.markdown("overview", path=community["id"])
     assert page[0]["text"].startswith(f"# Community `{name}` `{community['id']}`: ")
     text, pack = pack_of(repo, manifest, blobs, tmp_path / "work")
-    assert (f"; your files are in `{name}` (`swarm-lookup overview {name}`)\n") in text
+    # The command is shell-quoted so it can be copied verbatim: the name
+    # holds a space and parentheses.
+    assert (f"; your files are in `{name}` "
+            f"(`swarm-lookup overview {shlex.quote(name)}`)\n") in text
     assert [(r["community"], r["page"]) for r in _overview_rows(pack)] == \
         [(name, community["id"])]
 

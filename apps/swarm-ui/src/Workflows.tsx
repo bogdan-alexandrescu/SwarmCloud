@@ -635,7 +635,7 @@ export async function loadWorkflowPage(id: string): Promise<Result<WorkflowBoard
   if (one.status === 'ok' || one.status === 'stale') {
     const data: WorkflowBoard = {
       workflows: [one.data.workflow],
-      taskById: new Map(one.data.tasks.map((t) => [t.id, t])),
+      taskById: new Map((one.data.tasks ?? []).map((t) => [t.id, t])),
       statesDetail: null,
     }
     return one.status === 'ok'

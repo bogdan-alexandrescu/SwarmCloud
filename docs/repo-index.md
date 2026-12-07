@@ -1262,6 +1262,16 @@ claude-code runner only when the workflow switch `graph_shape` is `terse`:
     swarm-lookup section FILE NAME|START-END
     swarm-lookup affected FILE...
 
+and, over the document layer ([document-layer.md](design/document-layer.md),
+"How an agent gets it"), each answer framed as repository text and redacted
+line by line:
+
+    swarm-lookup docs-for [PATH|SYMBOL] [--from-code]
+    swarm-lookup section DOC.md HEADING|ANCHOR|NUMBER|DOC.md#ID [--subtree] [--from-line N]
+    swarm-lookup doc-links DOC.md[#ID] [HEADING]
+    swarm-lookup doc-search WORDS...
+    swarm-lookup overview [PAGE NAME] [--all]
+
 Every answer comes from the graph tool server's own handler,
 `tools.HANDLERS["lookup"]`, over the same delivery as the MCP tools: the
 staged snapshot, or the shared graph service with the step's own ticket
