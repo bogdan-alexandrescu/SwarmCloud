@@ -24,6 +24,7 @@ import { RunChangesTab, changesAtOf, withChangesAt } from './WorkflowChanges'
 import { Markdown } from './ArtifactViewer'
 import { EMPTY_PLAN, PlanEditor } from './PlanEditor'
 import { approvalAddress } from './approvalPaths'
+import { readParam } from './routeParams'
 import './styles/intake.css'
 import './styles/runs.css'
 
@@ -284,8 +285,7 @@ export function shortDigest(digest: string): string {
 /** The run a Runs address names (`run=<id>`), or null for the list. */
 function runOf(view: string | null): string | null {
   if (view === null || view === '') return null
-  const id = new URLSearchParams(view).get('run')
-  return id === null || id === '' ? null : id
+  return readParam('work/runs', view, 'run')
 }
 
 /** One run's tabs: its page, and its Changes (`/runs/<id>/changes`, paths.ts `RUN_PANES`). */
@@ -293,7 +293,7 @@ type RunTab = 'run' | 'changes'
 
 /** The tab a Runs address names (`tab=changes`); anything else is the run's page. */
 function runTabOf(view: string | null): RunTab {
-  return new URLSearchParams(view ?? '').get('tab') === 'changes' ? 'changes' : 'run'
+  return readParam('work/runs', view, 'tab') === 'changes' ? 'changes' : 'run'
 }
 
 /**
@@ -602,10 +602,9 @@ export function runMatches(r: IssueRunSummary, text: string): boolean {
  * restore them, as the Workflows list's `?state=` does.
  */
 export function runListQuery(view: string | null): { which: RunFilter; text: string } {
-  const p = new URLSearchParams(view ?? '')
-  const state = (p.get('state') ?? '').replace(/[-_]/g, ' ').toLowerCase()
+  const state = (readParam('work/runs', view, 'state') ?? '').replace(/[-_]/g, ' ').toLowerCase()
   const which = (RUN_FILTERS as readonly string[]).includes(state) ? (state as RunFilter) : 'all'
-  return { which, text: p.get('q') ?? '' }
+  return { which, text: readParam('work/runs', view, 'q') ?? '' }
 }
 
 export function runListQueryString(which: RunFilter, text: string): string {

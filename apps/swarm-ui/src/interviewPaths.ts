@@ -5,6 +5,8 @@
 // Both pages ride on the Runs tab's query, so `/runs?interview=<task>`
 // and `/runs?proposal=<run>` round-trip through paths.ts as the tab's own query.
 
+import { readParam } from './routeParams'
+
 export const INTERVIEW_KEY = 'interview'
 export const PROPOSAL_KEY = 'proposal'
 
@@ -23,10 +25,9 @@ export type InterviewAt = { kind: 'interview'; taskId: string } | { kind: 'propo
 /** Which of the two pages a Runs view names, or null for any other view. */
 export function interviewPageOf(view: string | null): InterviewAt | null {
   if (view === null || view === '') return null
-  const q = new URLSearchParams(view)
-  const task = q.get(INTERVIEW_KEY)
+  const task = readParam('work/runs', view, INTERVIEW_KEY)
   if (task !== null && task !== '') return { kind: 'interview', taskId: task }
-  const run = q.get(PROPOSAL_KEY)
+  const run = readParam('work/runs', view, PROPOSAL_KEY)
   if (run !== null && run !== '') return { kind: 'proposal', runId: run }
   return null
 }

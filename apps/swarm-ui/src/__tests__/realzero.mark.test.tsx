@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AccountsBoard, HoldersBoard } from '../api'
 import type { Result } from '../fetch'
 import type { AccountsPage, LeasePage, LeaseRow, Pool } from '../types'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -156,9 +157,8 @@ describe('Holders draws its real zeros with Mark', () => {
   })
 
   it('names the pool a filter found no lease holding', async () => {
-    window.history.replaceState(null, '', `/capacity/holders?pool=${encodeURIComponent('resource:browser')}`)
     api.loadHolders.mockResolvedValue(ok(holders()))
-    render(<HoldersScreen />)
+    render(<RouteHarness path={`/capacity/holders?pool=${encodeURIComponent('resource:browser')}`}><HoldersScreen /></RouteHarness>)
     await screen.findByText('Every holder', undefined, WAIT)
     const row = document.querySelector('.hold-all tbody tr.hold-empty') as HTMLElement
     expect(row, 'the filtered table drew no empty row').toBeTruthy()

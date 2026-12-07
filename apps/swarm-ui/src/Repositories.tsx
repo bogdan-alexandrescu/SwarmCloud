@@ -19,6 +19,7 @@ import type { QaLink } from './qaTargetsApi'
 import { useRoleGate } from './roleGate'
 import { PageHead } from './Shell'
 import { timeAgo } from './types'
+import { readRaw } from './routeParams'
 import './styles/repositories.css'
 
 /**
@@ -67,7 +68,7 @@ import './styles/repositories.css'
  * registry and ONE `GET /v1/repositories/counts`, never a read per card.
  */
 export function RepositoriesScreen({ view, go, qaLink }: { view: string | null; go: (to: string) => void; qaLink?: QaLink | null }) {
-  const q = new URLSearchParams(view ?? '')
+  const q = { get: (k: string) => readRaw('config/repositories', view, k) }
   const page = q.get('page')
   const repo = q.get('repo')
   if (page === 'register') return <RegisterRepository go={go} repo={repo} />
