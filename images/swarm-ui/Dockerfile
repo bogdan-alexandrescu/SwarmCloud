@@ -141,13 +141,24 @@ FROM ${MIRROR_DOCKER_HUB}/${NGINX_IMAGE}
 # over libxml2 2.13.9-r2 (CVE-2026-86144, HIGH, fixed in 2.13.9-r3): the scan
 # read 2.13.9-r2 in the built image, after this layer, so neither the pinned
 # digest nor the refresh carries the fix; same reason, same fix.
+# The merge train's `build changed images without pushing` (2026-12-06) refused
+# it over libcrypto3 and libssl3 3.5.8-r0 (CVE-2026-107494, HIGH, fixed in
+# 3.5.10-r0; CVE-2026-124709, fixed in 3.5.9-r2) and busybox and ssl_client
+# 1.37.0-r31 (CVE-2026-140044, HIGH, fixed in 1.37.0-r32). Docker Hub's newest
+# tag, 1.31.7-alpine (Alpine 3.24.2, read on 2026-12-06), still ships
+# libcrypto3/libssl3 3.5.9-r0 and busybox 1.37.0-r31 -- checked by listing its
+# packages -- so a pin bump would fail the same gate; Alpine v3.24 main carries
+# 3.5.10-r0 and 1.37.0-r32. busybox-binsh is installed from the same busybox
+# source package, so it moves with busybox, as musl-utils does with musl.
+# Same reason, same fix.
 USER root
 # APT_REFRESH: the build scripts/build-images.sh makes this layer in (every
 # main build and release), so the upgrade below is never an older build's
 # (owner decision 2026-10-14).
 ARG APT_REFRESH=unset
 RUN echo "apk layer of ${APT_REFRESH}" \
- && apk upgrade --no-cache libexpat pcre2 tiff libx11 brotli-libs curl libcurl zlib musl musl-utils libxslt libxml2
+ && apk upgrade --no-cache libexpat pcre2 tiff libx11 brotli-libs curl libcurl zlib musl musl-utils libxslt libxml2 \
+    libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
 # THE ENVIRONMENT, WRITTEN AT START, NOT AT BUILD. nginx's own entrypoint runs
 # every executable script in /docker-entrypoint.d before it starts nginx, as
