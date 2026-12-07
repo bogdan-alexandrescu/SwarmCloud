@@ -1,3 +1,4 @@
+# source-text: contract - the extractor must import nothing impure, and its DOC_GENERIC_BASENAMES must equal changed-guards.sh's GENERIC_BASENAMES
 """The section and edge extractor of the document layer.
 
 docs/design/document-layer.md, "What a document node is" and "Edges", lane
