@@ -1,4 +1,3 @@
-# source-text: fixture - builds and edits a sample checkout and its index, not the repository's code
 """The document layer's lookup subcommands (docs/design/document-layer.md, the
 build plan's "Lookup subcommands"): `docs-for`, `section` on a Markdown file,
 `doc-links`, `doc-search` and `overview`.
