@@ -186,7 +186,9 @@ def test_the_index_tool_pages_the_stored_rows(built):
         for key in snap.keys(layer):
             answer, failed = call(snap, "index", {"layer": layer, "key": key})
             assert not failed, answer
-            assert answer["total"] == snap.entry(layer, key)["records"]
+            entry = snap.entry(layer, key)
+            assert entry is not None
+            assert answer["total"] == entry["records"]
     answer, failed = call(snap, "index", {"layer": "sections", "path": GUIDE})
     assert not failed and answer["key"] == "docs"
     assert [r["path"] for r in answer["rows"]].count(GUIDE) >= 3
@@ -303,6 +305,50 @@ def test_a_staged_blob_that_links_outside_the_snapshot_is_refused(built, tmp_pat
     shutil.move(blob, elsewhere)
     blob.symlink_to(elsewhere)
     _assert_absent_and_the_rest_answers(staged, "doc_edges")
+
+
+def test_a_blobs_directory_that_links_outside_the_snapshot_is_refused(built, tmp_path):
+    """The blobs are all there and sound, but `blobs/` itself is a link out of
+    the staged tree: nothing is opened through it."""
+    staged, _manifest = _staged_copy(built, tmp_path / "s")
+    elsewhere = tmp_path / "elsewhere"
+    shutil.move(staged / "blobs", elsewhere)
+    (staged / "blobs").symlink_to(elsewhere, target_is_directory=True)
+    snap = Snapshot(staged)
+    assert snap.markdown("sections") == [] and "sections" in snap.unreadable
+
+
+class _StoreUnavailable(snapshot_module.SnapshotError):
+    pass
+
+
+class _FlakySource:
+    """A source over the staged blobs whose first read fails as the service's
+    store does when GCS answers 503 (a `SnapshotError` subclass), then recovers."""
+
+    def __init__(self, inner: snapshot_module.DirectorySource) -> None:
+        self.inner = inner
+        self.failures = 1
+
+    def decoded(self, hexdigest: str):
+        if self.failures:
+            self.failures -= 1
+            raise _StoreUnavailable("storage answered HTTP 503")
+        return self.inner.decoded(hexdigest)
+
+
+def test_a_store_fault_is_not_remembered_as_an_unreadable_layer(built):
+    """A transient storage error propagates (the service answers a retryable
+    503) and leaves the cached snapshot able to read the layer next time."""
+    manifest = (built["with"] / "manifest.json").read_bytes()
+    source = _FlakySource(snapshot_module.DirectorySource(built["with"]))
+    snap = Snapshot.from_manifest(manifest, manifest_digest=None, source=source)
+    key = snap.keys("sections")[0]
+    with pytest.raises(_StoreUnavailable):
+        snap.shard("sections", key)
+    assert snap.unreadable == {} and snap.has_layer("sections")
+    answer, failed = call(snap, "index", {"layer": "sections", "key": key})
+    assert not failed and answer["rows"] and "sections" not in snap.unreadable
 
 
 @pytest.mark.parametrize("change", [{"available": False}, {"version": 2}, None])

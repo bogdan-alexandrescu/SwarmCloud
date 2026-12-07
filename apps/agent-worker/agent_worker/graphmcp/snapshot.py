@@ -170,6 +170,14 @@ class SnapshotError(Exception):
     """The snapshot cannot be read as it is. Never answered from."""
 
 
+class CorruptBlob(SnapshotError):
+    """A blob's own bytes are refused: not its name, not gzip, not JSON lines, a
+    name that is not a digest, or a file outside the staged `blobs/`. Unlike a
+    store fault (a `SnapshotError` subclass that is not this one: a 503, a
+    missing object) it will be the same on every read, so a markdown layer
+    holding one reads as absent for good."""
+
+
 # --- the tokenizer and BM25, restated from repo_graph_shards ------------------
 # Keep byte-for-byte equal in behaviour.
 
@@ -284,7 +292,7 @@ def blob_hexdigest(entry: dict) -> str:
     """The hex sha256 a manifest entry names its blob by; refused if it names none."""
     match = _HEX.match(str(entry.get("blob") or ""))
     if not match:
-        raise SnapshotError(f"the manifest names a blob {entry.get('blob')!r} that is "
+        raise CorruptBlob(f"the manifest names a blob {entry.get('blob')!r} that is "
                             "not a sha256 digest")
     return match.group(1)
 
@@ -292,7 +300,7 @@ def blob_hexdigest(entry: dict) -> str:
 def decode_blob(hexdigest: str, data: bytes) -> _Shard:
     """`data` checked against its name, decompressed and parsed: every source's reader."""
     if hashlib.sha256(data).hexdigest() != hexdigest:
-        raise SnapshotError(f"blob {hexdigest[:12]} does not match its name; refused")
+        raise CorruptBlob(f"blob {hexdigest[:12]} does not match its name; refused")
     raw = gzip.decompress(data)
     # One parse of the whole shard as a JSON array: a line is a canonical
     # JSON object, which never holds a raw newline, and one `loads` over
@@ -301,9 +309,9 @@ def decode_blob(hexdigest: str, data: bytes) -> _Shard:
     try:
         rows = json.loads(b"[" + body.replace(b"\n", b",") + b"]") if body else []
     except ValueError:
-        raise SnapshotError(f"blob {hexdigest[:12]} is not JSON lines") from None
+        raise CorruptBlob(f"blob {hexdigest[:12]} is not JSON lines") from None
     if not all(isinstance(row, dict) for row in rows):
-        raise SnapshotError(f"blob {hexdigest[:12]} holds a line that is not a JSON "
+        raise CorruptBlob(f"blob {hexdigest[:12]} holds a line that is not a JSON "
                             "object")
     return _Shard(rows, len(raw))
 
@@ -340,7 +348,8 @@ class DirectorySource:
         blobs = self.root / BLOBS_DIR
         path = blobs / f"{hexdigest}{BLOB_SUFFIX}"
         try:
-            return (not path.is_symlink() and path.is_file()
+            return (not blobs.is_symlink() and not path.is_symlink() and path.is_file()
+                    and blobs.resolve() == self.root.resolve() / BLOBS_DIR
                     and path.resolve().parent == blobs.resolve())
         except OSError:
             return False
@@ -354,7 +363,7 @@ class DirectorySource:
         try:
             data = path.read_bytes()
         except OSError:
-            raise SnapshotError(f"blob {hexdigest[:12]} is named by the manifest but not "
+            raise CorruptBlob(f"blob {hexdigest[:12]} is named by the manifest but not "
                                 "staged") from None
         shard = decode_blob(hexdigest, data)
         self._cache[hexdigest] = shard
@@ -386,9 +395,9 @@ def _markdown_offered(manifest: dict) -> str | None:
     return None
 
 
-#: What reading a markdown shard can raise besides `SnapshotError`: bytes that
-#: match their name but are not gzip (`OSError`, `EOFError`, `zlib.error`).
-_UNREADABLE = (SnapshotError, OSError, EOFError, zlib.error)
+#: What reading a markdown shard can raise that makes the layer absent for good:
+#: `CorruptBlob`, and bytes that match their name but are not gzip (`OSError`, `EOFError`, `zlib.error`).
+_UNREADABLE = (CorruptBlob, OSError, EOFError, zlib.error)
 
 
 def _staged(has: Any, entry: Any) -> bool:
@@ -552,8 +561,10 @@ class Snapshot:
     def shard(self, layer: str, key: str) -> _Shard:
         """The decoded shard of `layer` for `key`; an empty one if there is none.
 
-        A markdown layer's shard that cannot be read makes the layer absent
-        (`_drop`) and reads empty, never raises.
+        A markdown layer's shard whose bytes are refused makes the layer absent
+        (`_drop`) and reads empty. A store fault (a `SnapshotError` that is not
+        `CorruptBlob`) propagates and changes nothing: the snapshot is cached
+        and the next read may succeed.
         """
         entry = self.entry(layer, key)
         if entry is None:
@@ -564,7 +575,7 @@ class Snapshot:
             hexdigest = blob_hexdigest(entry)
             inside = getattr(self.source, "inside", None)
             if callable(inside) and not inside(hexdigest):
-                raise SnapshotError(f"blob {hexdigest[:12]} is not a file inside the staged "
+                raise CorruptBlob(f"blob {hexdigest[:12]} is not a file inside the staged "
                                     "snapshot; refused")
             return self.source.decoded(hexdigest)
         except _UNREADABLE as exc:
