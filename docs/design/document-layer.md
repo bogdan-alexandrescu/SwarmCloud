@@ -7,8 +7,10 @@ with the edges that join them to files, symbols and each other, and a bounded
 overview of each repository generated from the graph. Both are built in the
 index job with no language model. Where the design depends on today's code, it
 names the file and the function, and every such fact was read, not run, on the
-commit above. The owner's decisions are collected at the end; the body follows
-the recommendation in each, and nothing is built before they are answered.
+commit above. The decisions are collected at the end. One was answered by the
+owner on 2026-12-06 (no model-written summaries); the body follows the
+recommendation in each of the others, and nothing is built before they are
+answered.
 
 ---
 
@@ -72,8 +74,8 @@ on this repository:
 * **An outside knowledge-graph tool extracted no Markdown at all when run with
   no language model.** That is the tool measured in
   [the knowledge-graph evaluation](knowledge-graph.md). A document layer cannot
-  come from it without a model, and this design does not want a model in the
-  index job (see "For the owner").
+  come from it without a model, and the owner decided on 2026-12-06 that the
+  index job stays free of one (see "For the owner").
 * **There is plenty of Markdown to index.** This repository holds 282 tracked
   Markdown files: 229 under `docs/`, 35 under `plugin/`, 13 README files and
   `CLAUDE.md`. Together they are 10.8 MB of text, with 6,126 headings, about 886
@@ -853,12 +855,15 @@ built for.
 ## For the owner
 
 These decisions are the owner's. Each lists the options and a recommendation,
-and the body above follows the recommendation.
+and the body above follows the recommendation. The first is decided; the rest
+are open.
 
 * **Whether a workspace may ever opt in to model-written section summaries.**
-  * The options: never; opt-in per workspace, with each summary labelled as
-    model-written and kept in a layer of its own; or on by default.
-  * **Recommended: never**, which is the default.
+  **Decided by the owner on 2026-12-06: never.** The index job stays free of any
+  language model, and agents get the author's own lead and the section text.
+  * The options that were declined: opt-in per workspace, with each summary
+    labelled as model-written and kept in a layer of its own; and on by
+    default.
   * Why: summaries would put a model in the index job, with its cost, its
     latency, and text no reader can check against the file. The lead and the
     section itself already give the agent the author's own words. Revisit only
