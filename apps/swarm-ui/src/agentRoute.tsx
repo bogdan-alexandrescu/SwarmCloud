@@ -69,16 +69,33 @@ export function samePlace(a: AgentPlace, b: AgentPlace): boolean {
 }
 
 /**
+ * Whether a move only opens another file of the same pane (the Changes pane's
+ * file list): the diff viewer and the patch window it is drawn in stay on
+ * screen, so their keys (`diff.*`, `offset`) still describe it.
+ */
+function sameViewerOtherFile(a: AgentPlace, b: AgentPlace): boolean {
+  return (
+    a.taskId !== null &&
+    a.taskId === b.taskId &&
+    a.taskPane === b.taskPane &&
+    (a.artifact ?? null) === (b.artifact ?? null) &&
+    (a.staged ?? null) === (b.staged ?? null) &&
+    (b.file ?? null) !== null
+  )
+}
+
+/**
  * The view a navigation within the Agents route lands with: the link's own
  * view, plus the current list keys when the link names none, plus the current
- * pane keys when the link stays on the same place and names none of its own.
- * Null for an empty view.
+ * pane keys when the link stays on the same place, or only opens another file
+ * in the same viewer, and names none of its own. Null for an empty view.
  */
 export function carryView(from: AgentPlace & { view?: string | null }, to: AgentPlace & { view?: string | null }): string | null {
   const now = splitView(from.view)
   const link = splitView(to.view)
   const list = link.list !== '' ? link.list : now.list
-  const pane = link.pane !== '' || !samePlace(from, to) ? link.pane : now.pane
+  const keep = samePlace(from, to) || sameViewerOtherFile(from, to)
+  const pane = link.pane !== '' || !keep ? link.pane : now.pane
   const view = joinView(list, pane)
   return view === '' ? null : view
 }
