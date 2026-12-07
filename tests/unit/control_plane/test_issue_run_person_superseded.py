@@ -11,6 +11,7 @@ open, because nothing merged.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
 
 from swarm_api import issuecomments, issueruns, planhistory
 from swarm_api.issueruns import IssueRun, RunState, plan_digest
@@ -22,8 +23,8 @@ AT = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
 SUPERSEDED = "superseded_by_person_push"
 
 
-def _run(**overrides) -> IssueRun:
-    base = dict(
+def _run(**overrides: Any) -> IssueRun:
+    base: dict[str, Any] = dict(
         id="ir_" + "5" * 20, tenant_id="eng", created_by="alice@example.com", created_at=AT,
         updated_at=AT, state=RunState.DONE, issue=parse_issue_ref(REF),
         plan_approval="required", auto_merge=True, fix_rounds=3, planner_task_id="task_p",
@@ -58,7 +59,9 @@ def test_the_status_comment_says_a_person_pushed_and_closes_nothing():
 
 
 def test_plan_history_words_it_as_superseded_by_a_persons_push():
-    how, why = planhistory.ending(_run())
+    ending = planhistory.ending(_run())
+    assert ending is not None
+    how, why = ending
 
     assert how == "superseded by a person's push: its pull request green and left to them"
     assert why == "pull request #57"
@@ -67,6 +70,8 @@ def test_plan_history_words_it_as_superseded_by_a_persons_push():
 def test_a_plain_done_run_reads_as_before():
     run = _run(outcome=None)
 
-    assert planhistory.ending(run)[0] == "done, its pull request green but not merged"
+    ending = planhistory.ending(run)
+    assert ending is not None
+    assert ending[0] == "done, its pull request green but not merged"
     assert issuecomments.status_phase(run) == "checks green, ready to merge"
     assert "**Outcome:**" not in issuecomments.render_status_comment(run)

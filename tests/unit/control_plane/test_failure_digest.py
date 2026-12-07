@@ -762,6 +762,7 @@ def test_the_content_reader_reads_a_streams_last_bytes_in_the_tasks_own_tenant()
     content = fd.ApiContent(inspection=inspection, log_view=None)
     tail = content.log_tail(task("ours", tenant=PLATFORM), "agent_stderr")
     # MUTATION: read from offset 0 only and the end of the log, which explains it, is lost.
+    assert tail is not None
     assert tail.endswith("THE END") and len(tail.encode()) <= fd.LOG_TAIL_BYTES
     assert {c["tenant_id"] for c in inspection.calls} == {PLATFORM}
     assert all(c["stream"] == ["agent_stderr"] for c in inspection.calls)
@@ -781,6 +782,7 @@ def test_platform_log_lines_read_only_swarm_services_for_the_agents_own_attempts
     content = fd.ApiContent(inspection=FakeInspection(""), log_view=VIEW, logs=logs)
     attempts = [{"attempt_id": "att_1"}, {"attempt_id": 'att_2" OR true'}]
     lines = content.platform_logs(task("ours", tenant=PLATFORM, completed_at=at(1)), attempts)
+    assert lines is not None
     assert "lease silent" in lines
     view, filter_text, _ = logs.calls[0]
     assert view == VIEW

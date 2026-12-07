@@ -2365,18 +2365,22 @@ def _base_merge_parent(
         data = _read_commit(writer, ref, token, sha)
     except ForgeWriteNotFound:
         return None, f"{sha[:12]} is not a commit GitHub has"
-    parents = [
-        p.get("sha") for p in data.get("parents") or []
-        if isinstance(p, Mapping) and isinstance(p.get("sha"), str) and p.get("sha")
+    parents: list[str] = [
+        sha_ for p in data.get("parents") or []
+        if isinstance(p, Mapping) and isinstance(sha_ := p.get("sha"), str) and sha_
     ]
     if len(parents) != 2:
         return None, f"{sha[:12]} is not a merge (it has {len(parents)} parents)"
-    detail = data.get("commit") if isinstance(data.get("commit"), Mapping) else {}
-    committer = detail.get("committer") if isinstance(detail.get("committer"), Mapping) else {}
-    verification = (
-        detail.get("verification") if isinstance(detail.get("verification"), Mapping) else {}
+    raw_detail = data.get("commit")
+    detail: Mapping[str, Any] = raw_detail if isinstance(raw_detail, Mapping) else {}
+    raw_committer = detail.get("committer")
+    committer: Mapping[str, Any] = raw_committer if isinstance(raw_committer, Mapping) else {}
+    raw_verification = detail.get("verification")
+    verification: Mapping[str, Any] = (
+        raw_verification if isinstance(raw_verification, Mapping) else {}
     )
-    email = committer.get("email") if isinstance(committer.get("email"), str) else ""
+    raw_email = committer.get("email")
+    email: str = raw_email if isinstance(raw_email, str) else ""
     if verification.get("verified") is not True or email.lower() != GITHUB_COMMITTER_EMAIL:
         return None, f"{sha[:12]} was not committed and signed by GitHub"
     if not base:
@@ -2438,9 +2442,10 @@ def _person_lane_heads(ctx: Any, tenant_id: str, run: IssueRun) -> dict[str, str
         )
         for snap in query.stream():
             doc = snap.to_dict() or {}
-            metadata = doc.get("metadata") if isinstance(doc.get("metadata"), Mapping) else {}
-            dispatch = metadata.get(DISPATCH_METADATA_KEY)
-            dispatch = dispatch if isinstance(dispatch, Mapping) else {}
+            raw_metadata = doc.get("metadata")
+            metadata: Mapping[str, Any] = raw_metadata if isinstance(raw_metadata, Mapping) else {}
+            raw_dispatch = metadata.get(DISPATCH_METADATA_KEY)
+            dispatch: Mapping[str, Any] = raw_dispatch if isinstance(raw_dispatch, Mapping) else {}
             published = dispatch.get(publishtopr.DISPATCH_FIELD)
             named = (dispatch.get("continues") if via == "continues"
                      else published.get("task_id") if isinstance(published, Mapping) else None)
@@ -2498,14 +2503,17 @@ def _persons_push(
     parents = [p for p in data.get("parents") or [] if isinstance(p, Mapping)]
     if len(parents) > 2:
         return None
-    detail = data.get("commit") if isinstance(data.get("commit"), Mapping) else {}
-    message = detail.get("message") if isinstance(detail.get("message"), str) else ""
+    raw_detail = data.get("commit")
+    detail: Mapping[str, Any] = raw_detail if isinstance(raw_detail, Mapping) else {}
+    raw_message = detail.get("message")
+    message: str = raw_message if isinstance(raw_message, str) else ""
     lines = message.strip().splitlines()
     if lines and lines[-1].startswith(WORKER_COMMIT_LINE):
         return None
-    committer = detail.get("committer") if isinstance(detail.get("committer"), Mapping) else {}
-    email = committer.get("email") if isinstance(committer.get("email"), str) else ""
-    email = email.lower()
+    raw_committer = detail.get("committer")
+    committer: Mapping[str, Any] = raw_committer if isinstance(raw_committer, Mapping) else {}
+    raw_email = committer.get("email")
+    email: str = (raw_email if isinstance(raw_email, str) else "").lower()
     if email in PLATFORM_COMMITTER_EMAILS:
         return None
     login = _login(data.get("author") if email == GITHUB_COMMITTER_EMAIL else data.get("committer"))
