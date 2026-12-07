@@ -90,8 +90,6 @@ MAX_ATTACHMENTS = 20
 #: fixed lines never crowd out the callers.
 LINE_MAX_CHARS = 300
 
-_TRAILERS = ("cut ", "possibly incomplete:", "walk truncated:", "not indexed:",
-             "ambiguous:", "unknown:")
 _SEPARATORS = ("&&", "||", ";", "|", "&", "\n", "(", ")", "<", ">", "`", "$(")
 
 
@@ -133,11 +131,17 @@ def read_target(tool_name: Any, tool_input: Any) -> str | None:
 
 def _checkout_relative(raw: str, cwd: Any, workdir: Path) -> tuple[str, Path] | None:
     """(`raw` relative to the step's checkout, its resolved path), or None
-    when it is outside that checkout, absent or not a regular file."""
-    root = workdir.resolve()
-    base = Path(cwd) if isinstance(cwd, str) and cwd.strip() else root
-    target = (base / raw).resolve()
-    if root not in target.parents or not target.is_file():
+    when it is outside that checkout, absent, not a regular file, or cannot
+    be resolved: a symlink loop (`loop.py -> loop.py`) raises `RuntimeError`
+    from `Path.resolve` on Python 3.11 and `OSError` (ELOOP) on later ones;
+    such a file is not attachable and the call goes on."""
+    try:
+        root = workdir.resolve()
+        base = Path(cwd) if isinstance(cwd, str) and cwd.strip() else root
+        target = (base / raw).resolve()
+        if root not in target.parents or not target.is_file():
+            return None
+    except (OSError, RuntimeError):
         return None
     return target.relative_to(root).as_posix(), target
 
@@ -288,19 +292,28 @@ def _settle(state_path: Path, outcome: str, key: str, wait: float = LOCK_SECONDS
 
 # --- the answers -------------------------------------------------------------------
 
-def _ask(graph: lookup.Graph, argv: list[str]) -> tuple[int, list[str]]:
+def _split(text: str) -> list[str]:
+    return text.rstrip("\n").split("\n") if text else []
+
+
+def _ask(graph: lookup.Graph, argv: list[str]) -> tuple[int, list[str], list[str]]:
+    """(exit code, header and rows, trailers). The command hands its trailer
+    lines over apart (`lookup.answer`'s `note`), so a row is never told from
+    a trailer by its text: a file named `cut 3 of 999; next page.py` is a row."""
     out: list[str] = []
-    code = lookup.answer(graph, argv, out.append)
-    return code, "".join(out).rstrip("\n").split("\n")
+    notes: list[str] = []
+    code = lookup.answer(graph, argv, out.append, note=notes.append)
+    return code, _split("".join(out)), _split("".join(notes))
 
 
 def _rows(lines: list[str]) -> list[str]:
-    return [line for line in lines[1:] if line and not line.startswith(_TRAILERS)]
+    """The rows: every line after the header."""
+    return [line for line in lines[1:] if line]
 
 
-def _total(lines: list[str]) -> int:
-    """TOTAL from the command's `cut K of TOTAL` line; 0 when it has none."""
-    for line in lines:
+def _total(notes: list[str]) -> int:
+    """TOTAL from the command's `cut K of TOTAL` trailer; 0 when it has none."""
+    for line in notes:
         if line.startswith("cut "):
             try:
                 return int(line.split(";", 1)[0].rsplit(" ", 1)[1])
@@ -315,20 +328,22 @@ def _clip(text: str) -> str:
 
 def search_answer(graph: lookup.Graph, name: str) -> tuple[str, str | None]:
     """(outcome, attachment) for a search for `name`."""
-    code, defined = _ask(graph, ["def", "--", name])
+    code, defined, _ = _ask(graph, ["def", "--", name])
     if code == lookup.EXIT_AMBIGUOUS:
         return "skipped_ambiguous", None
     if code != lookup.EXIT_OK or not _rows(defined):
         return "skipped_unknown", None
-    _, callers = _ask(graph, ["callers", "--limit", str(SEARCH_MAX_LINES), "--", name])
-    _, tests = _ask(graph, ["tests", "--limit", str(SEARCH_MAX_LINES), "--", name])
+    _, callers, caller_notes = _ask(graph, ["callers", "--limit", str(SEARCH_MAX_LINES),
+                                            "--", name])
+    _, tests, test_notes = _ask(graph, ["tests", "--limit", str(SEARCH_MAX_LINES), "--", name])
     caller_rows, test_rows = _rows(callers), _rows(tests)
-    caller_total, test_total = _total(callers), _total(tests)
+    caller_total, test_total = _total(caller_notes), _total(test_notes)
     first = _clip(f"code index (swarm-lookup) for {name}: {defined[0]}")
     definition = _clip(f"def {_rows(defined)[0]}")
     # The command's own marks, each saying which list it is about.
-    marks = [f"{line} ({what})" for what, lines in (("callers", callers), ("tests", tests))
-             for line in lines if line.startswith(("possibly incomplete:", "walk truncated:"))]
+    marks = [f"{line} ({what})" for what, notes in (("callers", caller_notes),
+                                                    ("tests", test_notes))
+             for line in notes if line.startswith(("possibly incomplete:", "walk truncated:"))]
 
     def last(shown_callers: int, shown_tests: int) -> str:
         more = []
@@ -375,14 +390,15 @@ def search_answer(graph: lookup.Graph, name: str) -> tuple[str, str | None]:
 
 def read_answer(graph: lookup.Graph, relative: str) -> tuple[str, str | None]:
     """(outcome, attachment) for a whole-file read of `relative`."""
-    code, outline = _ask(graph, ["outline", "--limit", str(OUTLINE_MAX_LINES), "--", relative])
+    code, outline, outline_notes = _ask(graph, ["outline", "--limit", str(OUTLINE_MAX_LINES),
+                                                "--", relative])
     if code == lookup.EXIT_AMBIGUOUS:
         return "skipped_ambiguous", None
     rows = _rows(outline)
     if code != lookup.EXIT_OK or not rows:
         return "skipped_unknown", None
     rows = rows[:OUTLINE_MAX_LINES]
-    total = _total(outline) or len(rows)
+    total = _total(outline_notes) or len(rows)
     shown = lookup.visible(relative)
     quoted = shlex.quote(shown)
     if quoted.startswith("-"):
@@ -518,8 +534,9 @@ def main(argv: list[str], stdin: Any = None, stdout: Any = None) -> int:
             stdout.write(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "additionalContext": attachment}}))
             stdout.flush()
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        # Fail open: the call runs unchanged.
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        # Fail open: the call runs unchanged (`RuntimeError` with its
+        # `RecursionError`, as `_FAIL_OPEN` has it).
         return 0
     return 0
 
