@@ -86,7 +86,7 @@ from agent_worker.graphmcp.snapshot import (
 #: The version of every handler's output (graph-service.md §5.2): part of the
 #: shared service's result-cache key. Bump it in the same change as any edit
 #: that changes an answer; a test holds the two together.
-TOOLS_VERSION = "2"
+TOOLS_VERSION = "3"
 #: §7.7: an answer is capped at 4 KiB, paged beyond.
 ANSWER_CAP = 4096
 #: `search`'s default and largest result count.
@@ -1202,6 +1202,289 @@ def tool_slice(snap: Snapshot, args: dict) -> Computed:
     return Computed(head, rows)
 
 
+# --- the terse lookup command's one handler -----------------------------------
+
+#: TERSE LOOKUP (graph_shape `terse`; `lookup.py` is the command). Measured on
+#: this platform: steps that had the code graph called it in 62 of 903 cases,
+#: while text searches were 53 to 71 percent of build-step tool calls. The
+#: graph reached the agent as a JSON tool behind a skill; agents work in the
+#: shell with grep and file reads. So `swarm-lookup` gives the same graph as
+#: plain lines, and this handler computes its rows: in HANDLERS like `slice`,
+#: so the shared service answers it with the step's ticket and the staged
+#: server from its snapshot, but in no shape's tool list.
+#:
+#: Every row is `{path, line, kind, name, ...}`, sorted by path, then line,
+#: then name, so one snapshot gives one answer and a cursor is an offset into
+#: it. `evidence` is on an edge row only when the edge is not a language-server
+#: edge (`lsp`); the head counts `edges` and `heuristic` over the whole answer.
+#: A name that matches several symbols answers `ambiguous` with the candidates
+#: as rows, never a guess; zero rows is the command's `unknown`.
+LOOKUP_OPS = ("def", "callers", "callees", "tests", "importers", "outline", "section",
+              "affected")
+LOOKUP_LSP = "lsp"
+LOOKUP_DEFAULT_DEPTH = 1
+#: The source files a dotted module may name, tried in this order.
+MODULE_SUFFIXES = (".py", "/__init__.py", ".ts", ".tsx", ".js", "/index.ts", "/index.js",
+                   ".go", ".sh", ".tf")
+
+
+def _lookup_key(row: dict) -> tuple:
+    return (str(row.get("path")), row.get("line") or 0, str(row.get("name")),
+            str(row.get("kind")))
+
+
+def _symbol_row(snap: Snapshot, symbol_id: str) -> dict:
+    """A definition row: where `symbol_id` is, its range and its kind."""
+    found = snap.symbol(symbol_id) or {}
+    row: dict[str, Any] = {"path": path_of(symbol_id), "line": found.get("start_line") or 1,
+                           "kind": found.get("kind") or "symbol",
+                           "name": name_of(symbol_id) or symbol_id}
+    if found.get("end_line"):
+        row["end"] = found["end_line"]
+    return row
+
+
+def _heuristic(evidence: Any) -> str | None:
+    """None for a language-server edge, else the edge's evidence."""
+    return None if evidence == LOOKUP_LSP else str(evidence or "unknown")
+
+
+def _lookup_symbol(snap: Snapshot, text: str) -> tuple[str | None, list[str]]:
+    """(the one symbol `text` names, []), (None, the candidates) when several
+    match exactly, or (None, []) when none does. Never a best guess: the
+    command prints the candidates and lets the agent pick."""
+    if "#" in text:
+        return (text, []) if snap.symbol(text) is not None else (None, [])
+    exact = [c for c in _candidates(snap, text, text) if _matches(c, text)]
+    if len(exact) == 1:
+        return exact[0], []
+    return None, exact
+
+
+def _ambiguous(snap: Snapshot, head: dict, candidates: list[str]) -> Computed:
+    rows = sorted((_symbol_row(snap, c) for c in candidates), key=_lookup_key)
+    return Computed({**head, "ambiguous": len(candidates)}, rows)
+
+
+def _edge_counts(head: dict, rows: list[dict]) -> dict:
+    head["edges"] = len(rows)
+    head["heuristic"] = sum(1 for r in rows if r.get("evidence"))
+    return head
+
+
+def _module_files(snap: Snapshot, target: str) -> list[str]:
+    """The indexed files a dotted module (`pkg.mod`) or a path names."""
+    clean = _file_arg(target)
+    if snap.file(clean) is not None:
+        return [clean]
+    if "/" in clean:
+        return []
+    suffix = clean.replace(".", "/")
+    stem_dir = posixpath.dirname(suffix)
+    found: list[str] = []
+    # The files layer is keyed by directory: only directories ending in the
+    # module's own are read.
+    dirs = [k for k in snap.keys("files")
+            if k == (stem_dir or ".") or (stem_dir and k.endswith("/" + stem_dir))]
+    for directory in sorted(dirs):
+        base = suffix if directory == "." else f"{directory}/{posixpath.basename(suffix)}"
+        for ending in MODULE_SUFFIXES:
+            path = f"{base}{ending}"
+            if snap.file(path) is not None:
+                found.append(path)
+                break
+    return found
+
+
+def _callers_rows(snap: Snapshot, roots: list[str], depth: int) -> tuple[list[dict], bool]:
+    """Every non-import edge into `roots`, `depth` hops up, one row per call
+    site, bounded as `impact` is."""
+    seen = set(roots)
+    rows: list[dict] = []
+    frontier = list(roots)
+    truncated = False
+    for level in range(1, depth + 1):
+        following: list[str] = []
+        for node in frontier:
+            for edge in snap.callers(node):
+                if edge.get("kind") == "import":
+                    continue
+                caller = str(edge.get("from"))
+                row: dict[str, Any] = {"path": str(edge.get("path") or path_of(caller)),
+                                       "line": edge.get("line") or 0,
+                                       "kind": str(edge.get("kind") or "call"),
+                                       "name": name_of(caller) or caller}
+                if level > 1:
+                    row.update(depth=level, via=name_of(node) or node)
+                why = _heuristic(edge.get("evidence"))
+                if why:
+                    row["evidence"] = why
+                rows.append(row)
+                if caller not in seen:
+                    if len(seen) - len(roots) >= IMPACT_MAX_NODES:
+                        truncated = True
+                        continue
+                    seen.add(caller)
+                    following.append(caller)
+        frontier = following
+    return rows, truncated
+
+
+def _test_rows(snap: Snapshot, found: list[dict]) -> list[dict]:
+    tests: dict[str, dict] = {}
+    for item in found:
+        test = str(item.get("test"))
+        confidence = item.get("confidence") or 0
+        have = tests.get(test)
+        if have is not None and confidence <= have["confidence"]:
+            continue
+        if "#" in test:
+            row = _symbol_row(snap, test)
+            row.pop("end", None)
+            row["kind"] = "test"
+        else:
+            row = {"path": test, "line": 1, "kind": "test-file", "name": posixpath.basename(test)}
+        row["confidence"] = confidence
+        why = _heuristic(item.get("evidence"))
+        if why:
+            row["evidence"] = why
+        tests[test] = row
+    return list(tests.values())
+
+
+def tool_lookup(snap: Snapshot, args: dict) -> Computed:
+    """The terse lookup command's rows (`LOOKUP_OPS`), sorted, see above."""
+    args = _args(args, {"op", "target", "targets", "name", "depth", "cursor"}, {"op"})
+    op = args.get("op")
+    if op not in LOOKUP_OPS:
+        raise ToolInputError(f"op must be one of {', '.join(LOOKUP_OPS)}")
+    head: dict[str, Any] = {"op": op}
+    if op == "affected":
+        targets = list(dict.fromkeys(_file_arg(t) for t in _strings(args, "targets")))
+        if not targets:
+            raise ToolInputError("targets must name at least one file")
+        return _lookup_affected(snap, head, targets)
+    target = _string(args, "target")
+    if op in ("def", "callers", "callees") or (op == "tests" and snap.file(
+            _file_arg(target)) is None):
+        symbol, candidates = _lookup_symbol(snap, target)
+        if symbol is None:
+            if len(candidates) > 1:
+                return _ambiguous(snap, {**head, "query": target}, candidates)
+            return Computed({**head, "query": target}, [])
+        head["symbol"] = symbol
+        if op == "def":
+            row = _symbol_row(snap, symbol)
+            signature = snap.signature(symbol)
+            if signature and signature.get("signature"):
+                row["sig"] = str(signature["signature"])[:SHOWN_TEXT]
+            return Computed(head, [row])
+        if op == "callers":
+            depth = _int(args, "depth", LOOKUP_DEFAULT_DEPTH, 1, IMPACT_MAX_DEPTH)
+            rows, truncated = _callers_rows(snap, [symbol], depth)
+            head.update(depth=depth, truncated=truncated)
+            return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+        if op == "callees":
+            rows = []
+            for edge in snap.callees(symbol):
+                if edge.get("kind") == "import":
+                    continue
+                callee = str(edge.get("to"))
+                if "#" in callee and snap.symbol(callee) is not None:
+                    row = _symbol_row(snap, callee)
+                else:
+                    row = {"path": str(edge.get("path") or path_of(symbol)),
+                           "line": edge.get("line") or 0, "kind": str(edge.get("kind") or "call"),
+                           "name": callee}
+                row["at"] = edge.get("line") or 0
+                why = _heuristic(edge.get("evidence"))
+                if why:
+                    row["evidence"] = why
+                rows.append(row)
+            return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+        rows = _test_rows(snap, snap.tests(symbol))
+        return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+    if op == "importers":
+        files = _module_files(snap, target)
+        if len(files) > 1:
+            return Computed({**head, "query": target, "ambiguous": len(files)},
+                            [{"path": f, "line": 1, "kind": "module", "name": f} for f in files])
+        if not files:
+            return Computed({**head, "query": target}, [])
+        head["file"] = files[0]
+        rows = []
+        for edge in snap.callers(files[0]):
+            if edge.get("kind") != "import":
+                continue
+            row = {"path": str(edge.get("path") or edge.get("from")),
+                   "line": edge.get("line") or 0, "kind": "import", "name": files[0]}
+            why = _heuristic(edge.get("evidence"))
+            if why:
+                row["evidence"] = why
+            rows.append(row)
+        return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+    path = _file_arg(target)
+    head["file"] = path
+    if op == "tests":
+        file = snap.file(path) or {}
+        found = [row for symbol in snap.symbols_in(path)
+                 for row in snap.tests(str(symbol.get("id")))]
+        rows = _test_rows(snap, found + list(file.get("tests") or []))
+        return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+    indexed = snap.file(path) is not None
+    symbols = [s for s in snap.symbols_in(path) if s.get("kind") != "local"] if indexed else []
+    if op == "outline":
+        # The file's code symbols with their ranges, nothing else: an HTTP
+        # route is an index record on its handler's decorator line (no range
+        # of its own, a name with spaces); `def` and `callers` still reach it.
+        rows = [_symbol_row(snap, str(s["id"])) for s in symbols if s.get("kind") != "route"]
+        return Computed(head, sorted(rows, key=_lookup_key))
+    # section: the one symbol `name` names in the file, or (no name) whether
+    # the file is indexed; the command reads the lines from the checkout.
+    head["indexed"] = indexed
+    if "name" not in args:
+        return Computed(head, [])
+    name = _string(args, "name")
+    exact = f"{path}#{name}"
+    if snap.symbol(exact) is not None:
+        return Computed(head, [_symbol_row(snap, exact)])
+    matching = [str(s["id"]) for s in symbols
+                if name_of(str(s["id"])) == name or name_of(str(s["id"])).endswith("." + name)]
+    if len(matching) > 1:
+        return _ambiguous(snap, {**head, "query": name}, matching)
+    return Computed(head, [_symbol_row(snap, m) for m in matching])
+
+
+def _lookup_affected(snap: Snapshot, head: dict, targets: list[str]) -> Computed:
+    """Callers of every symbol the files define, from outside the symbol, and
+    the tests covering them: what a change to the files can break."""
+    unknown = [t for t in targets if snap.file(t) is None]
+    known = [t for t in targets if t not in unknown]
+    roots = [str(s["id"]) for path in known for s in snap.symbols_in(path)
+             if s.get("kind") != "local"]
+    rows: list[dict] = []
+    for root in roots:
+        for edge in snap.callers(root):
+            if edge.get("kind") == "import":
+                continue
+            caller = str(edge.get("from"))
+            row: dict[str, Any] = {"path": str(edge.get("path") or path_of(caller)),
+                                   "line": edge.get("line") or 0,
+                                   "kind": str(edge.get("kind") or "call"),
+                                   "name": name_of(caller) or caller, "of": name_of(root)}
+            why = _heuristic(edge.get("evidence"))
+            if why:
+                row["evidence"] = why
+            rows.append(row)
+    found = [row for root in roots for row in snap.tests(root)]
+    found += [row for path in known for row in (snap.file(path) or {}).get("tests") or []]
+    rows += _test_rows(snap, found)
+    head["files"] = len(known)
+    if unknown:
+        head["unknown"] = unknown[:SHOWN_CANDIDATES]
+    return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+
+
 HANDLERS: dict[str, Callable[[Snapshot, Any], Computed]] = {
     "search": tool_search,
     "context": tool_context,
@@ -1214,6 +1497,7 @@ HANDLERS: dict[str, Callable[[Snapshot, Any], Computed]] = {
     "call_graph": tool_call_graph,
     "index": tool_index,
     "slice": tool_slice,
+    "lookup": tool_lookup,
 }
 
 
