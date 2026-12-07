@@ -133,11 +133,17 @@ def read_target(tool_name: Any, tool_input: Any) -> str | None:
 
 def _checkout_relative(raw: str, cwd: Any, workdir: Path) -> tuple[str, Path] | None:
     """(`raw` relative to the step's checkout, its resolved path), or None
-    when it is outside that checkout, absent or not a regular file."""
-    root = workdir.resolve()
-    base = Path(cwd) if isinstance(cwd, str) and cwd.strip() else root
-    target = (base / raw).resolve()
-    if root not in target.parents or not target.is_file():
+    when it is outside that checkout, absent, not a regular file, or cannot
+    be resolved: a symlink loop (`loop.py -> loop.py`) raises `RuntimeError`
+    from `Path.resolve` on Python 3.11 and `OSError` (ELOOP) on later ones;
+    such a file is not attachable and the call goes on."""
+    try:
+        root = workdir.resolve()
+        base = Path(cwd) if isinstance(cwd, str) and cwd.strip() else root
+        target = (base / raw).resolve()
+        if root not in target.parents or not target.is_file():
+            return None
+    except (OSError, RuntimeError):
         return None
     return target.relative_to(root).as_posix(), target
 
@@ -518,8 +524,9 @@ def main(argv: list[str], stdin: Any = None, stdout: Any = None) -> int:
             stdout.write(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "additionalContext": attachment}}))
             stdout.flush()
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        # Fail open: the call runs unchanged.
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        # Fail open: the call runs unchanged (`RuntimeError` with its
+        # `RecursionError`, as `_FAIL_OPEN` has it).
         return 0
     return 0
 
