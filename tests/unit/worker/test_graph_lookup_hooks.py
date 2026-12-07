@@ -673,3 +673,25 @@ def test_a_below_threshold_read_does_not_use_up_the_file_or_a_slot(state, checko
         assert lookup_hooks.respond(state, _read(small)) is None
     counts = _counts(state)
     assert counts[READ] == 0 and counts["skipped_cap"] == 0 and counts["skipped_time"] == 0
+
+
+# --------------------------------------------------------------------------
+# review of the merged hooks: a symlink loop, trailer-shaped file names
+# --------------------------------------------------------------------------
+
+def test_a_read_of_a_symlink_loop_exits_0_with_nothing_attached(state, checkout):
+    """`loop.py -> loop.py`: resolving it raises RuntimeError('Symlink loop')
+    on some Pythons and OSError (ELOOP) on others; either way the real entry
+    script attaches nothing, prints no traceback and exits 0."""
+    loop = checkout / "loop.py"
+    loop.symlink_to("loop.py")
+    for call in (_read(loop), _read(Path("loop.py")), _bash("cat loop.py")):
+        raw = json.dumps({**call, "cwd": str(checkout), "hook_event_name": "PreToolUse"})
+        done = subprocess.run([sys.executable, "-I", str(claude_code.GRAPH_LOOKUP_HOOK),
+                               str(state)], input=raw, capture_output=True, text=True,
+                              timeout=60)
+        assert done.returncode == 0, done.stderr
+        assert done.stdout == "", done.stdout
+        assert "Traceback" not in done.stderr, done.stderr
+    assert lookup_hooks.respond(state, {**_read(loop), "cwd": str(checkout)}) is None
+
