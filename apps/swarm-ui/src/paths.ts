@@ -670,6 +670,17 @@ export function addressToPath(address: string, agentTab: AgentTab = 'live'): str
   // An address this console does not know lands on Overview, as it always
   // did, and names no workspace: it is not a link to a scoped page.
   if (path === null) return '/overview'
+  return linkPath(path)
+}
+
+/**
+ * A console path a screen writes itself (`/runs/<id>`, `/workflows/<id>`,
+ * `/agents/waiting`, Home's `/`) as an in-app link's `href`: with a link
+ * workspace set and the path's page workspace-scoped, `workspace=<id>` is its
+ * last query pair, so a cmd-click or a copied link opens in the workspace it
+ * was drawn in (issue 521). With none set it is returned unchanged.
+ */
+export function linkPath(path: string): string {
   const ws = linkWorkspace()
   return ws !== null && pathIsWorkspaceScoped(path) ? withWorkspace(path, ws) : path
 }
@@ -708,6 +719,8 @@ const PATH_SECTIONS: Readonly<Record<string, readonly [string, string]>> = {
   settings: ['settings', 'profile'],
   help: ['help', ''],
   onboarding: [GITHUB_CALLBACK_ADDRESS, ''],
+  // Home, the console's root `/` (Spine.tsx `hrefOf`): no address writes it, a link does.
+  '': ['home', ''],
 }
 
 /** Whether a path `addressToPath` wrote is a page whose reads the workspace in hand scopes. */

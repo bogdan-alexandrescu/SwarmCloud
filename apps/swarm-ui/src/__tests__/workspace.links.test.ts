@@ -14,7 +14,9 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { addressToPath, addressToPathIn, pathToAddress, withQuery } from '../paths'
+import { addressToPath, addressToPathIn, linkPath, pathToAddress, withQuery } from '../paths'
+import { hrefOf } from '../Spine'
+import { EMPTY_QUERY, listHref, workflowHref } from '../workflowlist'
 import { classifiedTabs, isWorkspaceScoped, linkWorkspace, setLinkWorkspace, withoutWorkspace } from '../workspaceAddress'
 
 /** What `addressToPath(address)` wrote before this step, one row at least per section, captured from the code then. */
@@ -213,5 +215,34 @@ describe('withQuery: a caller adding its own pairs to a written path', () => {
     expect(withQuery('/capacity/holders?workspace=eng', 'pool=x')).toBe('/capacity/holders?pool=x&workspace=eng')
     expect(withQuery('/agents/live/t_1/browser?workspace=eng', 'theater=1&wf=w')).toBe('/agents/live/t_1/browser?theater=1&wf=w&workspace=eng')
     expect(withQuery('/automate/pipeline?workspace=eng#later', 'source=x')).toBe('/automate/pipeline?source=x&workspace=eng#later')
+  })
+})
+
+describe('linkPath: a path a screen writes itself', () => {
+  // The review of issue 521 found run and workflow rows, Overview's tiles,
+  // Timeline's tabs and Home written as literal hrefs that named no workspace.
+  const SCOPED = ['/', '/runs/r_1', '/workflows/wf_1', '/agents/waiting', '/agents/recent/t_1/attempts', '/timeline', '/timeline/outcomes?range=7d', '/capacity/pools', '/config/secrets', '/overview']
+  const UNSCOPED = ['/admin/limits', '/help', '/settings/profile']
+
+  it('is unchanged with no link workspace set', () => {
+    for (const p of [...SCOPED, ...UNSCOPED]) expect(linkPath(p)).toBe(p)
+  })
+
+  it('names the link workspace once on a scoped page, last, and never on an unscoped one', () => {
+    setLinkWorkspace(WS)
+    expect(linkPath('/runs/r_1')).toBe(`/runs/r_1?workspace=${WS}`)
+    expect(linkPath('/timeline/outcomes?range=7d')).toBe(`/timeline/outcomes?range=7d&workspace=${WS}`)
+    expect(linkPath('/')).toBe(`/?workspace=${WS}`)
+    for (const p of SCOPED) expect(linkPath(p).split('workspace=').length - 1).toBe(1)
+    for (const p of UNSCOPED) expect(linkPath(p)).toBe(p)
+  })
+
+  it("Home's spine link and the Workflows list's hrefs name it", () => {
+    expect(hrefOf('home')).toBe('/')
+    expect(listHref(EMPTY_QUERY)).toBe('/workflows')
+    setLinkWorkspace(WS)
+    expect(hrefOf('home')).toBe(`/?workspace=${WS}`)
+    expect(listHref(EMPTY_QUERY)).toBe(`/workflows?workspace=${WS}`)
+    expect(workflowHref('wf_1', EMPTY_QUERY, 'table')).toBe(`/workflows/wf_1/table?workspace=${WS}`)
   })
 })

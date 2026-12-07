@@ -47,6 +47,7 @@ import {
 } from './api'
 import { agentKind, agentName, shortTaskId } from './agentlist'
 import { HELP } from './help'
+import { linkPath } from './paths'
 import { eventKind } from './events'
 import type { ApiError, Result } from './fetch'
 import {
@@ -183,10 +184,10 @@ const DRAG_MIN_PX = 4
 export function TimelinePages({ at, otherTitle }: { at: 'lanes' | 'outcomes'; otherTitle?: string | undefined }) {
   return (
     <nav className="tl-pages" aria-label="Timeline pages">
-      <a href="/timeline" aria-current={at === 'lanes' ? 'page' : undefined} title={at === 'outcomes' ? otherTitle : undefined}>
+      <a href={linkPath('/timeline')} aria-current={at === 'lanes' ? 'page' : undefined} title={at === 'outcomes' ? otherTitle : undefined}>
         Lanes
       </a>
-      <a href="/timeline/outcomes" aria-current={at === 'outcomes' ? 'page' : undefined} title={at === 'lanes' ? otherTitle : undefined}>
+      <a href={linkPath('/timeline/outcomes')} aria-current={at === 'outcomes' ? 'page' : undefined} title={at === 'lanes' ? otherTitle : undefined}>
         Outcomes
       </a>
     </nav>
@@ -1230,7 +1231,7 @@ export function TimelineLanesScreen({
       {madeOnOutcomes(query) && (
         <p className="tl-note">
           This link was made on the Outcomes page, and Lanes reads only its span.{' '}
-          <a href={`/timeline/outcomes?${query}`}>Open it on Outcomes ›</a>
+          <a href={linkPath(`/timeline/outcomes?${query}`)}>Open it on Outcomes ›</a>
         </p>
       )}
 
@@ -1362,7 +1363,7 @@ export function TimelineLanesScreen({
       {days > SUGGEST_OUTCOMES_DAYS && (
         <p className="tl-note tl-suggest">
           <span>{sliversNote(days)}</span>{' '}
-          <a href={`/timeline/outcomes?${outcomesQueryFor(view)}`}>Open Outcomes ›</a>
+          <a href={linkPath(`/timeline/outcomes?${outcomesQueryFor(view)}`)}>Open Outcomes ›</a>
         </p>
       )}
 
@@ -1387,7 +1388,7 @@ export function TimelineLanesScreen({
         <div className="tl-state">
           <p>{`No attempt held capacity between ${rangeWords(win.since, win.until).replace('–', ' and ')}.`}</p>
           <p>
-            Waiting work costs nothing and draws no bar, so this is not &ldquo;nothing exists&rdquo;. <a href="/agents/waiting">Agents › Waiting ›</a>
+            Waiting work costs nothing and draws no bar, so this is not &ldquo;nothing exists&rdquo;. <a href={linkPath('/agents/waiting')}>Agents › Waiting ›</a>
           </p>
         </div>
       ) : lanes.length === 0 ? (
@@ -1937,7 +1938,7 @@ function GroupHead({
         <b>
           {state !== null && state in STATE_MARK && <StateMark state={state as TaskState} bare />}
           {block.kind === 'workflow' && workflow?.status === 'ok' ? (
-            <a className="tl-name-k" href={`/workflows/${encodeURIComponent(block.key)}`} title={block.key}>{title}</a>
+            <a className="tl-name-k" href={linkPath(`/workflows/${encodeURIComponent(block.key)}`)} title={block.key}>{title}</a>
           ) : (
             <span className="tl-name-k" title={title}>
               {title}
@@ -2473,7 +2474,7 @@ function OutcomeStrip({
   const still = drawn.filter((l) => l.task?.state === 'PARKED').length
   const busy = lanesRead === 'reading' || eventsReading ? true : undefined
   const link = (
-    <a href={`/timeline/outcomes?${outcomesQueryFor(view)}`} title={bothRanges(strip, since, until) ?? undefined}>
+    <a href={linkPath(`/timeline/outcomes?${outcomesQueryFor(view)}`)} title={bothRanges(strip, since, until) ?? undefined}>
       Outcomes for this span ›
     </a>
   )
@@ -2654,7 +2655,7 @@ function LaneDetail({
   useEscapeLayer(true, onClose)
   const t = lane.task
   const name = t !== null ? laneName(t) : lane.taskId
-  const href = `/agents/recent/${encodeURIComponent(lane.taskId)}/attempts`
+  const href = linkPath(`/agents/recent/${encodeURIComponent(lane.taskId)}/attempts`)
   const costs = lane.attempts.map((a) => a.cost_usd)
   const reported = costs.filter((c): c is number => c !== null)
   const created = t !== null ? Date.parse(t.created_at) : null

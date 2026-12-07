@@ -957,9 +957,17 @@ only what an address that names none falls back to:
   switcher *pushes*, so Back returns to the previous workspace's page with
   its data.
 * **Links name the workspace they were drawn in.** `paths.ts::addressToPath`
-  writes every in-app link to a scoped page with the workspace in hand, so a
-  cmd-click, "Open in new tab" or "Copy link address" opens what the reader
-  saw. Links that are about another workspace name that one: Admin ›
+  writes an address's link to a scoped page with the workspace in hand, and
+  `paths.ts::linkPath` does the same for a path a screen writes itself (a
+  run's or a workflow's row, Overview's tiles, Timeline's tabs, the
+  Workflows list's hrefs, Home's `/`), so a cmd-click, "Open in new tab" or
+  "Copy link address" opens what the reader saw. Both write the path
+  unchanged while no workspace is known, so a screen drawn alone and the
+  API's `agent_console_url` keep their bytes. The old `#section/...` hash
+  hrefs some screens still draw name no workspace: a plain click on one opens
+  in the tab's workspace, but one opened in a new tab lands in that tab's
+  choice, else the default. A screen that rewrites its own query in place
+  (the Runs list's filters) keeps the `workspace=` App wrote. Links that are about another workspace name that one: Admin ›
   Workspaces' "Open <name>'s Config" and each row's next setup step name the
   row's workspace, and Profile's GitHub rows name theirs. A plain click on
   them goes to that same address and picks nothing itself.

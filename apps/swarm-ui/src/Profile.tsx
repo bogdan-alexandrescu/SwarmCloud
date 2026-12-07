@@ -6,7 +6,7 @@ import { roleOf } from './roles'
 import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
 import { PageHead } from './Shell'
 import { displayNameOf, nameTenants, noteOwnName, OWN_WORKSPACE_LABEL, type NamedTenantChoice } from './Spine'
-import { WORKSPACE_SETUP_ADDRESS, addressToPath, addressToPathIn } from './paths'
+import { WORKSPACE_SETUP_ADDRESS, addressToPath, addressToPathIn, linkPath } from './paths'
 import { humaniseUntil, timeAgo } from './types'
 import { accountName } from './accountName'
 import { UTC, allZones, browserZone, canonicalZone, formatClock, notePerson, setZone, zoneSaved } from './timezone'
@@ -613,7 +613,7 @@ function TypeSafeCard({ p }: { p: Profile }) {
   const actingRow = ts === undefined ? undefined : p.workspaces.find((w) => w.tenant_id === ts.acting_workspace.tenant_id)
   const acting = actingRow !== undefined && actingRow.kind !== 'user' ? actingRow.display_name : (ts?.acting_workspace.tenant_id ?? '')
   return (
-    <Card title="TypeSafe key" action={<ButtonLink size="sm" className="pf-head-act" href="/config/secrets">Config › Secrets</ButtonLink>}>
+    <Card title="TypeSafe key" action={<ButtonLink size="sm" className="pf-head-act" href={linkPath('/config/secrets')}>Config › Secrets</ButtonLink>}>
       {ts === undefined || p.unavailable.includes('typesafe') ? (
         <Unreadable what="Your TypeSafe key status" />
       ) : (
@@ -938,7 +938,7 @@ function ClaudeAccountsCard({ p }: { p: Profile }) {
     )
   }
   return (
-    <Card title="Claude accounts" action={<ButtonLink size="sm" className="pf-head-act" href="/capacity/llm-providers/plans">LLM Providers</ButtonLink>}>
+    <Card title="Claude accounts" action={<ButtonLink size="sm" className="pf-head-act" href={linkPath('/capacity/llm-providers/plans')}>LLM Providers</ButtonLink>}>
       {body}
       {actingGroup && <p className="ur-small">This workspace&rsquo;s shared accounts are on Capacity › Accounts.</p>}
     </Card>

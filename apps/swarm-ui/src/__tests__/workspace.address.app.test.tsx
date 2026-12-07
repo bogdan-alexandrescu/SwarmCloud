@@ -20,6 +20,7 @@
 // eslint-disable-next-line testing-library/no-manual-cleanup -- (e) unmounts mid-test to remount over the same history
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { issueRun } from './runfixture'
 
 type Json = Record<string, unknown>
 
@@ -61,6 +62,9 @@ const capacity = (tenant: string) => ({
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
+/** Whether `/v1/runs` answers one run, so the Runs list (and its own address write) is drawn. */
+let listRuns = false
+
 /** Every request: its path and the X-Swarm-Tenant it carried (null: none). */
 type Call = { url: string; tenant: string | null }
 
@@ -77,7 +81,10 @@ function api(): Call[] {
     if (url.includes('/v1/tenants/mine')) return json(200, MINE)
     if (url.includes('/v1/tenants/me')) return json(200, me(tenant ?? DEFAULT))
     if (url.includes('/v1/capacity')) return json(200, capacity(tenant ?? DEFAULT))
-    if (url.includes('/v1/runs')) return json(200, { runs: [], next_page_token: null })
+    if (url.includes('/v1/runs')) {
+      const runs = listRuns ? [{ ...issueRun({ tenant_id: tenant ?? DEFAULT }), plan: undefined }] : []
+      return json(200, { runs, next_page_token: null, tenant_id: tenant ?? DEFAULT })
+    }
     return json(200, { pools: [] })
   }
   return calls
@@ -138,6 +145,7 @@ async function choose(name: string) {
 
 afterEach(() => {
   cleanup()
+  listRuns = false
   vi.unstubAllEnvs()
   window.sessionStorage.clear()
   window.localStorage.clear()
@@ -320,5 +328,50 @@ describe('the route and the key', () => {
     expect(mod.canonical(r)).not.toContain('workspace')
     expect(mod.readsKey(r)).not.toContain('workspace')
     expect(mod.readsKey(r)).toBe(mod.readsKey({ ...r, workspace: 'ops' }))
+  })
+})
+
+describe('the Runs list with a run on it', () => {
+  // The list writes its own filters to the bar in place (Runs.tsx RunList);
+  // that write must keep the workspace App named (review of issue 521).
+  const row = () => document.querySelector<HTMLAnchorElement>('.rn-cut a')
+
+  it('(j) /runs?workspace=eng keeps the key once the list draws, and its row links name eng', async () => {
+    listRuns = true
+    freshHistory()
+    await mount('/runs?workspace=eng', { pick: 'ops' })
+    await waitFor(() => expect(row()).not.toBeNull())
+    await settle()
+    // MUTATION: drop withWorkspace from RunList's write -> the bar is /runs and this fails.
+    expect(bar()).toBe('/runs?workspace=eng')
+    expect(row()!.getAttribute('href')).toBe('/runs/run_4c1e09d2?workspace=eng')
+  })
+
+  it('(j) bare /runs is named in place once the list draws', async () => {
+    listRuns = true
+    freshHistory()
+    const before = window.history.length
+    await mount('/runs', { pick: 'ops' })
+    await waitFor(() => expect(row()).not.toBeNull())
+    await settle()
+    expect(bar()).toBe('/runs?workspace=ops')
+    expect(window.history).toHaveLength(before)
+  })
+
+  it('(j) a switch on the list pushes one entry that stays, and Back returns to the previous workspace', async () => {
+    listRuns = true
+    freshHistory()
+    await mount('/runs?workspace=eng', { pick: 'eng' })
+    await waitFor(() => expect(row()).not.toBeNull())
+    await settle()
+    const before = window.history.length
+    await choose('ops')
+    await waitFor(() => expect(row()?.getAttribute('href')).toBe('/runs/run_4c1e09d2?workspace=ops'))
+    await settle()
+    expect(bar()).toBe('/runs?workspace=ops')
+    expect(window.history).toHaveLength(before + 1)
+    await back()
+    await waitFor(() => expect(bar()).toBe('/runs?workspace=eng'))
+    await waitFor(() => expect(named()).toBe('Engineering'))
   })
 })

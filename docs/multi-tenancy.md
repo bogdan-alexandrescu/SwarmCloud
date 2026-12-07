@@ -299,9 +299,11 @@ naming no workspace falls back to, and that address is then rewritten in place
 to name it. A switch pushes a history entry, so Back returns to the previous
 workspace's page; a workspace you are not in shows "Workspace in this link not
 found." and opens your default. Admin's platform pages, Settings › Profile and
-Help carry no `workspace=`: they are not about one workspace. Links name the
-workspace they were drawn in, so a copied link or a new tab opens the same
-workspace. The address grants nothing: it is sent as `X-Swarm-Tenant`, which
+Help carry no `workspace=`: they are not about one workspace. Links to a
+scoped page name the workspace they were drawn in, so a copied link or a new
+tab opens the same workspace; the old `#section/...` hash links some screens
+still draw are the exception and open in the new tab's choice, else the
+default (user-profile.md §4.5). The address grants nothing: it is sent as `X-Swarm-Tenant`, which
 selects only among the choices this section describes, and the API's own
 membership check refuses any other.
 
