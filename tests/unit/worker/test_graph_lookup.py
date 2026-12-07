@@ -191,11 +191,14 @@ def test_outline_prints_the_files_symbols_with_ranges_and_nothing_else(staged):
     lines = _lines(text)
     body = lines[1:-1]
     # MUTATION: print a signature or a caller and a line stops being a row.
-    assert all(ROW.fullmatch(line.rstrip()) and ROW.match(line)["end"] for line in body), body
-    names = [ROW.match(line)["name"] for line in body]
+    matches = [ROW.match(line) for line in body]
+    rows = [m for m in matches if m is not None]
+    assert len(rows) == len(body), body
+    assert all(ROW.fullmatch(line.rstrip()) and m["end"] for line, m in zip(body, rows)), body
+    names = [m["name"] for m in rows]
     assert names[:2] == ["load_user", "normalise"]
     assert "UserService.create" in names
-    assert _sorted([ROW.match(line) for line in body])
+    assert _sorted(rows)
 
 
 def test_affected_lists_callers_and_covering_tests_of_the_files(staged):
