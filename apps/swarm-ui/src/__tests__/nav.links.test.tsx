@@ -30,6 +30,7 @@ import { addressToPath, pathToAddress } from '../paths'
 import { PANEL_PAGES, SkyShell, hrefOf, voicePagesFor } from '../Spine'
 import { screenLoaded } from './screenLoaded'
 import { withoutWorkspace } from '../workspaceAddress'
+import { withWorkspace } from '../workspaceAddress'
 
 /**
  * The props App hands the agent list, captured. The list itself is not what
@@ -437,7 +438,7 @@ describe('the Voice it section', () => {
     expect(screen.getByRole('tab', { name: label }).getAttribute('aria-selected')).toBe('true')
     await waitFor(() => expect(voiceEntries()).toEqual(['Talk', 'Projects', 'Preferences', 'Settings', 'Telemetry']))
     const lit = document.querySelector('.sk-pk[aria-current="page"]')
-    expect(lit?.getAttribute('href')).toBe(`/voice/${tab}`)
+    expect(withWorkspace(lit?.getAttribute('href') ?? '', null)).toBe(`/voice/${tab}`)
   })
 
   // MUTATION: drop `voicePagesFor`'s filter, or Telemetry's `admin` mark,
