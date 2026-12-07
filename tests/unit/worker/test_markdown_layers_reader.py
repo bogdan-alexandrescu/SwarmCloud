@@ -1,4 +1,3 @@
-# source-text: fixture - a sample repository whose docs name its own paths and symbols, indexed by the indexer's own functions
 """The worker reads the document layer where and as the indexer writes it
 (docs/design/document-layer.md, the build plan's "Reader" lane).
 
