@@ -101,7 +101,10 @@ def test_the_package_pins_jev_browser_and_the_images_playwright_exactly():
     # Playwright whose Chromium revision the image already carries.
     # body-parser 2.4.0 (2026-10-24): express's 2.3.0 carries CVE-2026-111181
     # (HIGH), which trivy refuses, so every browser image build failed on it.
-    assert pkg["overrides"] == {"playwright": "1.63.0", "body-parser": "2.4.0"}
+    # cross-spawn 7.1.1 (2026-12-07): the lockfile's 7.0.6 carries
+    # CVE-2026-137199 (CRITICAL), CVE-2026-137197 (HIGH) and CVE-2026-137198,
+    # which trivy refused on the 2026-12-06 merge train.
+    assert pkg["overrides"] == {"playwright": "1.63.0", "body-parser": "2.4.0", "cross-spawn": "7.1.1"}
     args = _args(_instructions(DOCKERFILE.read_text()))
     assert args["PLAYWRIGHT_VERSION"] == pkg["dependencies"]["playwright"]
     assert args["JEV_BROWSER_VERSION"] == VERSION
@@ -115,6 +118,12 @@ def test_the_lockfile_resolves_every_package_from_the_npm_registry_with_integrit
     assert packages["node_modules/playwright"]["version"] == "1.63.0"
     cores = {k: v["version"] for k, v in packages.items() if k.endswith("node_modules/playwright-core")}
     assert cores == {"node_modules/playwright-core": "1.63.0"}, cores  # one Playwright, the image's
+    spawns = {k: (v["version"], v["integrity"]) for k, v in packages.items() if k.endswith("node_modules/cross-spawn")}
+    # One cross-spawn, the override's, with the registry's published dist.integrity for 7.1.1.
+    assert spawns == {"node_modules/cross-spawn": (
+        "7.1.1",
+        "sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==",
+    )}, spawns
     for name, entry in packages.items():
         assert entry["resolved"].startswith("https://registry.npmjs.org/"), (name, entry["resolved"])
         assert entry["integrity"].startswith("sha512-"), name
@@ -429,7 +438,8 @@ def test_the_self_test_runs_after_the_install_and_proves_the_attach():
     assert "jev_browser(os.environ.get(\"JEV_BROWSER_VERSION\"" in text
     for needle in ("SWARM_CDP_ENDPOINT is not set", "attach-probe.mjs", "pw:protocol",
                    "Emulation.setDeviceMetricsOverride", "Target.createBrowserContext", "Browser.close",
-                   "LAUNCH_REFUSED", "tools/list", "--remote-debugging-port=0"):
+                   "LAUNCH_REFUSED", "tools/list", "--remote-debugging-port=0",
+                   "_jev_cross_spawn()", '["overrides"]["cross-spawn"]', "StdioClientTransport"):
         assert needle in text, needle
     assert PROBE.exists()
     probe = PROBE.read_text()
