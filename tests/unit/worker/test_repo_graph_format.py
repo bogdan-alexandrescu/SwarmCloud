@@ -459,7 +459,10 @@ def test_the_manifest_gains_the_markdown_key_and_block(shards, tmp_path):
     _md_write(shards, store)
     manifest = _manifest(store, "one")
     assert shards.MARKDOWN_LAYERS == ("sections", "doc_edges", "doc_out", "overview")
-    assert set(manifest["markdown_shards"]) == {"sections", "doc_edges", "doc_out"}
+    # The overview lane's map and the page of the graph's one community sit
+    # beside the extractor's three layers.
+    assert set(manifest["markdown_shards"]) == {"sections", "doc_edges", "doc_out", "overview"}
+    assert set(manifest["markdown_shards"]["overview"]) == {"*", "c0001"}
     block = manifest["markdown"]
     assert set(block) >= {"available", "reason", "version", "counts", "truncated",
                           "stability"}
@@ -482,6 +485,11 @@ def test_each_new_layer_has_its_order(shards):
     e3 = {"to": "w.py", "from": "c.md#", "line": 1}
     assert sorted([e1, e2, e3], key=order["doc_edges"]) == [e3, e2, e1]
     assert sorted([e1, e2, e3], key=order["doc_out"]) == [e2, e1, e3]
+    # The overview: by page, then line number (never the text).
+    o1 = {"page": "c0001", "line": 2, "text": "a"}
+    o2 = {"page": "*", "line": 10, "text": "b"}
+    o3 = {"page": "*", "line": 9, "text": "c"}
+    assert sorted([o1, o2, o3], key=order["overview"]) == [o3, o2, o1]
 
 
 def test_the_checker_accepts_a_valid_markdown_table(shards, tmp_path):
@@ -491,8 +499,14 @@ def test_the_checker_accepts_a_valid_markdown_table(shards, tmp_path):
     blobs = {entry["blob"].split(":", 1)[1]
              for layer in manifest["markdown_shards"].values() for entry in layer.values()}
     assert blobs and blobs <= shards.referenced_blobs(manifest)
-    # The overview lane's layer is known already, so an image of this lane
-    # reads (and sweeps) the manifests the next lane writes.
+    # The overview's block: a map under `*` and a page per community id.
+    overview = manifest["markdown_shards"]["overview"]
+    assert set(overview) == {"*", "c0001"}
+    assert {entry["blob"].split(":", 1)[1] for entry in overview.values()} <= \
+        shards.referenced_blobs(manifest)
+    # An empty one, and one of pages alone, are valid shapes too.
+    manifest["markdown_shards"]["overview"] = {"c0001": overview["c0001"]}
+    shards.referenced_blobs(manifest)
     manifest["markdown_shards"]["overview"] = {}
     shards.referenced_blobs(manifest)
 
@@ -505,6 +519,22 @@ def test_the_checker_accepts_a_valid_markdown_table(shards, tmp_path):
      "no sha256 blob"),
     (lambda m: m["markdown_shards"]["sections"].__setitem__("docs", "sha256:" + "0" * 64),
      "no sha256 blob"),
+    # The overview's block: an object of pages keyed `*` or a community id,
+    # each naming one sha256 blob.
+    (lambda m: m["markdown_shards"].__setitem__("overview", []), "unknown markdown layer"),
+    (lambda m: m["markdown_shards"].__setitem__("overview", "sha256:" + "0" * 64),
+     "unknown markdown layer"),
+    (lambda m: m["markdown_shards"]["overview"].__setitem__("../c0001", m["markdown_shards"][
+        "overview"]["*"]), "overview page key"),
+    (lambda m: m["markdown_shards"]["overview"].__setitem__("docs", m["markdown_shards"][
+        "overview"]["*"]), "overview page key"),
+    (lambda m: m["markdown_shards"]["overview"].__setitem__("c", m["markdown_shards"][
+        "overview"]["*"]), "overview page key"),
+    (lambda m: m["markdown_shards"]["overview"].__setitem__("**", m["markdown_shards"][
+        "overview"]["*"]), "overview page key"),
+    (lambda m: m["markdown_shards"]["overview"].__setitem__("c0001", {"blob": "md5:00"}),
+     "no sha256 blob"),
+    (lambda m: m["markdown_shards"]["overview"].__setitem__("*", None), "no sha256 blob"),
 ])
 def test_the_checker_refuses_each_malformed_markdown_table(shards, tmp_path, mutate, message):
     store = shards.LocalStore(str(tmp_path))
@@ -611,12 +641,61 @@ def test_a_graph_without_markdown_is_todays_graph_plus_the_two_keys(shards, mark
     _key, raw, blobs = shards.build(_version_3(), tenant_id=TENANT, repo_id=REPO_ID,
                                     index=_index(), markdown=given)
     manifest = json.loads(raw)
-    assert manifest["markdown_shards"] == {}
+    # With no Markdown the layer holds only the overview: the map and the
+    # page of the graph's one community, from the graph alone. Without a
+    # clone (no layer at all) there is none.
+    assert set(manifest["markdown_shards"]) == (set() if given is None else {"overview"})
     assert manifest["markdown"]["available"] is (given is not None)
+    overview_blobs = {entry["blob"].split(":", 1)[1] for entry in
+                      (manifest["markdown_shards"].get("overview") or {}).values()}
     today = {k: v for k, v in manifest.items() if k not in ("markdown", "markdown_shards")}
+    # The manifest's byte totals count every blob, the overview's too: less
+    # those, they are today's.
+    overview_entries = (manifest["markdown_shards"].get("overview") or {}).values()
+    today["bytes"] = {
+        "raw": today["bytes"]["raw"] - sum(e["raw_bytes"] for e in overview_entries),
+        "stored": today["bytes"]["stored"] - sum(e["bytes"] for e in overview_entries)}
     assert hashlib.sha256(shards.canonical(today) + b"\n").hexdigest() == TODAYS_MANIFEST_SHA256
-    assert hashlib.sha256("".join(sorted(blobs)).encode()).hexdigest() == \
-        TODAYS_BLOB_NAMES_SHA256
-    # Today's sweep and readers check exactly these four keys and ignore the rest.
+    assert hashlib.sha256("".join(sorted(set(blobs) - overview_blobs)).encode()).hexdigest() \
+        == TODAYS_BLOB_NAMES_SHA256
+    # Today's sweep and readers check exactly these four keys and ignore the
+    # rest: they see every blob but the overview's.
     stripped = shards.canonical(today) + b"\n"
-    assert shards.referenced_blobs(json.loads(stripped)) == shards.referenced_blobs(manifest)
+    assert shards.referenced_blobs(json.loads(stripped)) == \
+        shards.referenced_blobs(manifest) - overview_blobs
+
+
+def test_a_tree_where_the_overview_has_nothing_to_say_stores_no_overview(shards, tmp_path):
+    """No community, no Markdown, no entry point, route or house rule: no
+    overview rows, so no `overview` key, and the manifest reads as today's."""
+    files = {"src/a.py": MD_FILES["src/a.py"], "lib/b.py": MD_FILES["lib/b.py"]}
+    store = shards.LocalStore(str(tmp_path))
+    shards.write_graph(_version_2(), store, tenant_id=TENANT, repo_id=REPO_ID,
+                       markdown=_markdown(shards, files))
+    manifest = _manifest(store, "one")
+    assert manifest["markdown"]["available"] is True
+    assert manifest["markdown_shards"] == {}
+    assert "overview" not in manifest["markdown"]["counts"]
+    assert shards.read_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                                commit_sha=_sha("one"), layer="overview") == []
+    today = {k: v for k, v in manifest.items() if k not in ("markdown", "markdown_shards")}
+    assert shards.referenced_blobs(today) == shards.referenced_blobs(manifest)
+    assert shards.read_graph(store, tenant_id=TENANT, repo_id=REPO_ID,
+                             commit_sha=_sha("one"))["symbols"]
+
+
+def test_swarm_apis_readers_accept_a_manifest_with_an_overview(shards, tmp_path):
+    from types import SimpleNamespace
+
+    from swarm_api import repograph, territory
+
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store)
+    raw = store.get(shards_manifest_key("one"))
+    assert json.loads(raw)["markdown_shards"]["overview"]
+    repograph.parse_manifest(raw, tenant_id=TENANT, repo_id=REPO_ID, commit_sha=_sha("one"))
+    territory._index_table(SimpleNamespace(manifest=json.loads(raw)))
+    swept = shards.sweep(store, tenant_id=TENANT, repo_id=REPO_ID, grace=timedelta(0))
+    assert swept["deleted"] == 0, swept
+    assert shards.read_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                                commit_sha=_sha("one"), layer="overview")
