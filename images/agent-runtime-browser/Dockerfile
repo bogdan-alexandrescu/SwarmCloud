@@ -292,6 +292,18 @@ RUN --mount=type=bind,source=build/tool-mirror,target=/tmp/tool-mirror \
 #     above, so its Chromium revision is the one /opt/playwright already
 #     holds; PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 besides, so no second Chromium
 #     arrives.
+#   * cross-spawn is held to 7.1.1 by an override (2026-12-07). The merge
+#     train of 2026-12-06 23:17Z refused this image for the 7.0.6 the
+#     lockfile had at node_modules/cross-spawn: CVE-2026-137199 (CRITICAL,
+#     command injection on Windows), CVE-2026-137197 (HIGH) and
+#     CVE-2026-137198, fixed in 7.1.0/7.1.1. Its only consumer here is
+#     @modelcontextprotocol/sdk's client/stdio.js (StdioClientTransport,
+#     `^7.0.5`); 7.1.1 has the same dependencies and an unchanged index.js,
+#     and its changes are in the cmd.exe escaping path, which returns early
+#     on Linux. The lockfile carries the registry's sha512 for it, which
+#     `npm ci` verifies; selftest.py checks the one installed copy is the
+#     override's version and that StdioClientTransport still spawns and
+#     reads a child.
 #   * jev-browser 0.2.0 is pinned exactly. It was released 2026-10-13, the day
 #     before this; the repository has no minimum-age rule for a dependency
 #     (none in docs/, scripts/ or the workflows, checked 2026-10-14), and 0.2.0
