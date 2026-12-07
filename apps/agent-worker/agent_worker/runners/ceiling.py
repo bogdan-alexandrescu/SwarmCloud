@@ -20,8 +20,14 @@ capture's tap, as `cliagent.AccountStreamWatcher` and
     session's, and are not counted;
   * the session's TOOL CALLS are its top-level `tool_use` blocks, each id once;
   * when either passes its ceiling, the CLI is stopped at the NEXT TURN
-    BOUNDARY -- a top-level `user` event, the tool results of the turn
-    complete -- and never mid-tool-call;
+    BOUNDARY -- a top-level `user` event. That is not "never mid-tool-call":
+    the CLI emits one top-level `user` event per tool_result, so with
+    parallel tool calls a sibling command can still be running, and a
+    command the session started in the background is too. Claude Code runs
+    each Bash tool command in its own session, out of reach of the stop's
+    group signal, so the runner also stops what the session left running
+    (`procman.ChildProcess.terminate(sweep_descendants=True)`, issue 492)
+    and the handoff tells the fresh session so;
   * the runner (`cliagent.run_cli_agent`) then commits the tree as work in
     progress, writes a handoff (`handoff_prompt`) and starts a NEW session
     with it as the prompt's prefix -- never `--resume`, which would re-read
@@ -1092,6 +1098,14 @@ def _todo_lines(todos: Any) -> str | None:
     return "\n".join(lines) or None
 
 
+#: What both handoffs tell a fresh session about the commands its predecessor
+#: left running (issue 492): the runner stopped them with it.
+LEFTOVER_COMMANDS_STOPPED = (
+    "Commands the previous session left running (a dev server, a test run) were "
+    "stopped; start again any you still need."
+)
+
+
 def handoff_prompt(
     *,
     stop: Mapping[str, Any],
@@ -1131,8 +1145,9 @@ def handoff_prompt(
         "the platform starts a new session at "
         f"{CONTEXT_CEILING_TOKENS:,} tokens of context or {TOOL_CALL_CEILING} tool calls "
         "rather than resuming one whose every turn re-reads all of it. Nothing in the "
-        f"workspace was undone.{committed} Read what follows, check the tree, and carry "
-        "the task on from where it was left; do not redo finished work.",
+        f"workspace was undone.{committed} {LEFTOVER_COMMANDS_STOPPED} Read what follows, "
+        "check the tree, and carry the task on from where it was left; do not redo "
+        "finished work.",
     ]
     if diff_stat is not None:
         parts.append(f"## The branch against its base\n\n{diff_stat}")
@@ -1177,8 +1192,8 @@ def minimal_handoff_prompt(
     parts = [
         "CONTEXT CEILING HANDOFF (#2524). You are a fresh session continuing a task "
         "another session started; nothing in the workspace was undone and its "
-        "changes are on the branch or in the tree. Check the tree, read "
-        "$SWARM_ARTIFACTS_DIR, and carry the task on; do not redo finished work.",
+        f"changes are on the branch or in the tree. {LEFTOVER_COMMANDS_STOPPED} Check the "
+        "tree, read $SWARM_ARTIFACTS_DIR, and carry the task on; do not redo finished work.",
         f"## The previous session's note ($SWARM_ARTIFACTS_DIR/{AGENT_HANDOFF_NAME})\n\n"
         + (note or "(it wrote none)"),
     ]
