@@ -121,6 +121,18 @@ layer to 32 MiB (heuristic edges, then all edges, then sections go); every cut
 is named in `markdown.truncated`. Without a clone, or when the pass fails, the
 graph is written exactly as before, with `markdown.available` false and why.
 
+THE OVERVIEW (the same design, lane "Overview"). With the layer there, `build`
+calls `repo_index_overview.render` (beside this file) once, on the rows it
+already holds: the graph, the context layers, the repo-index document's
+sections and the markdown rows. No model, no network, no file. Its rows are
+stored as the `overview` layer of `markdown_shards`: the map under `*`, each
+community's page under the community id (`OVERVIEW_KEY`, which the checker
+holds every key to). The overview is bounded by its own module (1,500 tokens a
+page, MAX_PAGES pages) and is kept under every drop below: it is a few hundred
+kilobytes and the cheapest thing in the graph to read. A tree it has nothing to
+say about stores no `overview` key; a render that fails stores none, names
+`markdown:overview` in `markdown.truncated`, and writes the graph as before.
+
 THE 256 MiB CEILING (§2.5). Over it, the document layer goes first, the newest
 and least measured: its heuristic edges (`markdown:heuristic`, under 0.8),
 then every edge (`markdown:edges`), then its sections (`markdown:sections`).
@@ -324,13 +336,20 @@ HISTORY_MODULE = "repo_index_history"
 #:              symbol's file): "which sections name this file" reads one shard,
 #:              as `callers` is keyed by the callee
 #:   doc_out    the same edges, by `module_of` of where they start
-#:   overview   the overview lane's map and pages. Known to the checker before
-#:              that lane writes it, so an image of this lane still reads, and
-#:              sweeps, the manifests the next one writes; nothing here writes it.
+#:   overview   the overview lane's map (key `*`) and one page per community
+#:              (key: the community id), as rows of numbered lines
+#:              (repo_index_overview.render)
 MARKDOWN_LAYERS = ("sections", "doc_edges", "doc_out", "overview")
 MARKDOWN_VERSION = 1
 #: The extractor, beside this file in the image (repo_index_markdown.extract).
 MARKDOWN_MODULE = "repo_index_markdown"
+#: The overview's renderer, beside this file in the image (repo_index_overview.render).
+OVERVIEW_MODULE = "repo_index_overview"
+#: An `overview` shard's key: the map's (`WHOLE`) or a community id as
+#: repo_index_extract._community_ids writes it. Restated from
+#: repo_index_overview.PAGE_KEY so the checker needs no sibling; a test holds
+#: the two equal. Nothing else is a key: a reader finds a page by its id.
+OVERVIEW_KEY = re.compile(r"^(?:\*|c[0-9]{1,9})$")
 #: The design's "Size bounds": the layer's raw bytes, and one shard's. The
 #: layer cap is enforced heuristic edges first, then all edges, then sections;
 #: a shard over its cap keeps its first rows in stored order and drops the rest.
@@ -945,6 +964,8 @@ _ORDER: dict[str, Callable[[dict], tuple]] = {
     "sections": lambda r: (str(r.get("path")), _first_line(r)),
     "doc_edges": lambda e: (str(e.get("to")), str(e.get("from")), _int(e.get("line"))),
     "doc_out": lambda e: (str(e.get("from")), str(e.get("to")), _int(e.get("line"))),
+    # The overview: a page's lines in their numbered order, never by text.
+    "overview": lambda r: (str(r.get("page")), _int(r.get("line"))),
 }
 
 
@@ -1208,6 +1229,38 @@ def _confidence(edge: dict) -> float:
         else 0.0
 
 
+#: What a render that cannot finish raises: the module not beside this file
+#: (`_sibling`'s OSError) or a row of a shape it did not expect. Narrow on
+#: purpose: the overview is never worth the graph, and nothing else is caught.
+_OVERVIEW_FAILURES = (OSError, ImportError, ValueError, TypeError, KeyError, AttributeError,
+                      IndexError, RecursionError)
+
+
+def _overview_layer(document: dict, repo_id: str, context: dict[str, list[dict]],
+                    index: dict[str, list[dict]], rows: dict[str, list[dict]]
+                    ) -> tuple[dict[str, dict[str, list[dict]]], dict[str, int], bool]:
+    """(the `overview` layer by page key, its cuts by name, whether it failed).
+
+    The one call to `repo_index_overview.render` (docs/design/document-layer.md,
+    "The overview"). It reads the rows `build` already holds and nothing else.
+    A row whose page key the checker would refuse fails the whole overview:
+    a manifest naming such a key would stop every sweep that reads it.
+    """
+    try:
+        result = _overview_module().render(repo=repo_id, graph=document, index=index,
+                                           context=context, markdown=rows)
+        cuts = {str(name): int(count) for name, count in dict(result["truncated"]).items()}
+        pages: dict[str, list[dict]] = {}
+        for row in result["rows"]:
+            key = row["page"]
+            if not isinstance(key, str) or not OVERVIEW_KEY.match(key):
+                raise ValueError(f"the overview wrote a page key {key!r} the checker refuses")
+            pages.setdefault(key, []).append(row)
+    except _OVERVIEW_FAILURES:
+        return {}, {}, True
+    return ({"overview": pages} if pages else {}), cuts, False
+
+
 def _markdown_raw(grouped: dict[str, dict[str, list[dict]]]) -> int:
     return sum(_row_bytes(row) for shards in grouped.values() for rows in shards.values()
                for row in rows)
@@ -1249,9 +1302,22 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
         markdown_truncated.add(MARKDOWN_DROP[level][0])
         level, cuts = level + 1, {}
         grouped = _markdown_layers(md_rows, level, cuts)
+    # The overview: rendered once, from the rows before any cap or drop, and
+    # kept under all of them (document-layer.md, "Where it lives": "The
+    # overview is kept"). Bounded by its own module, so it is not in the
+    # layer's 32 MiB cap either. Only beside an available layer: a reader
+    # (`_markdown_rows`) reads no markdown key of a block that is not.
+    overview: dict[str, dict[str, list[dict]]] = {}
+    if markdown_meta["available"] is True:
+        overview, overview_cuts, overview_failed = _overview_layer(
+            document, repo_id, layers, sections, md_rows)
+        markdown_truncated.update(overview_cuts)
+        markdown_dropped.update(overview_cuts)
+        if overview_failed:
+            markdown_truncated.add("markdown:overview")
 
     def shard() -> tuple[dict, dict, dict, dict, dict, dict[str, bytes], int, int]:
-        return _shard_all(document, edges, layers, sections, grouped)
+        return _shard_all(document, edges, layers, sections, {**grouped, **overview})
 
     table, index_table, context_table, document_table, markdown_table, blobs, stored, raw = \
         shard()
@@ -1327,8 +1393,10 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
         # layer is absent, not zero.
         "markdown": {**markdown_meta,
                      "counts": {} if not markdown_meta["available"] else {
-                         layer: sum(len(rows) for rows in grouped.get(layer, {}).values())
-                         for layer in _MARKDOWN_KEPT[level]},
+                         layer: sum(len(rows) for rows in {**grouped, **overview}.get(
+                             layer, {}).values())
+                         for layer in (*_MARKDOWN_KEPT[level],
+                                       *(("overview",) if overview else ()))},
                      "truncated": sorted(markdown_truncated),
                      "dropped": {k: markdown_dropped[k] for k in sorted(markdown_dropped)}},
         "markdown_shards": markdown_table,
@@ -1841,6 +1909,11 @@ def _markdown_shards(manifest: dict) -> dict[str, dict]:
     for layer, entries in table.items():
         if layer not in MARKDOWN_LAYERS or not isinstance(entries, dict):
             raise ValueError(f"the manifest names an unknown markdown layer {layer!r}")
+        if layer == "overview":
+            for key in entries:
+                if not isinstance(key, str) or not OVERVIEW_KEY.match(key):
+                    raise ValueError(f"the manifest names an overview page key {key!r} "
+                                     "that is neither the map's nor a community id")
     return table
 
 
@@ -2095,6 +2168,11 @@ def _history_module() -> Any:
 def _markdown_module() -> Any:
     """repo_index_markdown (the document layer's extractor), from beside this file."""
     return _sibling(MARKDOWN_MODULE)
+
+
+def _overview_module() -> Any:
+    """repo_index_overview (the document layer's map and pages), from beside this file."""
+    return _sibling(OVERVIEW_MODULE)
 
 
 class _Tree(Mapping):
@@ -2415,10 +2493,14 @@ def self_test() -> int:
                               section="notes")
         named = read_markdown(store, tenant_id="t", repo_id="r", commit_sha=commit,
                               layer="doc_edges", path="a/b.py")
+        # The overview's renderer is installed too: the README's section gives
+        # the map something to say, so a missing module fails the build.
+        pages = {row.get("page") for row in read_markdown(
+            store, tenant_id="t", repo_id="r", commit_sha=commit, layer="overview")}
     if (notes != {"notes": index["notes"]} or first["manifest_digest"] != second["manifest_digest"] or second["blobs_written"]
             or swept["deleted"] or swept["refused"] or back["terms"] != document["terms"]
             or [r.get("source") for r in rules] != ["README.md"]
-            or [e.get("from") for e in named] != ["README.md#"]):
+            or [e.get("from") for e in named] != ["README.md#"] or pages != {WHOLE}):
         print("repo-graph self-test: failed", file=sys.stderr)
         return 1
     print("repo-graph self-test: ok")

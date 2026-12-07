@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TOOL_DIR = REPO_ROOT / "images" / "agent-runtime-indexer" / "repo-index"
 TENANT = "eng"
@@ -98,3 +100,19 @@ class StdioServer:
         for stream in (self.proc.stdout, self.proc.stderr):
             if stream is not None:
                 stream.close()
+
+
+def build_without_overview(document: dict, **kwargs: Any) -> tuple[str, bytes, dict[str, bytes]]:
+    """`repo_graph_shards.build(document, **kwargs)` as the writer runs it when
+    its overview render cannot finish: the writer's own, documented route. It
+    stores no `overview` key, names `markdown:overview` in `markdown.truncated`,
+    and keeps every other layer, which is how an index looks whose writer
+    predates the overview. The renderer is withheld only for this one call."""
+    shards = load_tool("repo_graph_shards")
+
+    def _no_overview_module() -> Any:
+        raise ImportError("repo_index_overview is not installed")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(shards, "_overview_module", _no_overview_module)
+        return shards.build(document, **kwargs)

@@ -2,29 +2,30 @@
 (docs/design/document-layer.md, "How an agent gets it", "In the context pack,
 by pointer"; the build plan's "Pack" lane).
 
-NOTHING HERE IS HAND-SHAPED but the overview. The fixture tree is committed,
-extracted by `repo_index_extract`, mined by `repo_index_history`, its
-Markdown sectioned by the writer's own `repo_graph_shards.markdown_rows`
-(which runs `repo_index_markdown.extract`) and stored by
-`repo_graph_shards.build`; the pack reads it through the real `Snapshot`
-from a staged directory, as `build_pack` does. The overview lane has not
-landed, so no writer stores an overview: its shard is encoded by the
-writer's own `encode_shard` and named in the manifest where the reader looks
-(`markdown_shards.overview`), with rows of lines, the only shape the design
-gives it.
+NOTHING HERE IS HAND-SHAPED. The fixture tree is committed, extracted by
+`repo_index_extract`, mined by `repo_index_history`, its Markdown sectioned
+by the writer's own `repo_graph_shards.markdown_rows` (which runs
+`repo_index_markdown.extract`) and stored by `repo_graph_shards.build`, which
+also renders and stores the overview (`repo_index_overview.render`: the map
+under `*`, a page per community id, rows of lines); the pack reads it through
+the real `Snapshot` from a staged directory, as `build_pack` does. A snapshot
+without an overview is the same writer's, through its documented route for
+an overview render that cannot finish (`gf.build_without_overview`); a map
+without the seed's page is the real manifest with that one page's entry
+taken out.
 
 The cases are the lane's: pointers for the seed's linked sections, in the
 design's order and bounded count, carrying no section body; the overview
-pointer only when an overview is stored; `PAGED_BY` for `doc` naming the
-docs-for subcommand; a snapshot without the layer giving the pack today's
-code gives, byte for byte; the budget holding over its ceiling with the
-pointers dropped first; hostile headings and paths unable to forge a line;
-and a corrupt shard leaving the pack as it is without the layer.
+pointer only when an overview is stored, naming the seed's page as the
+overview names it; `PAGED_BY` for `doc` naming the docs-for subcommand; a
+snapshot without the layer giving the pack today's code gives, byte for
+byte; the budget holding over its ceiling with the pointers dropped first;
+hostile headings and paths unable to forge a line; and a corrupt shard
+leaving the pack as it is without the layer.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shutil
@@ -101,9 +102,11 @@ def _write(dest: Path, manifest: dict, blobs: dict[str, bytes]) -> Path:
     return dest
 
 
-def index(repo: Path, files: dict[str, str], extra: dict[str, str]) -> tuple[dict, dict]:
+def index(repo: Path, files: dict[str, str], extra: dict[str, str], *,
+          overview: bool = True) -> tuple[dict, dict]:
     """(manifest, blobs) of the checkout at `repo`, as the indexer builds them,
-    with the document layer sectioned from `files` and `extra`."""
+    with the document layer sectioned from `files` and `extra`; with no
+    overview stored when `overview` is false (`gf.build_without_overview`)."""
     extract = gf.load_tool("repo_index_extract")
     history = gf.load_tool("repo_index_history")
     writer = gf.load_tool("repo_graph_shards")
@@ -115,9 +118,10 @@ def index(repo: Path, files: dict[str, str], extra: dict[str, str]) -> tuple[dic
     markdown = writer.markdown_rows(tracked.get, list(tracked),
                                     symbols=[s["id"] for s in graph["symbols"]],
                                     withhold=_no_credentials)
-    _key, manifest, blobs = writer.build(graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID,
-                                         context=context, index=extract.index_document(facts),
-                                         markdown=markdown)
+    build = writer.build if overview else gf.build_without_overview
+    _key, manifest, blobs = build(graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID,
+                                  context=context, index=extract.index_document(facts),
+                                  markdown=markdown)
     return json.loads(manifest), dict(blobs)
 
 
@@ -131,21 +135,12 @@ def without_layer(manifest: dict, blobs: dict) -> tuple[dict, dict]:
     return older, {h: d for h, d in blobs.items() if h not in gone}
 
 
-def with_overview(manifest: dict, blobs: dict, pages: dict[str, list[str]]
-                  ) -> tuple[dict, dict]:
-    """The overview lane's shards, keyed `*` for the map and a community id per
-    page, each a list of lines, encoded by the writer's own `encode_shard`."""
-    writer = gf.load_tool("repo_graph_shards")
-    out, more = json.loads(json.dumps(manifest)), dict(blobs)
-    table = out.setdefault("markdown_shards", {}).setdefault("overview", {})
-    for key, lines in pages.items():
-        rows = [{"line": n, "text": text} for n, text in enumerate(lines, start=1)]
-        stored, raw, records = writer.encode_shard(writer.DOCUMENT_LAYER, rows)
-        hexdigest = hashlib.sha256(stored).hexdigest()
-        more[hexdigest] = stored
-        table[key] = {"blob": "sha256:" + hexdigest, "records": records,
-                      "bytes": len(stored), "raw_bytes": raw}
-    return out, more
+def without_page(manifest: dict, key: str) -> dict:
+    """The writer's manifest with one overview page's entry taken out: a map
+    whose seed community has no page."""
+    out = json.loads(json.dumps(manifest))
+    del out["markdown_shards"]["overview"][key]
+    return out
 
 
 def pack_of(repo: Path, manifest: dict, blobs: dict, work: Path) -> tuple[str, dict]:
@@ -165,7 +160,9 @@ def built(tmp_path_factory) -> dict:
     root = tmp_path_factory.mktemp("pack-document-layer")
     repo = fx.build_repo(root / "repo", FILES)
     manifest, blobs = index(repo, FILES, EXTRA)
-    return {"root": root, "repo": repo, "manifest": manifest, "blobs": blobs}
+    plain, plain_blobs = index(repo, FILES, EXTRA, overview=False)
+    return {"root": root, "repo": repo, "manifest": manifest, "blobs": blobs,
+            "no_overview": plain, "no_overview_blobs": plain_blobs}
 
 
 def _pointers(pack: dict) -> list[dict]:
@@ -252,30 +249,108 @@ def test_no_section_body_reaches_the_pack(built, tmp_path):
 
 # --- the overview -------------------------------------------------------------------------
 
+def _overview_rows(pack: dict) -> list[dict]:
+    return [r for r in pack["rows"] if r["kind"] == "overview"]
+
+
+def test_the_writer_stores_the_overview_the_pack_reads(built):
+    """The real writer's overview: the map under `*` and a page under the
+    seed's community id, rows of lines, as the worker's snapshot returns them."""
+    assert set(built["manifest"]["markdown_shards"]) >= {"overview"}
+    assert "overview" not in built["no_overview"]["markdown_shards"]
+    assert "markdown:overview" in built["no_overview"]["markdown"]["truncated"]
+    snap = Snapshot(_write(built["root"] / "pinned-overview", built["manifest"],
+                           built["blobs"]))
+    community = snap.community_of(STORE)
+    assert community is not None
+    assert {"*", community["id"]} <= set(snap.keys("overview"))
+    page = snap.markdown("overview", path=community["id"])
+    assert [r["line"] for r in page] == list(range(1, len(page) + 1))
+    assert {r["page"] for r in page} == {community["id"]}
+    assert page[0]["text"].startswith(f"# Community `{community['label']}` "
+                                      f"`{community['id']}`: ")
+    assert snap.markdown("overview", path="*")[0]["text"].startswith("# Overview of ")
+
+
 def test_the_overview_pointer_appears_only_when_an_overview_is_stored(built, tmp_path):
-    text, pack = pack_of(built["repo"], built["manifest"], built["blobs"], tmp_path / "a")
+    # No overview stored: no line and no row.
+    text, pack = pack_of(built["repo"], built["no_overview"], built["no_overview_blobs"],
+                         tmp_path / "a")
     assert "Overview:" not in text
-    assert not [r for r in pack["rows"] if r["kind"] == "overview"]
+    assert not _overview_rows(pack)
 
     snap = Snapshot(_write(tmp_path / "probe", built["manifest"], built["blobs"]))
     community = snap.community_of(STORE)
     assert community is not None
-    label = community["label"]
-    map_only, map_blobs = with_overview(built["manifest"], built["blobs"],
-                                        {"*": ["MAPLINE_ZEBRA", "src/pkg: 3 files"]})
-    text, pack = pack_of(built["repo"], map_only, map_blobs, tmp_path / "b")
+    label, ident = community["label"], community["id"]
+    map_text = [r["text"] for r in snap.markdown("overview", path="*")]
+    page_text = [r["text"] for r in snap.markdown("overview", path=ident)]
+
+    # The map and the seed's page, as the real writer stores them.
+    text, pack = pack_of(built["repo"], built["manifest"], built["blobs"], tmp_path / "c")
+    header = text.split("## Never cut", 1)[0]
+    assert (f"Overview: `swarm-lookup overview` (map, about 1,500 tokens); your files are "
+            f"in `{label}` (`swarm-lookup overview {label}`)\n") in header
+    assert [(r["ref"], r["community"], r["page"], r["shown"]) for r in _overview_rows(pack)] \
+        == [("*", label, ident, True)]
+    # A pointer, never the map or the page itself.
+    for line in map_text + page_text:
+        if len(line) > 20:
+            assert line not in text, line
+
+    # The map without the seed's page: the line names no community.
+    map_only = without_page(built["manifest"], ident)
+    text, pack = pack_of(built["repo"], map_only, built["blobs"], tmp_path / "b")
     header = text.split("## Never cut", 1)[0]
     assert "Overview: `swarm-lookup overview` (map, about 1,500 tokens)\n" in header
-    assert [r["shown"] for r in pack["rows"] if r["kind"] == "overview"] == [True]
+    assert [(r["shown"], "community" in r) for r in _overview_rows(pack)] == [(True, False)]
 
-    paged, paged_blobs = with_overview(built["manifest"], built["blobs"],
-                                       {"*": ["MAPLINE_ZEBRA"],
-                                        str(community["id"]): ["PAGELINE_OKAPI"]})
-    text, _pack = pack_of(built["repo"], paged, paged_blobs, tmp_path / "c")
-    assert (f"Overview: `swarm-lookup overview` (map, about 1,500 tokens); your files are "
-            f"in `{label}` (`swarm-lookup overview {label}`)\n") in text
-    # A pointer, never the map itself.
-    assert "MAPLINE_ZEBRA" not in text and "PAGELINE_OKAPI" not in text
+
+def test_the_overview_pointer_names_the_page_the_way_the_overview_names_it(tmp_path):
+    """Two communities with one label (`src/pkg`): the overview tells them
+    apart (document-layer.md, "How communities get names without a model"),
+    and the pack's pointer names the seed's page by that same name."""
+    files = {**FILES,
+             "src/pkg/alpha.py": "from .beta import b\n\n\ndef a():\n    return b()\n",
+             "src/pkg/beta.py": "def b():\n    return 1\n"}
+    repo = fx.build_repo(tmp_path / "repo", files)
+    manifest, blobs = index(repo, files, {})
+    snap = Snapshot(_write(tmp_path / "probe", manifest, blobs))
+    community = snap.community_of(STORE)
+    assert community is not None
+    rows = snap.shard("communities", "*").rows
+    assert [r["label"] for r in rows].count(community["label"]) == 2, \
+        "the probe needs two communities with the seed's label"
+    names = gf.load_tool("repo_index_overview").community_names(rows)
+    name = names[community["id"]]
+    assert name != community["label"]
+    page = snap.markdown("overview", path=community["id"])
+    assert page[0]["text"].startswith(f"# Community `{name}` `{community['id']}`: ")
+    text, pack = pack_of(repo, manifest, blobs, tmp_path / "work")
+    assert (f"; your files are in `{name}` (`swarm-lookup overview {name}`)\n") in text
+    assert [(r["community"], r["page"]) for r in _overview_rows(pack)] == \
+        [(name, community["id"])]
+
+
+def test_the_pack_names_communities_as_the_overview_writer_does():
+    """`retrieve.community_names` and the writer's own, on namesakes the next
+    directory tells apart, namesakes it cannot, the root and malformed rows."""
+    rows = [
+        {"id": "c1", "label": "src", "files": ["src/a/x.py", "src/a/y.py", "src/b/z.py"]},
+        {"id": "c2", "label": "src", "files": ["src/b/x.py", "src/b/y.py"]},
+        {"id": "c10", "label": "src", "files": ["src/b/q.py", "src/b/r.py"]},
+        {"id": "c3", "label": "lib", "files": ["lib/one.py"]},
+        {"id": "c4", "label": "lib", "files": ["lib/two.py", 7, ""]},
+        {"id": "c5", "label": ".", "files": ["top.py", "pkg/m.py", "pkg/n.py"]},
+        {"id": "c6", "label": None, "files": ["other.py"]},
+        {"id": "c7", "label": "solo", "files": "not a list"},
+        {"id": "", "label": "lib", "files": ["lib/three.py"]},
+        {"label": "lib", "files": ["lib/four.py"]},
+    ]
+    # The names the writer's pages are rendered with: its rows as `render` reads them.
+    writer = gf.load_tool("repo_index_overview")._Facts({"communities": rows}, {}, {}, {}).names
+    assert retrieve.community_names(rows) == writer
+    assert writer["c2"] != writer["c10"] and writer["c3"] != writer["c4"]
 
 
 # --- PAGED_BY --------------------------------------------------------------------------------
@@ -345,10 +420,11 @@ def test_the_overview_line_never_pushes_a_row_out(tmp_path):
         f"def test_guard_{n}():\n    assert 'src/pkg/store.py'\n") for n in range(140)}
     files = {**FILES, **guards}
     repo = fx.build_repo(tmp_path / "repo", files)
+    plain_manifest, plain_blobs = index(repo, files, {}, overview=False)
+    _text, plain = pack_of(repo, plain_manifest, plain_blobs, tmp_path / "plain")
     manifest, blobs = index(repo, files, {})
-    _text, plain = pack_of(repo, manifest, blobs, tmp_path / "plain")
-    over, over_blobs = with_overview(manifest, blobs, {"*": ["# Map"]})
-    text, pack = pack_of(repo, over, over_blobs, tmp_path / "over")
+    assert "overview" in manifest["markdown_shards"]
+    text, pack = pack_of(repo, manifest, blobs, tmp_path / "over")
     assert len(text.encode()) <= contextpack.BUDGET_BYTES
     assert {(r["kind"], r["ref"]) for r in pack["rows"] if r["shown"]
             and r["kind"] != "overview"} == \
@@ -387,12 +463,14 @@ def test_hostile_headings_and_paths_cannot_forge_framing(built, tmp_path):
 
 @pytest.mark.parametrize("layer", ["doc_edges", "sections"])
 def test_a_corrupt_shard_leaves_the_pack_as_it_is_without_the_layer(built, tmp_path, layer):
-    older, older_blobs = without_layer(built["manifest"], built["blobs"])
+    # A snapshot with no overview: an intact overview would add its own line.
+    manifest = built["no_overview"]
+    older, older_blobs = without_layer(manifest, built["no_overview_blobs"])
     before_text, before = pack_of(built["repo"], older, older_blobs, tmp_path / "before")
-    blobs = dict(built["blobs"])
-    for entry in built["manifest"]["markdown_shards"][layer].values():
+    blobs = dict(built["no_overview_blobs"])
+    for entry in manifest["markdown_shards"][layer].values():
         blobs[entry["blob"].split(":", 1)[1]] = b"not a gzip shard"
-    text, pack = pack_of(built["repo"], built["manifest"], blobs, tmp_path / "corrupt")
+    text, pack = pack_of(built["repo"], manifest, blobs, tmp_path / "corrupt")
     assert text.encode() == before_text.encode()
     assert [(r["kind"], r["ref"], r["shown"]) for r in pack["rows"]] == \
         [(r["kind"], r["ref"], r["shown"]) for r in before["rows"]]
