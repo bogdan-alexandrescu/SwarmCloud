@@ -137,6 +137,10 @@ export const ROUTE_PARAMS = {
   // LLM providers' chosen plan (its Manage sheet). Plans draws no Table /
   // Timeline view, so a `view` is not carried: 'Ignored view=timeline'.
   'capacity/llm-providers': { params: { account: text('push') } },
+  // Account health's phone sub-tab (Incidents or Accounts) and its picked swimlane event.
+  'capacity/account-health': {
+    params: { view: oneOf<'incidents' | 'accounts'>(['incidents', 'accounts'], 'incidents', 'push'), event: text('push') },
+  },
   // API reads' failures-only filter.
   'capacity/api-reads': { params: { failed: flag('replace') } },
 

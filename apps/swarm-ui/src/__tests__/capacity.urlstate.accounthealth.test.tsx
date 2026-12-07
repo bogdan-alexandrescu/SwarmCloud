@@ -17,7 +17,7 @@
 //
 // Fixture board and stubbed fetch only; no network, no credentials.
 
-import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AccountHealthBody } from '../AccountHealthPage'
@@ -28,7 +28,6 @@ import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
 import { serve, visible } from './repofixture'
 
 afterEach(() => {
-  cleanup()
   vi.unstubAllEnvs()
   localStorage.clear()
   sessionStorage.clear()
@@ -49,14 +48,14 @@ function marksOf(b: AccountHealthBoard, accountId: string): LaneMark[] {
   return laneMarks(r, spanStart(pool, b.readAt), b.readAt)
 }
 
-function mount(b: AccountHealthBoard, path: string, phone: boolean): { h: FakeHistory; container: HTMLElement } {
+function mount(b: AccountHealthBoard, path: string, phone: boolean): FakeHistory {
   const h = fakeHistory(path)
-  const { container } = render(
+  render(
     <RouteHarness path={path} history={h}>
       <AccountHealthBody board={b} now={b.readAt} phone={phone} />
     </RouteHarness>,
   )
-  return { h, container }
+  return h
 }
 
 const shown = (h: FakeHistory) => h.entries[h.index]!
@@ -73,21 +72,34 @@ function notices(): string[] {
     .filter((t) => /^Ignored |in this link not found\.$/.test(t))
 }
 
-const switchButton = (c: HTMLElement, name: string | RegExp) => within(c.querySelector('.ah-switch') as HTMLElement).getByRole('button', { name })
+const switchButton = (name: string | RegExp) => within(screen.getByRole('group', { name: 'View' })).getByRole('button', { name })
+
+/** The swimlane's mark buttons, in the order drawn. */
+const marks = () => screen.getAllByRole('button').filter((b) => b.dataset.mark !== undefined)
+
+/** The picked event's detail panel, or null. */
+const pickedPanel = () => screen.queryAllByRole('status').find((e) => e.dataset.picked !== undefined) ?? null
+
+/** The Accounts sub-tab's verdict tile, or null. */
+// eslint-disable-next-line testing-library/no-node-access
+const verdictTile = () => document.querySelector('[data-tile="verdict"]')
+
+/** The desktop layout, or null. */
+// eslint-disable-next-line testing-library/no-node-access
+const desktopLayout = () => document.querySelector('[data-layout="desktop"]')
 
 describe('markId and findMark', () => {
-  const ev = (at: string, kind: HealthEvent['kind']): HealthEvent =>
-    ({ at, kind, tenant_id: null, task_id: null, window: null, reset_at: null, message: null, own: true }) as HealthEvent
+  const ev = (at: string, kind: HealthEvent['kind']): HealthEvent => ({ at, kind, tenant_id: null, task_id: null, window: null, reset_at: null, message: null, own: true })
   const mk = (account_id: string, at: string, kind: HealthEvent['kind']): LaneMark => ({ account_id, event: ev(at, kind), family: 'lim', at: Date.parse(at) })
 
   it('names a mark by its account, its served time and its kind', () => {
-    expect(markId(mk('eng:a', '2026-12-06T09:00:00Z', 'rate_limited'))).toBe('eng:a@2026-12-06T09:00:00Z@rate_limited')
+    expect(markId(mk('eng:a', '2026-12-06T09:00:00Z', 'rate_limit'))).toBe('eng:a@2026-12-06T09:00:00Z@rate_limit')
   })
 
   it('finds the first mark with that id, compares whole strings, and returns null for none', () => {
-    const a = mk('u@example.com', '2026-12-06T09:00:00Z', 'rate_limited')
-    const twin = mk('u@example.com', '2026-12-06T09:00:00Z', 'rate_limited')
-    const other = mk('u', '2026-12-06T09:00:00Z', 'rate_limited')
+    const a = mk('u@example.com', '2026-12-06T09:00:00Z', 'rate_limit')
+    const twin = mk('u@example.com', '2026-12-06T09:00:00Z', 'rate_limit')
+    const other = mk('u', '2026-12-06T09:00:00Z', 'rate_limit')
     const marks = [other, a, twin]
     expect(findMark(marks, markId(a))).toBe(a)
     expect(findMark(marks, 'u@example.com')).toBeNull()
@@ -112,33 +124,33 @@ describe('the registry', () => {
 describe('the phone sub-tab is ?view=', () => {
   it('reads ?view=accounts', async () => {
     const b = await fixtureBoard()
-    const { container } = mount(b, '/capacity/account-health?view=accounts', true)
-    expect(switchButton(container, 'Accounts').getAttribute('aria-pressed')).toBe('true')
-    expect(container.querySelector('[data-tile="verdict"]')).not.toBeNull()
+    mount(b, '/capacity/account-health?view=accounts', true)
+    expect(switchButton('Accounts').getAttribute('aria-pressed')).toBe('true')
+    expect(verdictTile()).not.toBeNull()
   })
 
   it('reads a view outside the two as Incidents', async () => {
     const b = await fixtureBoard()
-    const { container } = mount(b, '/capacity/account-health?view=timeline', true)
-    expect(switchButton(container, /^Incidents/).getAttribute('aria-pressed')).toBe('true')
+    mount(b, '/capacity/account-health?view=timeline', true)
+    expect(switchButton(/^Incidents/).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('choosing Accounts pushes one entry, Incidents removes the key, and Back returns to the previous sub-tab', async () => {
     const b = await fixtureBoard()
-    const { h, container } = mount(b, '/capacity/account-health', true)
-    expect(switchButton(container, /^Incidents/).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(switchButton(container, 'Accounts'))
+    const h = mount(b, '/capacity/account-health', true)
+    expect(switchButton(/^Incidents/).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(switchButton('Accounts'))
     expect(h.entries).toEqual(['/capacity/account-health', '/capacity/account-health?view=accounts'])
-    expect(switchButton(container, 'Accounts').getAttribute('aria-pressed')).toBe('true')
+    expect(switchButton('Accounts').getAttribute('aria-pressed')).toBe('true')
     expect(document.activeElement?.textContent).toBe('Accounts')
-    fireEvent.click(switchButton(container, /^Incidents/))
+    fireEvent.click(switchButton(/^Incidents/))
     expect(shown(h)).toBe('/capacity/account-health')
     expect(h.entries).toHaveLength(3)
     back(h)
-    expect(switchButton(container, 'Accounts').getAttribute('aria-pressed')).toBe('true')
+    expect(switchButton('Accounts').getAttribute('aria-pressed')).toBe('true')
     back(h)
-    expect(switchButton(container, /^Incidents/).getAttribute('aria-pressed')).toBe('true')
-    expect(container.querySelector('[data-tile="verdict"]')).toBeNull()
+    expect(switchButton(/^Incidents/).getAttribute('aria-pressed')).toBe('true')
+    expect(verdictTile()).toBeNull()
   })
 
   it('keeps the choice across a resize, and the desktop layout never writes view', async () => {
@@ -149,13 +161,13 @@ describe('the phone sub-tab is ?view=', () => {
         <AccountHealthBody board={b} now={b.readAt} phone={phone} />
       </RouteHarness>
     )
-    const { rerender, container } = render(at(true))
-    fireEvent.click(switchButton(container, 'Accounts'))
+    const { rerender } = render(at(true))
+    fireEvent.click(switchButton('Accounts'))
     rerender(at(false))
-    expect(container.querySelector('[data-layout="desktop"]')).not.toBeNull()
+    expect(desktopLayout()).not.toBeNull()
     expect(shown(h)).toBe('/capacity/account-health?view=accounts')
     rerender(at(true))
-    expect(switchButton(container, 'Accounts').getAttribute('aria-pressed')).toBe('true')
+    expect(switchButton('Accounts').getAttribute('aria-pressed')).toBe('true')
     expect(h.entries).toHaveLength(2)
   })
 })
@@ -163,45 +175,45 @@ describe('the phone sub-tab is ?view=', () => {
 describe('the picked swimlane mark is ?event=', () => {
   it('a press pushes ?event=<id> and draws the detail; a second press removes it; Back un-picks', async () => {
     const b = await fixtureBoard()
-    const { h, container } = mount(b, '/capacity/account-health', false)
-    const button = container.querySelector<HTMLButtonElement>('[data-mark]')!
+    const h = mount(b, '/capacity/account-health', false)
+    const button = marks()[0]!
     const want = marksOf(b, button.dataset.markOf!)[0]!
-    expect(container.querySelector('[data-picked]')).toBeNull()
+    expect(pickedPanel()).toBeNull()
 
     fireEvent.click(button)
     expect(h.entries).toEqual(['/capacity/account-health', `/capacity/account-health?event=${encodeURIComponent(markId(want))}`])
     expect(new URLSearchParams(shown(h).split('?')[1]).get('event')).toBe(markId(want))
-    expect(container.querySelector('[data-picked]')).not.toBeNull()
-    expect(container.querySelector<HTMLButtonElement>('[data-mark]')!.getAttribute('aria-pressed')).toBe('true')
+    expect(pickedPanel()).not.toBeNull()
+    expect(marks()[0]!.getAttribute('aria-pressed')).toBe('true')
 
-    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-mark]')!)
+    fireEvent.click(marks()[0]!)
     expect(shown(h)).toBe('/capacity/account-health')
     expect(h.entries).toHaveLength(3)
-    expect(container.querySelector('[data-picked]')).toBeNull()
+    expect(pickedPanel()).toBeNull()
 
     back(h)
-    expect(container.querySelector('[data-picked]')).not.toBeNull()
+    expect(pickedPanel()).not.toBeNull()
     back(h)
-    expect(container.querySelector('[data-picked]')).toBeNull()
-    expect(container.querySelector<HTMLButtonElement>('[data-mark]')!.getAttribute('aria-pressed')).toBe('false')
+    expect(pickedPanel()).toBeNull()
+    expect(marks()[0]!.getAttribute('aria-pressed')).toBe('false')
     expect(notices()).toEqual([])
   })
 
   it('writing event keeps view and writing view keeps event', async () => {
     const b = await fixtureBoard()
-    const { h, container } = mount(b, '/capacity/account-health?view=accounts', true)
-    const button = container.querySelector<HTMLButtonElement>('[data-mark]')!
+    const h = mount(b, '/capacity/account-health?view=accounts', true)
+    const button = marks()[0]!
     const id = markId(marksOf(b, button.dataset.markOf!)[0]!)
     fireEvent.click(button)
     const q = new URLSearchParams(shown(h).split('?')[1])
     expect(q.get('view')).toBe('accounts')
     expect(q.get('event')).toBe(id)
-    fireEvent.click(switchButton(container, /^Incidents/))
+    fireEvent.click(switchButton(/^Incidents/))
     const q2 = new URLSearchParams(shown(h).split('?')[1])
     expect(q2.get('view')).toBeNull()
     expect(q2.get('event')).toBe(id)
     // On Incidents the event is kept in the bar and draws nothing.
-    expect(container.querySelector('[data-picked]')).toBeNull()
+    expect(pickedPanel()).toBeNull()
     expect(notices()).toEqual([])
   })
 
@@ -211,11 +223,11 @@ describe('the picked swimlane mark is ?event=', () => {
     const acct = b.health.pool.accounts.find((r) => marksOf(b, r.account_id).length > 0)!.account_id
     const mk = marksOf(b, acct)[0]!
     const path = `/capacity/account-health?view=accounts&event=${encodeURIComponent(markId(mk))}`
-    const { container } = mount(b, path, true)
-    expect(switchButton(container, 'Accounts').getAttribute('aria-pressed')).toBe('true')
-    const picked = container.querySelector<HTMLElement>('[data-picked]')
+    mount(b, path, true)
+    expect(switchButton('Accounts').getAttribute('aria-pressed')).toBe('true')
+    const picked = pickedPanel()
     expect(picked).not.toBeNull()
-    const pressed = container.querySelectorAll<HTMLButtonElement>('[data-mark][aria-pressed="true"]')
+    const pressed = marks().filter((b) => b.getAttribute('aria-pressed') === 'true')
     expect(pressed).toHaveLength(1)
     expect(pressed[0]!.dataset.markOf).toBe(acct)
     expect(notices()).toEqual([])
@@ -223,19 +235,19 @@ describe('the picked swimlane mark is ?event=', () => {
 
   it('on the phone’s Incidents an ?event= draws nothing and no notice', async () => {
     const b = await fixtureBoard()
-    const { container } = mount(b, '/capacity/account-health?event=nope', true)
-    expect(container.querySelector('[data-picked]')).toBeNull()
+    mount(b, '/capacity/account-health?event=nope', true)
+    expect(pickedPanel()).toBeNull()
     expect(notices()).toEqual([])
   })
 
   it.each([
     ['unknown', 'nope'],
-    ['older than the span', 'eng:x@2020-01-01T00:00:00Z@rate_limited'],
+    ['older than the span', 'eng:x@2020-01-01T00:00:00Z@rate_limit'],
   ])('an %s event draws no detail and one notice', async (_what, id) => {
     const b = await fixtureBoard()
-    const { container } = mount(b, `/capacity/account-health?event=${encodeURIComponent(id)}`, false)
-    expect(container.querySelector('[data-picked]')).toBeNull()
-    expect(container.querySelectorAll('[data-mark][aria-pressed="true"]')).toHaveLength(0)
+    mount(b, `/capacity/account-health?event=${encodeURIComponent(id)}`, false)
+    expect(pickedPanel()).toBeNull()
+    expect(marks().filter((b) => b.getAttribute('aria-pressed') === 'true')).toHaveLength(0)
     expect(notices()).toEqual(['Event in this link not found.'])
   })
 
@@ -278,7 +290,7 @@ describe('mounted in App', () => {
       window.history.replaceState(null, '', '/capacity/account-health?view=accounts&event=x')
       const { App } = await import('../App')
       render(<App />)
-      await screen.findAllByText('Account health')
+      await screen.findByRole('heading', { level: 1, name: /^Account health/ })
       await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/capacity/account-health?view=accounts&event=x'))
       expect(notices().filter((t) => t.startsWith('Ignored'))).toEqual([])
     } finally {
