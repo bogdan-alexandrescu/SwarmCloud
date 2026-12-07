@@ -49,7 +49,7 @@ import { InfoTip } from './InfoTip'
 import { chooseTenant, chosenTenant, clearTenantSwitch, errorHeading, noteTenantSwitch, preferencesUnavailableSnapshot, probeSnapshot, read, route, subscribePreferencesUnavailable, subscribeProbes, subscribeTenant, subscribeTenantSwitch, tenantSwitchSnapshot, type Result } from './fetch'
 import { HELP_GROUPS, HELP, TOPIC_IDS, helpAnchor } from './help'
 import { STATE_MARK, type MarkHue, type MarkName } from './marks'
-import { addressToPath, workspacePagePathTenant } from './paths'
+import { addressToPath, linkPath, workspacePagePathTenant } from './paths'
 import { onVoiceTalk, PageHead } from './Shell'
 import { AdminRoleRefusal } from './WorkspaceRefusal'
 import { shortcut, typedIntoField } from './shortcuts'
@@ -393,7 +393,7 @@ export function litPage(section: PanelSection, tab: string, agentTab: AgentTab):
 /** The path an address is written as, for a link's `href`. */
 export function hrefOf(to: string): string {
   // Home is the console's root, `/` (App.tsx `HOME`): no address writes it.
-  if (to === HOME_ADDRESS) return '/'
+  if (to === HOME_ADDRESS) return linkPath('/')
   return addressToPath(to)
 }
 

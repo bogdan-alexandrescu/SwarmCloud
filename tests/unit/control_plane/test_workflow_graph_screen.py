@@ -470,7 +470,10 @@ def test_the_hash_the_node_builds_is_one_the_router_resolves():
     # this the router could resolve the address while the address bar had no
     # path for it, which is a link that works in-app and dies on a reload.
     paths = _src("paths.ts")
-    to_path = _decl(paths, "export function addressToPath(")
+    # `addressToPath` names the workspace (issue 521); the address-to-path
+    # table it applies is `pathOf`, so that is where the task path is written.
+    assert "pathOf(address, agentTab)" in _decl(paths, "export function addressToPath(")
+    to_path = _decl(paths, "function pathOf(")
     assert "seg[0] === 'work' && seg[1] === 'task'" in to_path and "`/agents/${agentTab}/" in to_path, (
         "paths.ts gives `work/task/<id>` no `/agents/<tab>/<id>` path, so the run link has no URL"
     )

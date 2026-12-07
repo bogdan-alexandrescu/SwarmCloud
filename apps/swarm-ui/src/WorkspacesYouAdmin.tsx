@@ -41,14 +41,16 @@
  * caller administers it, who joined by request (`GET /v1/workspace/members`,
  * admin only, so a member's row never asks for it). A platform admin of N
  * workspaces so makes up to 2N more reads here. A fact whose read failed
- * says "not known", never 0. THE LEAD'S AND A SETUP STEP'S CONFIG LINK SELECTS
- * ITS WORKSPACE FIRST, then navigates (`chooseTenant`, the tenant block's
- * switch), so the page it lands on reads that workspace; the workspace page
- * selects its own (App.tsx `WorkspacePageRoute`).
+ * says "not known", never 0. THE LEAD'S AND A SETUP STEP'S CONFIG LINK NAMES
+ * ITS ROW'S WORKSPACE IN ITS HREF (`?workspace=<id>`, issue 521, owner
+ * 2026-11-29), not the tab's: the address wins, so the page it lands on reads
+ * that workspace, and a plain click goes to that same path without picking
+ * anything itself -- a click, a cmd-click and a copied link open the same
+ * page. The workspace page views its own (App.tsx `WorkspacePageRoute`).
  *
  * THE LEAD names the administered workspace furthest behind, its next step,
- * and one button, "Open <X>'s Config", which selects it and opens that step's
- * Config page (CONFIG-ADMIN-POLISH; part of archived issue 2157, S10a).
+ * and one button, "Open <X>'s Config", which opens that step's Config page in
+ * that workspace (CONFIG-ADMIN-POLISH; part of archived issue 2157, S10a).
  *
  * THE ROLE IS THE ONE THE API ACTS ON (VQ-044; part of archived issue 2391): each entry's
  * `role` is `RoleStore.resolve`'s answer, which is `admin` for a platform admin
@@ -64,10 +66,9 @@ import type { Result } from './fetch'
 import type { JoinedMembers, OnboardingDoc, WorkspaceRoster } from './types'
 import { ButtonLink, Chip, EmptyState, Segmented, routedClick } from './components'
 import { InfoTip } from './InfoTip'
-import { chooseTenant } from './fetch'
 import { AdminLead } from './AdminSettings'
 import { feedData, notificationsSnapshot, subscribeNotifications } from './notificationFeed'
-import { addressToPath, workspacePageAddress } from './paths'
+import { addressToPath, addressToPathIn, workspacePageAddress } from './paths'
 import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
 import { roleOf } from './roles'
 import { PageHead } from './Shell'
@@ -79,6 +80,9 @@ const CONFIG_LANDING = 'config/github'
 
 /** One workspace's own page, `/admin/workspaces/<tenant>` (paths.ts), opened on People. */
 export const workspacePagePath = (tenantId: string): string => addressToPath(workspacePageAddress(tenantId))
+
+/** A Config page in one row's workspace: `?workspace=<that id>`, whatever the tab's own (issue 521). */
+const configPath = (tenantId: string, to: string): string => addressToPathIn(to, tenantId)
 
 /** Whose list this is: a platform admin's, a workspace admin's, or a member's (read only). */
 export type WorkspacesView = 'platform' | 'admin' | 'member'
@@ -272,7 +276,7 @@ function WorkspaceList({ choices, platformAdmin, open, openPage }: { choices: re
           title={`${behind.name} is furthest behind`}
           body={behindNext !== null ? `Next: ${behindNext.label.toLowerCase()} (${behindNext.line}).` : undefined}
           action={
-            <ButtonLink kind="primary" href={addressToPath(behindNext?.to ?? CONFIG_LANDING)} onClick={(e) => open(e, behind.w.tenant_id, behindNext?.to ?? CONFIG_LANDING)}>
+            <ButtonLink kind="primary" href={configPath(behind.w.tenant_id, behindNext?.to ?? CONFIG_LANDING)} onClick={(e) => open(e, behind.w.tenant_id, behindNext?.to ?? CONFIG_LANDING)}>
               Open {behind.name}’s Config
             </ButtonLink>
           }
@@ -319,7 +323,7 @@ function WorkspaceList({ choices, platformAdmin, open, openPage }: { choices: re
                 ) : read.status === 'error' ? (
                   <small className="wya-reading">Setup not read: {read.error.message}</small>
                 ) : (
-                  <SetupProgress name={w.display_name} steps={steps ?? setupSteps(null, false)} onNext={(s, e) => open(e, w.tenant_id, s.to)} />
+                  <SetupProgress name={w.display_name} steps={steps ?? setupSteps(null, false)} onNext={(s, e) => open(e, w.tenant_id, s.to)} nextHref={(s) => configPath(w.tenant_id, s.to)} />
                 )}
               </div>
               <span className="wya-facts" aria-label={`Who holds a role in ${w.display_name}`}>
@@ -358,17 +362,13 @@ export function WorkspacesYouAdminScreen({ go }: { go: (to: string) => void }) {
   const me = useUrRead(loadMe, 'me')
   const who = me.state.status === 'ok' || me.state.status === 'stale' ? me.state.data : null
   const platformAdmin = who?.principal.is_admin === true
-  const open: Open = (e, tenantId, to) => {
-    if (!routedClick(e)) return
-    e.preventDefault()
-    chooseTenant(tenantId)
-    go(to)
-  }
   const goTo: Go = (e, to) => {
     if (!routedClick(e)) return
     e.preventDefault()
     go(to)
   }
+  // The href's own path: App reads the row's workspace off it (the address wins); nothing is picked here.
+  const open: Open = (e, tenantId, to) => goTo(e, configPath(tenantId, to))
   const openPage: OpenPage = (e, tenantId) => goTo(e, workspacePageAddress(tenantId))
   const choices = mine.state.status === 'ok' || mine.state.status === 'stale' ? mine.state.data : []
   const view = mine.state.status === 'ok' || mine.state.status === 'stale' ? listedWorkspaces(choices, platformAdmin).view : platformAdmin ? 'platform' : null

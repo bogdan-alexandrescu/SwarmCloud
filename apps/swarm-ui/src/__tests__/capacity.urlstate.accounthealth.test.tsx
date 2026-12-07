@@ -24,6 +24,7 @@ import { AccountHealthBody } from '../AccountHealthPage'
 import { loadAccountHealthBoard, type AccountHealthBoard } from '../api'
 import { findMark, laneMarks, markId, spanStart, type HealthEvent, type LaneMark } from '../accountHealthModel'
 import { ROUTE_PARAMS, splitQuery } from '../routeParams'
+import { withoutWorkspace } from '../workspaceAddress'
 import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
 import { serve, visible } from './repofixture'
 
@@ -291,7 +292,8 @@ describe('mounted in App', () => {
       const { App } = await import('../App')
       render(<App />)
       await screen.findByRole('heading', { level: 1, name: /^Account health/ })
-      await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/capacity/account-health?view=accounts&event=x'))
+      // Without `workspace=`, which the scoped page gains in place once its workspace is known (issue 521).
+      await waitFor(() => expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe('/capacity/account-health?view=accounts&event=x'))
       expect(notices().filter((t) => t.startsWith('Ignored'))).toEqual([])
     } finally {
       configure({ asyncUtilTimeout: 2000 })

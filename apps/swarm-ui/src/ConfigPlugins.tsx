@@ -56,6 +56,7 @@ import { PageHead } from './Shell'
 import { formatDateTime } from './timezone'
 import type { WorkspacePlugins } from './types'
 import type { PluginLinkAt } from './pluginPaths'
+import { linkPath } from './paths'
 import './styles/plugins.css'
 
 export { pluginLinkOf, type PluginLinkAt } from './pluginPaths'
@@ -376,7 +377,7 @@ function Catalogue({ data, onSaved, onOpen }: { data: PageData; onSaved: () => v
               <li key={e.install_id} className={`plg-card${on ? '' : ' is-off'}`}>
                 {e.scope === 'built_in'
                   ? <button type="button" className="plg-card-top" onClick={() => onOpen(e.install_id)} aria-label={`Open ${e.name}`}>{cardTop(e)}</button>
-                  : <a className="plg-card-top" href={configPluginPath(e.install_id)} aria-label={`Open ${e.name}`}>{cardTop(e)}</a>}
+                  : <a className="plg-card-top" href={linkPath(configPluginPath(e.install_id))} aria-label={`Open ${e.name}`}>{cardTop(e)}</a>}
                 <div className="plg-card-mid">
                   {e.description !== null && <span className="plg-card-desc">{e.description}</span>}
                   <Badges e={e} />

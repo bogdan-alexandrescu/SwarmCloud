@@ -19,6 +19,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { LeasePage, LeaseRow } from '../types'
 import { serve, visible } from './repofixture'
+import { withoutWorkspace } from '../workspaceAddress'
 
 const { ErrorBoundary } = await import('../ErrorBoundary')
 
@@ -149,13 +150,28 @@ function notices(): string[] {
     .filter((t) => /^Ignored |in this link not found\.$/.test(t))
 }
 
-const bar = () => window.location.pathname + window.location.search
+// The bar without `workspace=`, which every scoped page carries once the
+// workspace in hand is known (issue 521); this file is about Holders' own keys.
+const bar = () => window.location.pathname + withoutWorkspace(window.location.search)
+
+/**
+ * The in-app link whose href, without `workspace=`, is `href`: a link to a
+ * scoped page names the workspace in hand too (issue 521, step 3).
+ */
+function linkTo(href: string): HTMLAnchorElement | null {
+  // eslint-disable-next-line testing-library/no-node-access
+  const all = [...document.querySelectorAll<HTMLAnchorElement>('a[href]')]
+  return all.find((a) => {
+    const h = a.getAttribute('href') ?? ''
+    const q = h.indexOf('?')
+    return (q === -1 ? h : h.slice(0, q) + withoutWorkspace(h.slice(q))) === href
+  }) ?? null
+}
 
 /** Follow an in-app link from Pools, as a reader does: App's document click handler pushes it. */
 async function followFromPools(href: string): Promise<void> {
   const link = await waitFor(() => {
-    // eslint-disable-next-line testing-library/no-node-access
-    const a = document.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)
+    const a = linkTo(href)
     expect(a).not.toBeNull()
     return a!
   })
@@ -179,8 +195,7 @@ describe('Holders\' tenant chip replaces the entry', () => {
     await waitFor(() => expect(bar()).toBe('/capacity/pools'))
     // Pools is drawn: its rows' holders links are on the page.
     await waitFor(() => {
-      // eslint-disable-next-line testing-library/no-node-access
-      expect(document.querySelector('a[href="/capacity/holders?pool=x"]')).not.toBeNull()
+      expect(linkTo('/capacity/holders?pool=x')).not.toBeNull()
     })
     // Holders unfiltered, reached from Pools by an in-app link.
     const a = document.createElement('a')

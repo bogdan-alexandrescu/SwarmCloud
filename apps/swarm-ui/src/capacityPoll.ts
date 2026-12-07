@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { isPaused } from './fetch'
-import { addressToPath } from './paths'
+import { addressToPath, withQuery } from './paths'
 import { useRouteParam } from './routeParam'
 import { phoneWidth } from './HelpCard'
 import { POOL_FAMILY_ORDER, overCeiling, poolKind, type Capacity, type Pool } from './types'
@@ -94,8 +94,8 @@ export function paneHref(address: string, params: Record<string, string | null |
   const q = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== '') q.set(k, v)
   const query = q.toString()
-  const path = addressToPath(address)
-  return query === '' ? path : `${path}?${query}`
+  // Added to the written path's query, the workspace it names kept last (issue 521).
+  return withQuery(addressToPath(address), query)
 }
 
 /** The in-app path of one pool's row on Pools, Holders or Pool limits. */
