@@ -32,6 +32,9 @@ FINGERPRINTS = {
     "1": "6e49f1dcd02131125fcac182ae7ecbd1dfa1b0317a325fdaaf0b36b99141875d",
     #: SKILL-ON-DEMAND: `slice`, and an ambiguous name's best match.
     "2": "31f36ea32a94b3f95ffccb28b6575d597f0613228e95e49272624d3831905c86",
+    #: The reader fix (docs/design/document-layer.md): the context and document
+    #: layers read from `context_shards` and `document_shards`, the writer's rows.
+    "3": "d441a2f7f2b6870ce1c2856d948f88bf9e513ad4f37027f5518eaffe66d5e33a",
 }
 
 HANDLE = f"{APP}#handle"

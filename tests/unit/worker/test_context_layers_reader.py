@@ -41,7 +41,7 @@ from agent_worker.contextpack.build import build_pack
 from agent_worker.contextpack.seeds import Seeds
 from agent_worker.graphmcp import tools
 from agent_worker.graphmcp.freshness import Freshness
-from agent_worker.graphmcp.snapshot import DOCUMENT_LAYER, Snapshot
+from agent_worker.graphmcp.snapshot import CONTEXT_SHARD_LAYERS, DOCUMENT_LAYER, Snapshot
 
 USERS = "src/pkg/users.py"
 STORE = "src/pkg/store.py"
@@ -265,3 +265,46 @@ def test_a_large_rules_layer_keeps_the_pack_within_its_ceiling(tmp_path):
     assert sum(1 for r in docs if r["shown"]) <= rank.QUOTAS["implement"]["max"]["doc"]
     frozen_rows = {r["ref"] for r in pack["rows"] if r["kind"] == "cannot_push"}
     assert {f"src/vendor/f{n:03}.py" for n in range(60)} <= frozen_rows
+
+
+# --- what this reader restates from the writer, held equal ------------------------
+
+@pytest.mark.parametrize("path", [USERS, "README.md", "a/b/c/d.py", "src/pkg"])
+def test_the_pack_reads_the_shard_keys_the_writer_stores_rules_under(path):
+    writer = gf.load_tool("repo_graph_shards")
+    assert retrieve.context_keys(path) == writer.context_keys(path)
+    for row in ({"path": "src/pkg", "target": "dir"}, {"path": ".", "target": "dir"},
+                {"path": USERS, "target": "file"}, {"path": "src/pk", "target": "dir"}):
+        assert retrieve.rule_reaches(row, path) == writer.rule_reaches(row, path), row
+
+
+def test_the_snapshot_reads_every_layer_the_writer_stores_as_context():
+    writer = gf.load_tool("repo_graph_shards")
+    assert CONTEXT_SHARD_LAYERS == writer.CONTEXT_LAYERS
+    assert DOCUMENT_LAYER == writer.DOCUMENT_LAYER
+
+
+# --- a stager that did not stage these layers -----------------------------------
+
+def test_a_layer_whose_blobs_were_not_staged_reads_as_absent_not_as_an_error(built, tmp_path):
+    _repo, snapshot = built
+    staged = tmp_path / "staged"
+    shutil.copytree(snapshot, staged)
+    manifest = _manifest(staged)
+    for table in (manifest["context_shards"], manifest["document_shards"]):
+        for layer in table.values():
+            for entry in layer.values():
+                (staged / "blobs" / (entry["blob"].split(":", 1)[1] + ".jsonl.gz")).unlink(
+                    missing_ok=True)
+    snap = Snapshot(staged)
+    assert not snap.has_layer("rules") and not snap.has_layer(DOCUMENT_LAYER)
+    assert {"rules", "history", "cannot_push", DOCUMENT_LAYER} <= set(snap.unstaged)
+    answer = ask(staged, "rules_for", {"files": [USERS]})
+    assert answer["rules"] == "UNKNOWN"
+    pool = retrieve.Pool()
+    assert retrieve.index_rules(pool, snap, Seeds(files=[USERS])) == []
+    assert pool.rows() == []
+
+
+def test_a_fully_staged_snapshot_names_nothing_unstaged(built):
+    assert Snapshot(built[1]).unstaged == []

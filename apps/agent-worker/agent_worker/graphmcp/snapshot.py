@@ -8,32 +8,49 @@ signature_changes, flows). A format-2 manifest is read with the index layers
 empty, so `search` says it has no term index rather than finding nothing.
 
 LAYERS H AND R (docs/design/context-quality.md §4.2; written by lane CTXQ-H,
-read by `similar_changes` and `rules_for`). Two more `index_shards` layers,
-stored like every other one. Until an index carries them they are absent,
-and the tools answer UNKNOWN, never "no precedent" or "unconstrained". The
-row shapes this reader takes, which CTXQ-H's writer must produce:
+read by `similar_changes` and `rules_for`). The indexer stores them under
+their own manifest key, `context_shards`, NOT `index_shards`
+(`repo_graph_shards.build`; swarm-api's `territory._index_table` and the
+writer's own checker refuse an `index_shards` layer they do not know, so no
+manifest ever carried them there and there is no older shape to fall back
+to). Six layers, each sharded by `repo_graph_shards.context_key`: a file's
+rows under its directory, a directory rule under the directory it names,
+`cannot_push` under `WHOLE`. Until an index carries them they are absent, and
+the tools answer UNKNOWN, never "no precedent" or "unconstrained".
 
-  history   by the module of `path` (one `WHOLE` shard is read as well). One
-            row per (file, fact), `kind` one of:
-              change     {path, kind, pr, title, sha, merged_at, fix_round,
-                          files}: a merged PR that touched `path`
-              fix        {path, kind, sha, subject, pr?, test?}: a fix-round
-                          or continuation commit on `path` (or on `test`)
-              co_change  {path, kind, other, support, confidence}: `other`
-                          changes with `path` that often
-  rules     a small table, read whole whatever its keys (`WHOLE` or by
-            module). One row per (glob, rule):
-              {glob, kind, ref, why, evidence, confidence}, `kind` one of
-              cannot_push, guard, doc (any other kind is listed after them).
-            `glob` is repository-relative: `**` crosses directories, `*` and
-            `?` do not, a trailing `/` is the whole directory, and anything
-            else is one exact path. `path` is taken in place of `glob`.
+The writer's rows (`repo_index_history.build_context`) are read as written
+and handed to the tools in the shape they take (`history`, `rules`):
+
+  history      {path, changes: [{pr, sha, title, date, fix, fix_round,
+               files, files_total}]}, by the module of `path`
+  co_change    {path, partner, partner_kind, commits, support, confidence}
+  test_fixes   {test, sha, pr, subject, date, why}, by the module of `test`
+  rules        ONE FLAT ROW PER MENTION: {path, target (file|dir), kind
+               (house_rule|guard|doc), source, line, section, evidence,
+               confidence, commits}
+  cannot_push  {pattern, why, source, line}, one shard keyed `WHOLE`
+
+`history(path)` gives the tools one row per fact, `kind` one of change
+{path, pr, title, sha, merged_at, fix_round, files}, fix {path, sha, subject,
+pr, test} and co_change {path, other, support (the commit count),
+confidence}. `rules()` gives one row per (glob, rule), {glob, kind, ref, why,
+evidence, confidence}: a file rule's glob is the path, a directory rule's the
+directory with a trailing `/` (`**` for the root), a cannot-push row's its
+pattern; `ref` is the mentioning doc or guard; a house rule is a `doc` whose
+ref is CLAUDE.md or AGENTS.md.
 
 THE DOCUMENT LAYER (docs/design/graph-service.md §2.3; written by lane
-GS-INDEXDOC). repo-index.md §2.1's document, one more `index_shards` layer
-keyed by section (`DOCUMENT_SECTIONS`), so the manifest digest a graph ticket
-pins covers it too. Its rows are the section's, in stored order; this reader
-only names the layer and pages it (`tools.tool_index`).
+GS-INDEXDOC). repo-index.md §2.1's document, under its own manifest key
+`document_shards`, keyed by section (`DOCUMENT_SECTIONS`), so the manifest
+digest a graph ticket pins covers it too. Its rows are the section's, in
+stored order; this reader only names the layer and pages it
+(`tools.tool_index`).
+
+A LAYER WHOSE BLOBS WERE NOT STAGED reads as absent, never as an error: a
+staged directory that lacks any blob of a context or document layer (a
+stager that stages only `shards` and `index_shards`) leaves that layer out of
+`keys` and `has_layer`, and names it in `unstaged`, so the tools say the
+layer is UNKNOWN rather than fail every question that touches it.
 
 WHERE THE BLOBS COME FROM (graph-service.md §2.4, seam 1). A `Snapshot` reads
 its shards through a `BlobSource`: `decoded(hexdigest)` gives one verified,
@@ -89,9 +106,13 @@ BLOB_SUFFIX = ".jsonl.gz"
 LAYERS = ("symbols", "callers", "callees", "tests", "files")
 #: Format 3's layers, under `index_shards`.
 INDEX_LAYERS = ("communities", "terms", "signatures", "signature_changes", "flows")
-#: Layers H and R (context-quality.md §4.2), also under `index_shards`.
+#: Layers H and R (context-quality.md §4.2) as `tools.tool_index` pages them.
 CONTEXT_LAYERS = ("history", "rules")
-#: repo-index.md §2.1's document, under `index_shards` keyed by section
+#: Every layer the indexer stores under `context_shards`
+#: (`repo_graph_shards.CONTEXT_LAYERS`, `repo_index_history.LAYERS`).
+CONTEXT_SHARD_LAYERS = ("history", "co_change", "test_fixes", "rules", "cannot_push",
+                        "test_runners")
+#: repo-index.md §2.1's document, under `document_shards` keyed by section
 #: (graph-service.md §2.3, lane GS-INDEXDOC writes it).
 DOCUMENT_LAYER = "document"
 DOCUMENT_SECTIONS = ("modules", "entry_points", "routes", "test_layout", "test_map",
@@ -274,6 +295,10 @@ class DirectorySource:
         self._cache_bytes = 0
         self._cache_limit = cache_raw_bytes
 
+    def has(self, hexdigest: str) -> bool:
+        """Whether the blob was staged (not whether it is sound: `decoded` checks that)."""
+        return (self.root / BLOBS_DIR / f"{hexdigest}{BLOB_SUFFIX}").is_file()
+
     def decoded(self, hexdigest: str) -> _Shard:
         cached = self._cache.get(hexdigest)
         if cached is not None:
@@ -292,6 +317,83 @@ class DirectorySource:
             _key, evicted = self._cache.popitem(last=False)
             self._cache_bytes -= evicted.raw_bytes
         return shard
+
+
+def _table(manifest: dict, key: str, layer: str) -> dict:
+    """The manifest's `key` table's `layer`: {shard key: entry}, empty when absent."""
+    table = manifest.get(key)
+    found = table.get(layer) if isinstance(table, dict) else None
+    return dict(found) if isinstance(found, dict) else {}
+
+
+def _staged(has: Any, entry: Any) -> bool:
+    """Whether `entry`'s blob was staged; an entry naming no blob is left for
+    `blob_hexdigest` to refuse when it is read."""
+    if not isinstance(entry, dict):
+        return True
+    try:
+        return bool(has(blob_hexdigest(entry)))
+    except SnapshotError:
+        return True
+
+
+# --- the indexer's context rows, in the shape the tools take ------------------
+
+def change_row(path: str, change: dict) -> dict:
+    """A `history` row's merged PR, as one `change` fact about `path`."""
+    return {"path": path, "kind": "change", "pr": change.get("pr"),
+            "title": change.get("title"), "sha": change.get("sha"),
+            "merged_at": change.get("date"), "fix_round": change.get("fix_round"),
+            "files": list(change.get("files") or [])}
+
+
+def fix_row(row: dict) -> dict:
+    """A `test_fixes` row: an earlier commit that fixed the test it names."""
+    test = row.get("test")
+    out = {"path": test, "kind": "fix", "sha": row.get("sha"), "subject": row.get("subject"),
+           "test": test}
+    if row.get("pr") is not None:
+        out["pr"] = row["pr"]
+    return out
+
+
+def co_change_row(row: dict) -> dict:
+    """A `co_change` row; `support` is the count of commits the two shared."""
+    commits = row.get("commits")
+    return {"path": row.get("path"), "kind": "co_change", "other": row.get("partner"),
+            "support": commits if isinstance(commits, int) else 0,
+            "confidence": row.get("confidence")}
+
+
+def rule_glob(row: dict) -> str:
+    """A `rules` row's reach as a glob: the file, or the directory and all under it."""
+    path = str(row.get("path") or "")
+    if row.get("target") != "dir":
+        return path
+    return "**" if path in ("", ".") else path.rstrip("/") + "/"
+
+
+def rule_row(row: dict) -> dict:
+    """One flat `rules` row as the tools take it. A house rule (CLAUDE.md,
+    AGENTS.md) is a `doc` whose ref names that file."""
+    kind = str(row.get("kind") or "")
+    why = row.get("section")
+    if not why and row.get("evidence") == "co-change":
+        why = f"changed together with it in {row.get('commits')} commits"
+    elif not why and row.get("evidence") == "declared":
+        why = "a guard the repository declares"
+    return {"glob": rule_glob(row), "kind": "doc" if kind == "house_rule" else kind,
+            "ref": row.get("source"), "why": why or "", "evidence": row.get("evidence"),
+            "confidence": row.get("confidence")}
+
+
+def cannot_push_row(row: dict) -> dict:
+    """A `cannot_push` pattern as a rule of kind `cannot_push`, named by its pattern."""
+    pattern = str(row.get("pattern") or "")
+    return {"glob": pattern, "kind": "cannot_push", "ref": pattern,
+            "why": row.get("why") or "a lane cannot push this path",
+            "evidence": "house-rule" if row.get("source") else "platform",
+            "confidence": 1.0}
 
 
 def _verified_manifest(raw: bytes, manifest_digest: str | None) -> dict:
@@ -345,11 +447,25 @@ class Snapshot:
         self.source = source
         self.commit_sha = str(manifest.get("commit_sha") or "")
         self.format_version = int(manifest.get("format_version") or 2)
-        self._tables = {layer: dict((manifest.get("shards") or {}).get(layer) or {})
-                        for layer in LAYERS}
-        index_shards = (manifest.get("index_shards") or {}) if self.format_version >= 3 else {}
-        self._tables.update({layer: dict(index_shards.get(layer) or {})
-                             for layer in INDEX_LAYERS + CONTEXT_LAYERS + (DOCUMENT_LAYER,)})
+        self._tables = {layer: _table(manifest, "shards", layer) for layer in LAYERS}
+        if self.format_version >= 3:
+            self._tables.update({layer: _table(manifest, "index_shards", layer)
+                                 for layer in INDEX_LAYERS})
+        else:
+            self._tables.update({layer: {} for layer in INDEX_LAYERS})
+        # Where `repo_graph_shards.build` writes them: their own keys, never
+        # `index_shards` (the module docstring says why no other shape exists).
+        self._tables.update({layer: _table(manifest, "context_shards", layer)
+                             for layer in CONTEXT_SHARD_LAYERS})
+        self._tables[DOCUMENT_LAYER] = _table(manifest, "document_shards", DOCUMENT_LAYER)
+        #: Context and document layers named by the manifest but not staged.
+        self.unstaged: list[str] = []
+        has = getattr(source, "has", None)
+        if callable(has):
+            for layer in CONTEXT_SHARD_LAYERS + (DOCUMENT_LAYER,):
+                if not all(_staged(has, entry) for entry in self._tables[layer].values()):
+                    self._tables[layer] = {}
+                    self.unstaged.append(layer)
         self._communities: dict[str, dict] | None = None
 
     # -- blobs and shards ----------------------------------------------------
@@ -415,14 +531,32 @@ class Snapshot:
         """Whether the manifest names any shard of `layer`."""
         return bool(self._tables.get(layer))
 
+    def _rows_for(self, layer: str, field: str, path: str) -> list[dict]:
+        """`layer`'s rows whose `field` is `path`: its module's shard, then a `WHOLE` one."""
+        rows = list(self.shard(layer, module_of(path)).by(field).get(path) or [])
+        return rows + list(self.shard(layer, WHOLE).by(field).get(path) or [])
+
     def history(self, path: str) -> list[dict]:
-        """Layer H's rows for one file: its module's shard, and a `WHOLE` one."""
-        rows = list(self.shard("history", module_of(path)).by("path").get(path) or [])
-        return rows + list(self.shard("history", WHOLE).by("path").get(path) or [])
+        """Layer H's facts for one file, one row each (the module docstring's
+        `change`, `fix` and `co_change`), from `history`, `co_change` and
+        `test_fixes` as the indexer wrote them."""
+        out: list[dict] = []
+        for row in self._rows_for("history", "path", path):
+            for change in row.get("changes") or []:
+                if isinstance(change, dict):
+                    out.append(change_row(path, change))
+        out += [fix_row(row) for row in self._rows_for("test_fixes", "test", path)]
+        out += [co_change_row(row) for row in self._rows_for("co_change", "path", path)]
+        return out
 
     def rules(self) -> list[dict]:
-        """Every row of layer R, in key order: the table is small and read whole."""
-        return [row for key in self.keys("rules") for row in self.shard("rules", key).rows]
+        """Every rule of layer R as the tools take it (`rule_row`), then every
+        cannot-push pattern (`cannot_push_row`), in key order: both tables are
+        small and read whole."""
+        return ([rule_row(row) for key in self.keys("rules")
+                 for row in self.shard("rules", key).rows]
+                + [cannot_push_row(row) for key in self.keys("cannot_push")
+                   for row in self.shard("cannot_push", key).rows])
 
     @property
     def has_terms(self) -> bool:

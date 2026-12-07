@@ -80,8 +80,8 @@ COMMUNITIES = [{"id": "c1", "label": "app", "files": [APP, STORE]},
 #: by `context_key` (a file's directory, or the directory a rule names).
 HISTORY = [{"path": APP, "changes": [
     {"pr": 7, "sha": "a" * 40, "title": "Handle retries", "date": "2026-09-01T00:00:00Z",
-     "fix": False, "fix_round": None, "fix_subjects": [], "files": [APP, STORE],
-     "files_total": 2}]}]
+     "fix": False, "fix_round": None, "fix_subjects": [], "files": [APP],
+     "files_total": 1}]}]
 RULES = [{"path": "src/app", "target": "dir", "kind": "guard", "source": TEST, "line": 1,
           "section": "covers the app", "evidence": "path-ref", "confidence": 0.7,
           "commits": None}]
