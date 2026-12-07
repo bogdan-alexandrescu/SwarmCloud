@@ -71,6 +71,34 @@ def _no_agent_tool_spools_from_the_environment(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _guard_kill_refused(monkeypatch):
+    """No worker test's memory guard can signal a real process (issue 518).
+
+    `ResourceSampler` built without `kill=` sends its SIGKILL through
+    `agent_worker.metrics._signal_process`. Inside an agent's container a
+    widened victim rule once took the agent's own CLI that way, so for every
+    worker test that seam is a refuser: it records `(pid, sig)` and signals
+    nothing. `_guard_memory` swallows exceptions, so raising here would be
+    lost; the test fails at teardown instead, on what was recorded. A test
+    that expects a refusal asserts on this fixture's value and clears it.
+    """
+    from agent_worker import metrics
+
+    refused: list[tuple[int, int]] = []
+
+    def refuse(pid: int, sig: int) -> None:
+        refused.append((pid, sig))
+
+    monkeypatch.setattr(metrics, "_signal_process", refuse)
+    yield refused
+    if refused:
+        pytest.fail(
+            "the memory guard tried to signal a process the test did not hand it a kill for: "
+            f"pids {sorted({pid for pid, _ in refused})}"
+        )
+
+
 @pytest.fixture
 def db() -> FakeFirestore:
     return FakeFirestore()
