@@ -174,10 +174,10 @@ describe('which view the page opens on', () => {
     expect(lanes.viewOf('graph', 'cards')).toBe('table')
   })
 
-  it('keeps ?view= on the accounts address through the router, and drops it elsewhere', () => {
-    // Accounts is LLM Providers › Plans now (LP-U1): the view and the account ride there.
+  it('keeps ?account= on the accounts address through the router, and drops ?view= there and elsewhere', () => {
+    // Accounts is LLM Providers › Plans now (LP-U1): the account rides there; Plans draws no view.
     window.location.hash = '#capacity/accounts?account=eng%3Ab&view=timeline'
-    expect(canonical(fromHash())).toBe('capacity/llm-providers/plans?account=eng%3Ab&view=timeline')
+    expect(canonical(fromHash())).toBe('capacity/llm-providers/plans?account=eng%3Ab')
     window.location.hash = '#capacity/pools?view=timeline'
     expect(canonical(fromHash())).toBe('capacity/pools')
     window.location.hash = ''

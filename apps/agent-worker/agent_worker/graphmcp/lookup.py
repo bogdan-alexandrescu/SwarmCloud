@@ -232,6 +232,16 @@ class Graph:
 
 # --- formatting ---------------------------------------------------------------------
 
+def visible(text: Any) -> str:
+    """`text` with every control character (newline, carriage return, C0, C1,
+    DEL, the Unicode line and paragraph separators) as a visible escape, so a
+    field from the repository can never start a line of its own."""
+    return "".join(
+        f"\\x{ord(c):02x}" if ord(c) < 0x100 and (ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0)
+        else f"\\u{ord(c):04x}" if c in "\u2028\u2029" else c
+        for c in str(text))
+
+
 def header(block: Mapping[str, Any], head: Mapping[str, Any] | None = None) -> str:
     """The first line: the snapshot's commit and whether it is behind the checkout."""
     sha = str(block.get("index_sha") or "unknown")[:12]
@@ -250,7 +260,7 @@ def header(block: Mapping[str, Any], head: Mapping[str, Any] | None = None) -> s
         parts.append(f"{what} stale: {head['stale']}")
     if block.get("note"):
         parts.append(f"note: {str(block['note'])[:200]}")
-    return "; ".join(parts)
+    return visible("; ".join(parts))
 
 
 def _ranged(row: Mapping[str, Any]) -> str:
@@ -262,7 +272,7 @@ def _ranged(row: Mapping[str, Any]) -> str:
 def format_row(op: str, row: Mapping[str, Any]) -> str:
     """One row as `path:line  kind  name` and its short extras."""
     if "omitted" in row:
-        return f"?:0  omitted  {str(row['omitted']).replace(' ', '_')}"
+        return visible(f"?:0  omitted  {str(row['omitted']).replace(' ', '_')}")
     ranged = op in ("def", "outline", "section") or row.get("kind") == "module"
     where = _ranged(row) if ranged else f"{row.get('path')}:{row.get('line') or 0}"
     parts = [where, str(row.get("kind") or "symbol"), str(row.get("name") or "")]
@@ -281,7 +291,7 @@ def format_row(op: str, row: Mapping[str, Any]) -> str:
         extras.append(f"heuristic: {row['evidence']}")
     if row.get("stale"):
         extras.append(f"stale: {row['stale']}")
-    return "  ".join([*parts, *(e[:EXTRA_CHARS] for e in extras)])
+    return visible("  ".join([*parts, *(e[:EXTRA_CHARS] for e in extras)]))
 
 
 def _next_command(argv: list[str], offset: int, limit: int) -> str:
@@ -516,6 +526,21 @@ def _section(graph: Graph, args: argparse.Namespace, write: Callable[[str], Any]
     return EXIT_OK
 
 
+def _dispatch(graph: Graph, args: argparse.Namespace, argv: list[str],
+              write: Callable[[str], Any]) -> int:
+    if args.sub == "section":
+        return _section(graph, args, write)
+    return _listing(graph, args, argv, write)
+
+
+def answer(graph: Graph, argv: list[str], write: Callable[[str], Any]) -> int:
+    """One subcommand over a `Graph` already opened from the step's delivery:
+    the command's own code path, for `lookup_hooks`, which asks several
+    subcommands of one snapshot within its time limit. Raises `Usage` and
+    `Unavailable` where `main` prints them."""
+    return _dispatch(graph, parser().parse_args(argv), list(argv), write)
+
+
 def main(argv: list[str] | None = None, *, delivery_file: Path | str,
          write: Callable[[str], Any] | None = None, transport: Transport | None = None) -> int:
     """Run one subcommand; return its exit code. `delivery_file` is the
@@ -531,9 +556,7 @@ def main(argv: list[str] | None = None, *, delivery_file: Path | str,
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
     try:
         graph = Graph(Path(delivery_file), transport=transport)
-        if args.sub == "section":
-            return _section(graph, args, out)
-        return _listing(graph, args, argv, out)
+        return _dispatch(graph, args, argv, out)
     except Usage as exc:
         sys.stderr.write(f"{COMMAND}: {exc}\n")
         return EXIT_USAGE
@@ -544,4 +567,5 @@ def main(argv: list[str] | None = None, *, delivery_file: Path | str,
 
 __all__ = ["COMMAND", "DELIVERY_NAME", "BIN_DIR_NAME", "DEFAULT_LIMIT", "DEFAULT_CHARS",
            "EXIT_OK", "EXIT_USAGE", "EXIT_AMBIGUOUS", "EXIT_UNKNOWN", "EXIT_UNAVAILABLE",
-           "write_launcher", "remove_launcher", "launch", "main", "header", "format_row"]
+           "Graph", "Unavailable", "Usage", "write_launcher", "remove_launcher", "launch",
+           "main", "answer", "header", "format_row"]

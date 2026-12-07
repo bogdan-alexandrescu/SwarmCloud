@@ -36,6 +36,20 @@ shard's rows in stored order -- which is the whole index, page by page, and
 "the index for X" is `index(layer, path=X)`. `document` is repo-index.md
 §2.1's document, one shard per section (`snapshot.DOCUMENT_LAYER`).
 
+THE DOCUMENT LAYER THROUGH `index` (docs/design/document-layer.md, "Through
+the graph tools by layer"): `sections`, `doc_edges`, `doc_out` and `overview`
+(`snapshot.MARKDOWN_LAYERS`) are paged like any layer, and no tool is added.
+Their strings are repository text -- a heading, a lead, a path a doc author
+chose -- so every one is shown escaped and bounded (`_markdown_row`): each
+control, format or line-separator character is written as a visible escape,
+so no string can end a line, move a terminal's cursor or reorder text, and
+every free-text string is clipped to `SHOWN_TEXT` (an overview line to
+`SHOWN_LINE`). Pointers (`id`, `path`, `from`, `to`, `renamed_from`) are
+escaped but never clipped, because a clipped pointer points nowhere; the 4 KiB
+page bounds them. An absent or unreadable markdown layer, and a key with no
+rows, answer with a note and zero rows, never an error: zero is UNKNOWN,
+never "undocumented".
+
 COMPUTE, THEN PAGE (graph-service.md §2.4, seam 2). Each handler (`tool_*`)
 computes a `Computed` -- head and rows -- from the snapshot and the
 arguments alone, with no observation, so the service can cache it and serve
@@ -69,6 +83,7 @@ import functools
 import json
 import posixpath
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -76,6 +91,7 @@ from agent_worker.graphmcp.freshness import Observation
 from agent_worker.graphmcp.snapshot import (
     ALL_LAYERS,
     DOCUMENT_LAYER,
+    MARKDOWN_LAYERS,
     Snapshot,
     SnapshotError,
     module_of,
@@ -90,7 +106,10 @@ from agent_worker.graphmcp.snapshot import (
 #: "4" (the document layer's reader fix): `rules_for`, `similar_changes` and
 #: `index` read the context and document layers where the indexer writes them
 #: (`context_shards`, `document_shards`), so the same manifest answers differently.
-TOOLS_VERSION = "4"
+#: "5" (the document layer's "Reader" lane): `index` pages `sections`,
+#: `doc_edges`, `doc_out` and `overview`, escaped and bounded, and its schema's
+#: layer list names them.
+TOOLS_VERSION = "5"
 #: §7.7: an answer is capped at 4 KiB, paged beyond.
 ANSWER_CAP = 4096
 #: `search`'s default and largest result count.
@@ -120,6 +139,16 @@ SHOWN_FILES = 8
 SHOWN_TEXT = 200
 #: `rules_for`'s order: what the lane must not do, then what will police it.
 RULE_ORDER = {"cannot_push": 0, "guard": 1, "doc": 2}
+#: Characters of one overview line shown: the overview's map is at most 6,000
+#: bytes (document-layer.md, "The overview"), and its lines are longer than a
+#: heading; a line over this is clipped, never the page.
+SHOWN_LINE = 1024
+#: A markdown row's pointer fields: escaped, never clipped.
+POINTER_FIELDS = frozenset({"id", "path", "from", "to", "renamed_from"})
+#: Unicode categories written as a visible escape in repository text: controls
+#: (newline, ESC, DEL, C1), format characters (bidirectional overrides) and the
+#: line and paragraph separators.
+ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 UNKNOWN_CALLERS = ("zero resolved callers is UNKNOWN, never safe: a call through a "
                    "dynamic dispatch, a string or a module object can be invisible")
@@ -130,6 +159,11 @@ NO_RULES = ("zero matching rules is UNKNOWN, never 'unconstrained': CLAUDE.md an
 NO_HISTORY_LAYER = "this snapshot has no history layer (indexed before layer H)"
 NO_RULES_LAYER = "this snapshot has no rules layer (indexed before layer R)"
 NO_LAYER = "this snapshot has no {layer} layer (indexed before it was written)"
+LAYER_UNREADABLE = ("the {layer} layer could not be read and is UNKNOWN in this snapshot "
+                    "({why}); the other layers are unaffected")
+NO_MARKDOWN_ROWS = ("UNKNOWN: the {layer} layer has no rows keyed {key!r} at this commit; "
+                    "a doc may describe it in words this index does not match, never "
+                    "'undocumented'")
 IN_FLIGHT = "not in a snapshot: in-flight steps and lanes come from swarm-api (phase 3)"
 
 _CURSOR = {"type": "string", "description": "next_cursor of the previous page"}
@@ -193,8 +227,10 @@ TOOLS: list[dict[str, Any]] = [
          "depth": {"type": "integer", "minimum": 1, "maximum": IMPACT_MAX_DEPTH},
          "cursor": _CURSOR}}},
     {"name": "index",
-     "description": "Page a graph layer: its keys with row counts, or one key's rows "
-                    "(path: the module holding it).",
+     # Shortened when the document layer's four names joined the layer list:
+     # graph-service.md §2.3 keeps these two tools under 1,000 bytes.
+     "description": "Page a layer: its keys with row counts, or one key's rows "
+                    "(path: its module).",
      "inputSchema": {"type": "object", "required": ["layer"], "properties": {
          "layer": {"type": "string", "enum": list(ALL_LAYERS)}, "key": {"type": "string"},
          "path": {"type": "string"}, "cursor": _CURSOR}}},
@@ -829,6 +865,53 @@ def _text(value: Any) -> str | None:
     return None if value is None else str(value)[:SHOWN_TEXT]
 
 
+@functools.lru_cache(maxsize=1024)
+def _escape_char(char: str) -> str:
+    if unicodedata.category(char) not in ESCAPED_CATEGORIES:
+        return char
+    code = ord(char)
+    return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
+
+
+def _escaped(text: str, limit: int | None) -> str:
+    """`text` with every `ESCAPED_CATEGORIES` character written as a visible
+    escape, clipped to `limit` characters (None: not clipped) without cutting
+    an escape in two."""
+    out: list[str] = []
+    size = 0
+    for char in text:
+        piece = _escape_char(char)
+        if limit is not None and size + len(piece) > limit:
+            break
+        out.append(piece)
+        size += len(piece)
+    return "".join(out)
+
+
+def _bounded(value: Any, limit: int | None) -> Any:
+    """`value` with every string in it escaped and clipped (`_escaped`); a
+    pointer field (`POINTER_FIELDS`) is escaped but never clipped."""
+    if isinstance(value, str):
+        return _escaped(value, limit)
+    if isinstance(value, list):
+        return [_bounded(item, limit) for item in value]
+    if isinstance(value, dict):
+        return {_escaped(str(key), SHOWN_TEXT):
+                _bounded(item, None if key in POINTER_FIELDS else limit)
+                for key, item in value.items()}
+    return value
+
+
+def _markdown_row(row: Any) -> dict:
+    """One stored row of a section or edge layer as `index` shows it."""
+    return _bounded(row, SHOWN_TEXT) if isinstance(row, dict) else {}
+
+
+def _overview_row(row: Any) -> dict:
+    """One stored row of the overview as `index` shows it: its lines are longer."""
+    return _bounded(row, SHOWN_LINE) if isinstance(row, dict) else {}
+
+
 def tool_similar_changes(snap: Snapshot, args: dict) -> Computed:
     args = _args(args, {"files", "symbols", "cursor"}, set())
     files = [_file_arg(f) for f in _strings(args, "files")]
@@ -1078,6 +1161,9 @@ def tool_index(snap: Snapshot, args: dict) -> Computed:
     if "path" in args:
         if layer == DOCUMENT_LAYER:
             raise ToolInputError("the document layer is keyed by section: pass key")
+        if layer == "overview":
+            raise ToolInputError("the overview is keyed by community ('*' for the map): "
+                                 "pass key")
         path = _file_arg(_string(args, "path"))
         key = module_of(path)
         head.update(path=path, key=key)
@@ -1086,7 +1172,7 @@ def tool_index(snap: Snapshot, args: dict) -> Computed:
         head["key"] = key
     else:
         if not snap.has_layer(layer):
-            head.update(keys=0, note=NO_LAYER.format(layer=layer))
+            head.update(keys=0, note=_absent_note(snap, layer))
             return Computed(head, [])
         keys = snap.keys(layer)
         head["keys"] = len(keys)
@@ -1096,12 +1182,38 @@ def tool_index(snap: Snapshot, args: dict) -> Computed:
             return {"key": key, "rows": records if isinstance(records, int) else "UNKNOWN"}
 
         return Computed(head, keys, count)
+    if layer in MARKDOWN_LAYERS:
+        return _markdown_index(snap, layer, key, head)
     if not snap.has_layer(layer):
         raise ToolInputError(NO_LAYER.format(layer=layer))
     if snap.entry(layer, key) is None:
         raise ToolInputError(f"the {layer} layer has no shard {key!r}; call index with "
                              "the layer alone for its keys")
     return Computed(head, snap.shard(layer, key).rows)
+
+
+def _absent_note(snap: Snapshot, layer: str) -> str:
+    why = getattr(snap, "unreadable", {}).get(layer)
+    if why:
+        return LAYER_UNREADABLE.format(layer=layer, why=_escaped(why, SHOWN_TEXT))
+    return NO_LAYER.format(layer=layer)
+
+
+def _markdown_index(snap: Snapshot, layer: str, key: str, head: dict) -> Computed:
+    """One shard of a markdown layer, escaped and bounded. Absent, unreadable or
+    without that key, it answers zero rows with a note, never an error: the
+    layer is advisory and its zero is UNKNOWN."""
+    head["key"] = _escaped(key, SHOWN_TEXT)
+    if "path" in head:
+        head["path"] = _escaped(str(head["path"]), None)
+    rows = snap.shard(layer, key).rows if snap.has_layer(layer) else []
+    if not snap.has_layer(layer):
+        head["note"] = _absent_note(snap, layer)
+        return Computed(head, [])
+    if snap.entry(layer, key) is None:
+        head["note"] = NO_MARKDOWN_ROWS.format(layer=layer, key=_escaped(key, SHOWN_TEXT))
+        return Computed(head, [])
+    return Computed(head, rows, _overview_row if layer == "overview" else _markdown_row)
 
 
 def tool_slice(snap: Snapshot, args: dict) -> Computed:

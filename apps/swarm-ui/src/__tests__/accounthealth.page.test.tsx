@@ -17,9 +17,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AccountHealthBody } from '../AccountHealthPage'
+import { RouteHarness } from './routeharness'
 import { loadAccountHealthBoard, type AccountHealthBoard } from '../api'
 import {
   HEALTH_KINDS,
@@ -156,8 +158,11 @@ function board(
   }
 }
 
+/** A writable route: the phone's sub-tab and the picked mark are its `view` and `event`. */
+const onRoute = { wrapper: ({ children }: { children: ReactNode }) => <RouteHarness path="/capacity/account-health">{children}</RouteHarness> }
+
 function desktop(b: AccountHealthBoard) {
-  return render(<AccountHealthBody board={b} now={NOW} phone={false} />)
+  return render(<AccountHealthBody board={b} now={NOW} phone={false} />, onRoute)
 }
 
 describe('F1: the tiles and the list', () => {
@@ -335,7 +340,7 @@ describe('F5: the phone groups open problems first', () => {
 
   it('shows the tiles, the cards and the lanes behind the Accounts switch', () => {
     const { accounts, events } = pool()
-    const { container } = render(<AccountHealthBody board={board(accounts, events)} now={NOW} phone />)
+    const { container } = render(<AccountHealthBody board={board(accounts, events)} now={NOW} phone />, onRoute)
 
     fireEvent.click(screen.getByRole('button', { name: 'Accounts' }))
 
@@ -565,7 +570,7 @@ describe('fourth review: the marks in their lanes, the phone’s switch and the 
   it('keeps the phone’s Incidents/Accounts choice across a resize that crosses the phone breakpoint', () => {
     const { accounts, events } = pool()
     const b = board(accounts, events)
-    const { rerender } = render(<AccountHealthBody board={b} now={NOW} phone />)
+    const { rerender } = render(<AccountHealthBody board={b} now={NOW} phone />, onRoute)
     fireEvent.click(screen.getByRole('button', { name: 'Accounts' }))
     expect(screen.getByRole('button', { name: 'Accounts' }).getAttribute('aria-pressed')).toBe('true')
 
