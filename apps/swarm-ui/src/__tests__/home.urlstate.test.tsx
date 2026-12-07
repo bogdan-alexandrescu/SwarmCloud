@@ -1,3 +1,4 @@
+/* eslint-disable testing-library/no-node-access -- the sections are found by their ids and the jump links by their markup, as home.worklists.test.tsx reads them */
 // HOME KEEPS ITS #SECTION (issue 522, row 31).
 //
 // WHAT EACH CASE HOLDS:

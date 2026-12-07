@@ -25,7 +25,7 @@
 // a placeholder line with no files, and the diff viewer needs a patch to draw.
 // No network, no credentials.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ArtifactContent } from '../types'
@@ -100,7 +100,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  cleanup()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   localStorage.clear()
@@ -119,9 +118,9 @@ function query(): URLSearchParams {
 
 async function open(path: string) {
   window.history.replaceState(null, '', path)
-  const page = render(<App />)
+  const view = render(<App />)
   await screenLoaded()
-  return page
+  return view
 }
 
 /** The browser's Back: a traversal, answered by App's popstate listener. */
@@ -231,14 +230,14 @@ describe("issue 522's acceptance walk, through the mounted App", () => {
   it('9. theater=1 and wf survive the list following the agent, and a remount opens the theater again', async () => {
     // Opened under Recent: the agent is running, so the list follows it to
     // Live (onGroup), a route write that must keep the theater and its wf.
-    const page = await open(`/agents/recent/${BROWSER}/browser?theater=1&wf=${WF}`)
+    const { unmount } = await open(`/agents/recent/${BROWSER}/browser?theater=1&wf=${WF}`)
     await waitFor(() => expect(window.location.pathname).toBe(`/agents/live/${BROWSER}/browser`), WAIT)
     await waitFor(() => expect(document.querySelector('[data-theater]')).not.toBeNull(), WAIT)
     expect(query().get('theater')).toBe('1')
     expect(query().get('wf')).toBe(WF)
     // A reload: the same address, mounted afresh, opens the theater again.
     const at = window.location.pathname + window.location.search
-    page.unmount()
+    unmount()
     window.history.replaceState(null, '', at)
     render(<App />)
     await screenLoaded()
