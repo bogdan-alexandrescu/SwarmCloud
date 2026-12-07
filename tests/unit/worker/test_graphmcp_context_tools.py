@@ -3,10 +3,12 @@
 §4.2 layers H and R, §4.4; lane CTXQ-T).
 
 The snapshot is the KG2 one `graphmcp_fixtures` builds from a small extracted
-repository, with a `history` and a `rules` layer added under `index_shards`
-in the shape `agent_worker.graphmcp.snapshot` documents for lane CTXQ-H to
-write: content-addressed, gzip JSON lines, named by the sha256 of the stored
-bytes, exactly as the indexer stores every other layer.
+repository, with the context layers handed to the indexer's own writer
+(`repo_graph_shards.build(..., context=...)`) in the rows
+`repo_index_history.build_context` returns, so the manifest carries them under
+`context_shards`, sharded by `context_key`, exactly where and how the indexer
+stores them (docs/design/document-layer.md, the "Reader fix" lane: the
+fixtures used to sit under `index_shards` in a shape the writer never wrote).
 
 What the lane's row says these prove: the schema stays under 2k tokens
 (test_graphmcp_budgets.py holds the total; the two new tools are checked here
@@ -15,8 +17,6 @@ too), answers stay under 4 KiB with paging, and zero rows is `UNKNOWN`.
 
 from __future__ import annotations
 
-import gzip
-import hashlib
 import json
 from pathlib import Path
 
@@ -34,59 +34,60 @@ STORE = "src/pkg/store.py"
 ORPHAN = "src/pkg/orphan.py"
 LOAD_USER = "src/pkg/users.py#load_user"
 
-HISTORY = [
-    {"path": USERS, "kind": "change", "pr": 1181, "title": "users sort by name",
-     "sha": "a" * 40, "merged_at": "2026-10-12T10:00:00Z", "fix_round": True,
-     "files": [USERS, "tests/test_users.py"]},
-    {"path": USERS, "kind": "change", "pr": 1090, "title": "load_user normalises",
-     "sha": "b" * 40, "merged_at": "2026-10-01T10:00:00Z", "fix_round": False,
-     "files": [USERS, STORE]},
-    {"path": STORE, "kind": "change", "pr": 1090, "title": "load_user normalises",
-     "sha": "b" * 40, "merged_at": "2026-10-01T10:00:00Z", "fix_round": False,
-     "files": [USERS, STORE]},
-    {"path": USERS, "kind": "co_change", "other": "tests/test_users.py", "support": 6,
-     "confidence": 0.8},
-    {"path": USERS, "kind": "co_change", "other": STORE, "support": 2, "confidence": 0.3},
-    {"path": USERS, "kind": "fix", "sha": "c" * 40, "pr": 1200,
-     "subject": "test_users no longer pins today's date", "test": "tests/test_users.py"},
-]
-RULES = [
-    {"glob": "src/pkg/**", "kind": "doc", "ref": "docs/pkg.md#Users",
-     "why": "names the users module", "evidence": "path-ref", "confidence": 0.9},
-    {"glob": "src/pkg/users.py", "kind": "guard", "ref": "tests/test_guard.py",
-     "why": "co-changes with users.py", "evidence": "co-change", "confidence": 0.7},
-    {"glob": "src/vendor/", "kind": "cannot_push", "ref": "CLAUDE.md#rules",
-     "why": "frozen", "evidence": "declared", "confidence": 1.0},
-    {"glob": "*.md", "kind": "doc", "ref": "docs/style.md", "why": "top-level docs only",
-     "evidence": "path-ref", "confidence": 0.5},
-]
+TEST_USERS = "tests/test_users.py"
+GUARD = "tests/test_guard.py"
 
 
-def _blob(rows: list[dict]) -> tuple[str, bytes]:
-    raw = b"".join(json.dumps(r, sort_keys=True, separators=(",", ":")).encode() + b"\n"
-                   for r in rows)
-    stored = gzip.compress(raw, mtime=0)
-    return hashlib.sha256(stored).hexdigest(), stored
+def _change(pr: int, sha: str, title: str, date: str, fix_round: bool | None,
+            files: list[str], files_total: int | None = None) -> dict:
+    """One merged PR as `repo_index_history._history_layers` lists it under a file."""
+    return {"pr": pr, "sha": sha, "title": title, "date": date,
+            "fix": bool(fix_round), "fix_round": fix_round, "fix_subjects": [],
+            "files": files, "files_total": len(files) if files_total is None else files_total}
 
 
-def add_layer(snapshot: Path, layer: str, shards: dict[str, list[dict]]) -> None:
-    """Add `layer` to the snapshot's `index_shards`, stored as the indexer stores one."""
-    manifest = json.loads((snapshot / "manifest.json").read_text())
-    table = {}
-    for key, rows in shards.items():
-        hexdigest, stored = _blob(rows)
-        (snapshot / "blobs" / f"{hexdigest}.jsonl.gz").write_bytes(stored)
-        table[key] = {"blob": "sha256:" + hexdigest, "records": len(rows),
-                      "bytes": len(stored), "raw_bytes": len(gzip.decompress(stored))}
-    manifest.setdefault("index_shards", {})[layer] = table
-    (snapshot / "manifest.json").write_text(json.dumps(manifest))
+CHANGE_1181 = _change(1181, "a" * 40, "users sort by name", "2026-10-12T10:00:00Z", True,
+                      [USERS, TEST_USERS])
+CHANGE_1090 = _change(1090, "b" * 40, "load_user normalises", "2026-10-01T10:00:00Z", False,
+                      [STORE, USERS])
+#: The context layers, each in the rows `repo_index_history.build_context` returns.
+LAYERS: dict[str, list[dict]] = {
+    "history": [{"path": STORE, "changes": [CHANGE_1090]},
+                {"path": USERS, "changes": [CHANGE_1181, CHANGE_1090]},
+                {"path": TEST_USERS, "changes": [CHANGE_1181]}],
+    "co_change": [
+        {"path": USERS, "partner": TEST_USERS, "partner_kind": "test", "commits": 6,
+         "support": 0.8, "confidence": 0.8},
+        {"path": USERS, "partner": GUARD, "partner_kind": "guard", "commits": 3,
+         "support": 0.3, "confidence": 0.3},
+    ],
+    "test_fixes": [
+        {"test": TEST_USERS, "sha": "c" * 40, "pr": 1200,
+         "subject": "test_users no longer pins today's date", "date": "2026-10-13T10:00:00Z",
+         "why": "fix subject", "fix_subjects": [], "files": [TEST_USERS]},
+    ],
+    "rules": [
+        {"path": "src/pkg", "target": "dir", "kind": "doc", "source": "docs/pkg.md",
+         "line": 3, "section": "Users", "evidence": "path-ref", "confidence": 0.7,
+         "commits": None},
+        {"path": USERS, "target": "file", "kind": "guard", "source": GUARD, "line": None,
+         "section": None, "evidence": "co-change", "confidence": 0.7, "commits": 3},
+        {"path": "README.md", "target": "file", "kind": "doc", "source": "docs/style.md",
+         "line": 1, "section": "Style", "evidence": "path-ref", "confidence": 0.9,
+         "commits": None},
+    ],
+    "cannot_push": [
+        {"pattern": ".github/workflows/**", "source": None, "line": None,
+         "why": "the forge credential cannot push workflow files"},
+        {"pattern": "src/vendor/**", "source": "CLAUDE.md", "line": 5,
+         "why": "`src/vendor/` is FROZEN"},
+    ],
+}
 
 
-def by_module(rows: list[dict]) -> dict[str, list[dict]]:
-    out: dict[str, list[dict]] = {}
-    for row in rows:
-        out.setdefault(row["path"].rsplit("/", 1)[0], []).append(row)
-    return out
+def with_context(document: dict, dest: Path, layers: dict[str, list[dict]]) -> Path:
+    """`dest` staged with `layers` stored by the indexer's writer, as `context_shards`."""
+    return gf.write_snapshot(document, dest, context={"layers": layers, "meta": {}})
 
 
 @pytest.fixture(scope="module")
@@ -103,10 +104,8 @@ def bare(document, tmp_path) -> Path:
 
 
 @pytest.fixture
-def snapshot(bare) -> Path:
-    add_layer(bare, "history", by_module(HISTORY))
-    add_layer(bare, "rules", {"*": RULES})
-    return bare
+def snapshot(document, tmp_path) -> Path:
+    return with_context(document[1], tmp_path / "snapshot", LAYERS)
 
 
 def ask(snapshot: Path, tool: str, arguments: dict, *, workdir: Path | None = None
@@ -147,11 +146,18 @@ def test_similar_changes_lists_earlier_prs_fixes_and_co_changes_for_a_file(snaps
     assert not failed, answer
     assert [r["pr"] for r in rows(answer, "change")] == [1181, 1090]
     assert rows(answer, "change")[0]["fix_round"] is True
-    fix = rows(answer, "fix")[0]
-    assert fix["sha"] == "c" * 40 and fix["test"] == "tests/test_users.py"
-    assert [r["path"] for r in rows(answer, "co_change")] == ["tests/test_users.py", STORE]
-    assert answer["changes"] == 2 and answer["fixes"] == 1 and answer["co_changes"] == 2
+    assert [r["path"] for r in rows(answer, "co_change")] == [TEST_USERS, GUARD]
+    assert answer["changes"] == 2 and answer["co_changes"] == 2
     assert "history" not in answer
+
+
+def test_a_tests_earlier_fixes_are_listed_for_the_test(snapshot):
+    """`test_fixes` is per test: the second fixer of a test reads the first fix."""
+    answer, failed = ask(snapshot, "similar_changes", {"files": [TEST_USERS]})
+    assert not failed, answer
+    fix = rows(answer, "fix")[0]
+    assert fix["sha"] == "c" * 40 and fix["test"] == TEST_USERS and fix["pr"] == 1200
+    assert answer["fixes"] == 1 and [r["pr"] for r in rows(answer, "change")] == [1181]
 
 
 def test_a_pr_touching_several_inputs_is_one_row_ranked_first(snapshot):
@@ -159,8 +165,11 @@ def test_a_pr_touching_several_inputs_is_one_row_ranked_first(snapshot):
     changes = rows(answer, "change")
     assert [r["pr"] for r in changes] == [1090, 1181]
     assert changes[0]["touches"] == [STORE, USERS]
-    # an input is never its own co-change
-    assert STORE not in [r["path"] for r in rows(answer, "co_change")]
+
+
+def test_an_input_is_never_its_own_co_change(snapshot):
+    answer, _ = ask(snapshot, "similar_changes", {"files": [USERS, TEST_USERS]})
+    assert [r["path"] for r in rows(answer, "co_change")] == [GUARD]
 
 
 def test_similar_changes_takes_a_symbol_as_its_file(snapshot):
@@ -199,25 +208,26 @@ def test_similar_changes_needs_an_input_and_refuses_a_path_outside_the_repo(snap
 
 def test_a_history_row_on_a_changed_path_is_marked_stale(snapshot, document):
     repo = document[0]
-    (repo / USERS).write_text((repo / USERS).read_text() + "\n# edited\n")
-    answer, _ = ask(snapshot, "similar_changes", {"files": [USERS]}, workdir=repo)
+    (repo / TEST_USERS).write_text((repo / TEST_USERS).read_text() + "\n# edited\n")
+    answer, _ = ask(snapshot, "similar_changes", {"files": [TEST_USERS]}, workdir=repo)
     fix = rows(answer, "fix")[0]
     assert fix.get("stale"), fix
 
 
 # --- rules_for ----------------------------------------------------------------
 
-def test_rules_for_matches_globs_directories_and_exact_paths(snapshot):
+def test_rules_for_matches_directories_and_exact_paths(snapshot):
     answer, failed = ask(snapshot, "rules_for", {"files": [USERS]})
     assert not failed, answer
     assert [(r["rel"], r["ref"]) for r in answer["rows"]] == [
-        ("guard", "tests/test_guard.py"), ("doc", "docs/pkg.md#Users")]
+        ("guard", GUARD), ("doc", "docs/pkg.md")]
+    assert answer["rows"][1]["why"] == "Users" and answer["rows"][1]["glob"] == "src/pkg/"
     assert answer["guards"] == 1 and answer["docs"] == 1
     assert answer["cannot_push"] == []
 
 
-def test_a_single_star_does_not_cross_a_directory(snapshot):
-    answer, _ = ask(snapshot, "rules_for", {"files": ["docs/pkg.md"]})
+def test_a_directory_rule_does_not_reach_a_sibling_sharing_its_prefix(snapshot):
+    answer, _ = ask(snapshot, "rules_for", {"files": ["src/pkgx/other.py"]})
     assert answer["rules"] == "UNKNOWN"
     answer, _ = ask(snapshot, "rules_for", {"files": ["README.md"]})
     assert [r["ref"] for r in answer["rows"]] == ["docs/style.md"]
@@ -245,41 +255,47 @@ def test_a_snapshot_without_the_rules_layer_answers_unknown_and_says_why(bare):
     assert "no rules layer" in answer["note"]
 
 
-def test_rules_sharded_by_module_are_read_as_well_as_one_whole_shard(bare):
-    add_layer(bare, "rules", {"src/pkg": RULES[:2], "src/vendor": RULES[2:3]})
-    answer, _ = ask(bare, "rules_for", {"files": [USERS]})
-    assert {r["ref"] for r in answer["rows"]} == {"tests/test_guard.py", "docs/pkg.md#Users"}
+def test_every_directory_shard_the_writer_keys_rules_by_is_read(snapshot):
+    """The writer shards rules by directory (`context_key`); all are read."""
+    assert Snapshot(snapshot).keys("rules") == [".", "src/pkg"]
+    answer, _ = ask(snapshot, "rules_for", {"files": [USERS, "README.md"]})
+    assert {r["ref"] for r in answer["rows"]} == {GUARD, "docs/pkg.md", "docs/style.md"}
 
 
 # --- the 4 KiB cap and paging ---------------------------------------------------
 
-def test_many_rows_page_under_the_cap_and_every_row_is_reached_once(bare):
-    many = [{"path": USERS, "kind": "change", "pr": 2000 + n, "title": "x" * 120,
-             "sha": f"{n:040x}", "merged_at": f"2026-09-{1 + n % 28:02d}T00:00:00Z",
-             "fix_round": False, "files": [f"src/pkg/f{k}.py" for k in range(40)]}
-            for n in range(120)]
-    add_layer(bare, "history", by_module(many))
-    add_layer(bare, "rules", {"*": [{"glob": "src/**", "kind": "doc", "ref": f"docs/d{n}.md",
-                                     "why": "y" * 150, "evidence": "path-ref",
-                                     "confidence": 0.5} for n in range(120)]})
-    for tool, expected in (("similar_changes", 120), ("rules_for", 120)):
+def test_many_rows_page_under_the_cap_and_every_row_is_reached_once(document, tmp_path):
+    # Within the writer's own caps: 10 PRs a file, 20 listed files a PR, and
+    # 20 rules a path (repo_index_history's PRS_PER_FILE, FILES_PER_CHANGE,
+    # MAX_RULES_PER_PATH).
+    paths = [f"src/pkg/f{k:02}.py" for k in range(12)]
+    touched = [f"src/pkg/t{k}.py" for k in range(20)]
+    history = [{"path": path, "changes": [
+        _change(2000 + 10 * k + n, f"{10 * k + n:040x}", "x" * 120,
+                f"2026-09-{1 + n:02d}T00:00:00Z", False, touched, files_total=40)
+        for n in range(10)]} for k, path in enumerate(paths)]
+    rules = [{"path": path, "target": "file", "kind": "doc", "source": f"docs/d{k}-{n}.md",
+              "line": 1, "section": "y" * 150, "evidence": "path-ref", "confidence": 0.5,
+              "commits": None} for k, path in enumerate(paths[:6]) for n in range(20)]
+    many = with_context(document[1], tmp_path / "many", {"history": history, "rules": rules})
+    for tool, inputs in (("similar_changes", paths), ("rules_for", paths[:6])):
         seen: list[dict] = []
         cursor = None
         pages = 0
         while True:
-            arguments: dict = {"files": [USERS]}
+            arguments: dict = {"files": inputs}
             if cursor is not None:
                 arguments["cursor"] = cursor
-            answer, failed = ask(bare, tool, arguments)
+            answer, failed = ask(many, tool, arguments)
             assert not failed, answer
-            assert answer["total"] == expected
+            assert answer["total"] == 120
             seen += answer["rows"]
             pages += 1
             cursor = answer["next_cursor"]
             if cursor is None:
                 break
         assert pages > 1, tool
-        assert len(seen) == expected, tool
+        assert len(seen) == 120, tool
     # A PR's file list is cut to a few, with the count, so one row stays small.
-    first = ask(bare, "similar_changes", {"files": [USERS]})[0]["rows"][0]
-    assert len(first["files"]) <= tools.SHOWN_FILES and first["files_total"] == 40
+    first = ask(many, "similar_changes", {"files": paths[:1]})[0]["rows"][0]
+    assert len(first["files"]) <= tools.SHOWN_FILES and first["files_total"] == 20

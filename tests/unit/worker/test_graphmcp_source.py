@@ -75,10 +75,16 @@ TESTS = [{"symbol": f"{APP}#handle", "test": f"{TEST}#test_handle", "confidence"
 FILES = [{"path": APP}, {"path": STORE}, {"path": CLI}, {"path": TEST, "test": True}]
 COMMUNITIES = [{"id": "c1", "label": "app", "files": [APP, STORE]},
                {"id": "c2", "label": "cli", "files": [CLI]}]
-HISTORY = [{"path": APP, "kind": "change", "pr": 7, "title": "Handle retries",
-            "sha": "a" * 40, "merged_at": "2026-09-01", "files": [APP, STORE]}]
-RULES = [{"glob": "src/app/**", "kind": "guard", "ref": TEST, "why": "covers the app",
-          "confidence": 0.7}]
+#: The context layers in the writer's rows (`repo_index_history.build_context`),
+#: stored where `repo_graph_shards.build` stores them: `context_shards`, keyed
+#: by `context_key` (a file's directory, or the directory a rule names).
+HISTORY = [{"path": APP, "changes": [
+    {"pr": 7, "sha": "a" * 40, "title": "Handle retries", "date": "2026-09-01T00:00:00Z",
+     "fix": False, "fix_round": None, "fix_subjects": [], "files": [APP, STORE],
+     "files_total": 2}]}]
+RULES = [{"path": "src/app", "target": "dir", "kind": "guard", "source": TEST, "line": 1,
+          "section": "covers the app", "evidence": "path-ref", "confidence": 0.7,
+          "commits": None}]
 DOCUMENT = {
     "modules": [{"path": "src/app", "summary": "the service"},
                 {"path": "src/cli", "summary": "the command line"}],
@@ -117,9 +123,12 @@ def _grouped(rows: list[dict], key) -> dict[str, list[dict]]:
     return out
 
 
-def hand_layers() -> tuple[dict[str, dict[str, list[dict]]], dict[str, dict[str, list[dict]]],
-                           dict]:
-    """(format-2 layers, index layers, term stats), each layer {key: rows}."""
+Layers = dict[str, dict[str, list[dict]]]
+
+
+def hand_layers() -> tuple[Layers, Layers, Layers, Layers, dict]:
+    """(format-2 layers, index layers, context layers, document layer, term stats),
+    each layer {key: rows}, under the manifest key the writer gives each."""
     calls = list(EDGES)
     shards = {
         "symbols": _grouped(SYMBOLS, lambda r: _module(r["path"])),
@@ -134,11 +143,12 @@ def hand_layers() -> tuple[dict[str, dict[str, list[dict]]], dict[str, dict[str,
         "terms": terms,
         "signatures": {_module(APP): [{"symbol": f"{APP}#handle",
                                        "signature": "def handle(request)"}]},
-        "history": _grouped(HISTORY, lambda r: _module(r["path"])),
-        "rules": {snapshot_mod.WHOLE: RULES},
-        DOCUMENT_LAYER: DOCUMENT,
     }
-    return shards, index, stats
+    context = {
+        "history": _grouped(HISTORY, lambda r: _module(r["path"])),
+        "rules": {"src/app": RULES},
+    }
+    return shards, index, context, {DOCUMENT_LAYER: DOCUMENT}, stats
 
 
 def encode(rows: list[dict]) -> bytes:
@@ -149,9 +159,9 @@ def encode(rows: list[dict]) -> bytes:
 
 def build_manifest(*, document: bool = True) -> tuple[bytes, dict[str, bytes]]:
     """(manifest bytes, blobs by hex digest) of the hand-written graph."""
-    shards, index, stats = hand_layers()
+    shards, index, context, documents, stats = hand_layers()
     if not document:
-        index.pop(DOCUMENT_LAYER)
+        documents = {}
     blobs: dict[str, bytes] = {}
 
     def table(layers: dict[str, dict[str, list[dict]]]) -> dict:
@@ -168,7 +178,9 @@ def build_manifest(*, document: bool = True) -> tuple[bytes, dict[str, bytes]]:
 
     manifest = {"schema": snapshot_mod.MANIFEST_SCHEMA, "format_version": 3,
                 "commit_sha": COMMIT, "compression": "gzip", "blob_suffix": ".jsonl.gz",
-                "shards": table(shards), "index_shards": table(index), "term_stats": stats}
+                "shards": table(shards), "index_shards": table(index),
+                "context_shards": table(context), "document_shards": table(documents),
+                "term_stats": stats}
     return json.dumps(manifest, sort_keys=True).encode(), blobs
 
 
@@ -319,7 +331,7 @@ def test_the_checked_reader_contextpack_calls_still_answers(tmp_path):
 
 # --- the document layer ------------------------------------------------------
 
-def test_the_document_layer_is_read_from_index_shards_by_section(tmp_path):
+def test_the_document_layer_is_read_from_document_shards_by_section(tmp_path):
     snap = Snapshot(write_hand_snapshot(tmp_path / "s"))
     assert DOCUMENT_LAYER == "document"
     assert DOCUMENT_LAYER in ALL_LAYERS
