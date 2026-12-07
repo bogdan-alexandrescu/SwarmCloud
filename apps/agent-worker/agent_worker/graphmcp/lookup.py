@@ -420,35 +420,41 @@ def _pages(graph: Graph, arguments: dict, offset: int, limit: int, chars: int,
 
 
 def _listing(graph: Graph, args: argparse.Namespace, argv: list[str],
-             write: Callable[[str], Any]) -> int:
+             write: Callable[[str], Any], note: Callable[[str], Any] | None = None) -> int:
+    """The header and rows through `write`; every other line (`unknown`,
+    `not indexed`, `ambiguous`, `possibly incomplete`, `walk truncated`,
+    `cut`) through `note`, which is `write` unless a caller asks for them
+    apart: `lookup_hooks` then never tells a trailer from a row by its text,
+    which a file name can imitate. The printed output is the same either way."""
+    trailer = write if note is None else note
     arguments = _arguments(args)
     limit = args.limit
     chars = max(DEFAULT_CHARS * limit // DEFAULT_LIMIT, 1)
     head, lines, total, after = _pages(graph, arguments, args.offset, limit, chars, args.sub)
     write(header(head.get("freshness") or {}, head) + "\n")
     if total == 0:
-        write(UNKNOWN + "\n")
+        trailer(UNKNOWN + "\n")
         if head.get("unknown"):
-            write(f"not indexed: {', '.join(head['unknown'])}\n")
+            trailer(f"not indexed: {', '.join(head['unknown'])}\n")
         return EXIT_UNKNOWN
     if head.get("ambiguous"):
         query = head.get("query") or arguments.get("target")
-        write(f"ambiguous: {head['ambiguous']} symbols match {str(query)!r}; "
-              "ask again with one as path#name\n")
+        trailer(f"ambiguous: {head['ambiguous']} symbols match {str(query)!r}; "
+                "ask again with one as path#name\n")
     for line in lines:
         write(line + "\n")
     if head.get("unknown"):
-        write(f"not indexed: {', '.join(head['unknown'])}\n")
+        trailer(f"not indexed: {', '.join(head['unknown'])}\n")
     edges, heuristic = head.get("edges"), head.get("heuristic")
     if isinstance(heuristic, int) and heuristic and isinstance(edges, int):
-        write(f"possibly incomplete: {heuristic} of {edges} edges are heuristic\n")
+        trailer(f"possibly incomplete: {heuristic} of {edges} edges are heuristic\n")
     if head.get("truncated"):
-        write("walk truncated: more callers exist than the graph walks at once\n")
+        trailer("walk truncated: more callers exist than the graph walks at once\n")
     cut = max(total - after, 0)
     if cut:
-        write(f"cut {cut} of {total}; next page: {_next_command(argv, after, limit)}\n")
+        trailer(f"cut {cut} of {total}; next page: {_next_command(argv, after, limit)}\n")
     else:
-        write(f"cut 0 of {total}\n")
+        trailer(f"cut 0 of {total}\n")
     return EXIT_AMBIGUOUS if head.get("ambiguous") else EXIT_OK
 
 
@@ -527,18 +533,20 @@ def _section(graph: Graph, args: argparse.Namespace, write: Callable[[str], Any]
 
 
 def _dispatch(graph: Graph, args: argparse.Namespace, argv: list[str],
-              write: Callable[[str], Any]) -> int:
+              write: Callable[[str], Any], note: Callable[[str], Any] | None = None) -> int:
     if args.sub == "section":
         return _section(graph, args, write)
-    return _listing(graph, args, argv, write)
+    return _listing(graph, args, argv, write, note)
 
 
-def answer(graph: Graph, argv: list[str], write: Callable[[str], Any]) -> int:
+def answer(graph: Graph, argv: list[str], write: Callable[[str], Any], *,
+           note: Callable[[str], Any] | None = None) -> int:
     """One subcommand over a `Graph` already opened from the step's delivery:
     the command's own code path, for `lookup_hooks`, which asks several
     subcommands of one snapshot within its time limit. Raises `Usage` and
-    `Unavailable` where `main` prints them."""
-    return _dispatch(graph, parser().parse_args(argv), list(argv), write)
+    `Unavailable` where `main` prints them. `note`, when given, takes a
+    listing's trailer lines apart from its header and rows (`_listing`)."""
+    return _dispatch(graph, parser().parse_args(argv), list(argv), write, note)
 
 
 def main(argv: list[str] | None = None, *, delivery_file: Path | str,
