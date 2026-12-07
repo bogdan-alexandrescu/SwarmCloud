@@ -649,12 +649,20 @@ def test_a_graph_without_markdown_is_todays_graph_plus_the_two_keys(shards, mark
     overview_blobs = {entry["blob"].split(":", 1)[1] for entry in
                       (manifest["markdown_shards"].get("overview") or {}).values()}
     today = {k: v for k, v in manifest.items() if k not in ("markdown", "markdown_shards")}
+    # The manifest's byte totals count every blob, the overview's too: less
+    # those, they are today's.
+    overview_entries = (manifest["markdown_shards"].get("overview") or {}).values()
+    today["bytes"] = {
+        "raw": today["bytes"]["raw"] - sum(e["raw_bytes"] for e in overview_entries),
+        "stored": today["bytes"]["stored"] - sum(e["bytes"] for e in overview_entries)}
     assert hashlib.sha256(shards.canonical(today) + b"\n").hexdigest() == TODAYS_MANIFEST_SHA256
     assert hashlib.sha256("".join(sorted(set(blobs) - overview_blobs)).encode()).hexdigest() \
         == TODAYS_BLOB_NAMES_SHA256
-    # Today's sweep and readers check exactly these four keys and ignore the rest.
+    # Today's sweep and readers check exactly these four keys and ignore the
+    # rest: they see every blob but the overview's.
     stripped = shards.canonical(today) + b"\n"
-    assert shards.referenced_blobs(json.loads(stripped)) == shards.referenced_blobs(manifest)
+    assert shards.referenced_blobs(json.loads(stripped)) == \
+        shards.referenced_blobs(manifest) - overview_blobs
 
 
 def test_a_tree_where_the_overview_has_nothing_to_say_stores_no_overview(shards, tmp_path):

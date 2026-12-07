@@ -1061,8 +1061,10 @@ def test_the_layer_over_its_byte_cap_drops_heuristic_edges_first(shards, monkeyp
     document = _md_graph("one", MD_TREE)
     _key, raw, _ = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
                                 markdown=_heuristic_free(markdown, shards))
-    cap = sum(entry["raw_bytes"] for keys in json.loads(raw)["markdown_shards"].values()
-              for entry in keys.values())
+    # The overview is bounded by its own module, not by the layer's cap.
+    cap = sum(entry["raw_bytes"]
+              for layer, keys in json.loads(raw)["markdown_shards"].items()
+              if layer != "overview" for entry in keys.values())
     monkeypatch.setattr(shards, "MAX_MARKDOWN_BYTES", cap)
     _key, raw, _ = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID, markdown=markdown)
     manifest = json.loads(raw)
