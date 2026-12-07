@@ -747,8 +747,8 @@ const STARTED_OF = { 'started-desc': 'desc', 'started-asc': 'asc' } as const sat
 export function AgentsScreen(props: Readonly<Parameters<typeof AgentsList>[0]>) {
   // The route's query holds the list's filters and sort; mounted alone, a
   // held view stands in for it. The tab's view is the last return, one
-  // element, so the nav-heading guard (test_nav_headings_agree.py) follows it
-  // to the heading the list draws.
+  // element, so a reader of the source finds the screen's heading by
+  // following it into the list, which draws it.
   if (useContext(RouteParamsContext) === null) {
     return (
       <HeldView routeKey="work/running">
