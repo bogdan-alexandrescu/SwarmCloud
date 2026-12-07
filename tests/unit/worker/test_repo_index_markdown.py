@@ -178,8 +178,8 @@ def test_fences_inside_quotes_and_list_items_make_no_edges(md):
     result = _run(md, {"a.md": text.encode(), "x.py": b"", "docs/x.py": b""})
     assert [r["id"] for r in result["sections"]] == ["a.md#a", "a.md#b"]
     assert _by_id(result)["a.md#a"]["counts"]["fences"] == 3
-    assert [(e["from"], e["line"]) for e in result["edges"]] == [("a.md#b", 17),
-                                                               ("a.md#b", 23)]
+    assert [(e["from"], e["line"]) for e in result["edges"]] == [("a.md#b", 16),
+                                                               ("a.md#b", 22)]
 
 
 def test_an_unclosed_fence_runs_to_the_end_of_the_file(md):
