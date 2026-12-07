@@ -41,6 +41,7 @@ import { runAddress } from './IssueSubmit'
 import { untilWords } from './Schedules'
 import { Screen, timeAgo } from './Shell'
 import { useNow } from './useNow'
+import { readParams } from './routeParams'
 import './styles/pipeline.css'
 
 /** Each stage as the board names it (§2.1). */
@@ -95,12 +96,8 @@ export interface BoardFilters {
 
 /** The board's filters off its address. A value the route does not know is dropped by the route's 422, so it is kept as given. */
 export function filtersOf(view: string | null): BoardFilters {
-  const q = new URLSearchParams(view ?? '')
-  const pick = (k: string) => {
-    const v = q.get(k)
-    return v === null || v === '' ? null : v
-  }
-  return { source: pick('source'), state: pick('state'), waits: q.get('waits') === 'person' }
+  const { source, state, waits } = readParams('automate/pipeline', view)
+  return { source, state, waits: waits === 'person' }
 }
 
 function queryOf(f: BoardFilters): string {

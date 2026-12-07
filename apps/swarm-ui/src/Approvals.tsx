@@ -39,6 +39,7 @@ import { useNow } from './useNow'
 import { ApprovalDecisionScreen, BackToList, decidersWords, when, type InboxItem } from './ApprovalDecision'
 import { APPROVAL_KIND, BOARD_KINDS, approvalAddress, approvalsAddress, boardOf, pipelineAddress } from './approvalPaths'
 import './styles/schedules.css'
+import { readParam } from './routeParams'
 import './styles/automate-approvals.css'
 
 export { APPROVAL_KIND, APPROVALS_ADDRESS, approvalAddress, approvalsAddress } from './ApprovalDecision'
@@ -46,8 +47,7 @@ export { APPROVAL_KIND, APPROVALS_ADDRESS, approvalAddress, approvalsAddress } f
 /** The item an Approvals address names (`approval=<id>`), or null for none. */
 function approvalOf(view: string | null): string | null {
   if (view === null || view === '') return null
-  const id = new URLSearchParams(view).get('approval')
-  return id === null || id === '' ? null : id
+  return readParam('automate/approvals', view, 'approval')
 }
 
 /**
@@ -63,7 +63,7 @@ const isKept = (i: InboxItem) => !BOARD_KINDS.includes(i.kind)
 /** The kind an address filters to, or null for every kind; a kind the route does not know, or the board's, is none. */
 function kindOf(view: string | null): string | null {
   if (view === null || view === '') return null
-  const kind = new URLSearchParams(view).get('kind')
+  const kind = readParam('automate/approvals', view, 'kind')
   return kind !== null && Object.prototype.hasOwnProperty.call(KEPT_KIND, kind) ? kind : null
 }
 

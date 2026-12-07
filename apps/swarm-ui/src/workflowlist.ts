@@ -30,6 +30,7 @@ import {
 } from './types'
 import { workflowNeedItems } from './work/listNeeds'
 import { type NeedKind } from './work/NeedsYou'
+import { readParam } from './routeParams'
 
 /** The three buckets every workflow is in exactly one of: what polls, and what runs to now. */
 export type WorkflowBucket = 'running' | 'finished' | 'failed'
@@ -114,7 +115,7 @@ export const EMPTY_QUERY: WorkflowQuery = {
 
 /** The query a route's `view` carries, with anything unrecognised dropped to its default. */
 export function parseWorkflowQuery(view: string | null | undefined): WorkflowQuery {
-  const p = new URLSearchParams(view ?? '')
+  const p = { get: (k: 'wf' | 'tab' | 'state' | 'q' | 'owner' | 'profile' | 'sort' | 'stage' | 'stepstate') => readParam('work/workflows', view, k) }
   const wf = p.get('wf')
   const tab = p.get('tab')
   const state = p.get('state')

@@ -40,12 +40,13 @@ REFUSED = {
     # CVE-2026-97054; 29.10.0 is go1.27.4 (measured 2026-11-20).
     "DOCKER_CLI_VERSION": {"29.8.2", "29.9.2"},
     # 1.16.4: go1.26.8, x/net v0.58.0; 1.16.7: go-jose 4.1.4 (CVE-2026-116587);
-    # 1.17.1 is go1.26.10, x/net v0.62.0, go-jose 4.1.6.
-    "TERRAFORM_VERSION": {"1.16.4", "1.16.7"},
+    # 1.17.1 and 1.17.2: go1.26.10, CVE-2026-97054 (HIGH when accepted 2026-11-20);
+    # 1.17.3 is go1.26.11, x/net v0.62.0 (measured 2026-12-06).
+    "TERRAFORM_VERSION": {"1.16.4", "1.16.7", "1.17.1", "1.17.2"},
     # 0.75.0: go1.27.1, x/net v0.59.0 (0.74.0 failed earlier, archived issue 442); 0.76.1 is go1.27.3, x/net v0.60.0
     # but go-jose 4.1.5 (CVE-2026-116587, refused once its acceptance expired 2026-11-11);
-    # 0.76.2 is go1.27.3, x/net v0.62.0, go-jose 4.1.6 (measured 2026-11-11).
-    "TRIVY_VERSION": {"0.74.0", "0.75.0", "0.76.1"},
+    # 0.76.2 is go1.27.3 (CVE-2026-97054); 0.77.0 is go1.27.4, x/net v0.62.0 (measured 2026-12-06).
+    "TRIVY_VERSION": {"0.74.0", "0.75.0", "0.76.1", "0.76.2"},
     # gcloud-crc32c on go1.26.6 in 587.0.0; on go1.27.2 in 591.0.0.
     "GCLOUD_VERSION": {"587.0.0"},
     # gke-gcloud-auth-plugin 591.0.0: go1.27.1, x/net v0.59.0 (CVE-2026-78667,
@@ -53,8 +54,8 @@ REFUSED = {
     "GKE_PLUGIN_VERSION": {"591.0.0"},
     # kubectl 1.36.6 (and 1.35.10, 1.34.13): x/net v0.56.0, CVE-2026-39821 (x/net/idna,
     # fixed in 0.57.0), refused from 2026-11-24 01:45Z; 1.37.2 is go1.26.10 with
-    # x/net v0.57.0 (measured 2026-11-24).
-    "KUBECTL_VERSION": {"1.34.13", "1.35.10", "1.36.6"},
+    # x/net v0.57.0 (measured 2026-11-24), CVE-2026-97054; 1.37.3 is go1.26.11 (2026-12-06).
+    "KUBECTL_VERSION": {"1.34.13", "1.35.10", "1.36.6", "1.37.2"},
 }
 
 #: The Go that links the indexer's gopls and terraform-ls, and ships as its

@@ -1,0 +1,506 @@
+/**
+ * WHAT YOU ARE LOOKING AT LIVES IN THE URL (issue 520, epic 529). The one
+ * registry of the query keys each route carries, and the pure read, write and
+ * split over a route's `view` (the query App keeps on its route). No React and
+ * no `window` here: `useRouteParam` (routeParam.tsx) is the hook over this, and
+ * modules that are not components read through `readParam` / `readParams`.
+ *
+ * A route is keyed `<sectionId>/<tab>`, as App's sections and tabs name it.
+ * Each key it carries has a parser (the address's string to a value, or null
+ * for a value it will not take, which reads as the fallback), a fallback, and
+ * its history kind: `push` for a tab, a sub-tab or an opened item, so Back
+ * undoes it; `replace` for typing, a filter, a sort or paging, so Back leaves
+ * the page instead of stepping through every keystroke.
+ *
+ * A CLOSED route carries its registered keys and no other: `splitQuery` keeps
+ * them, in registry order (the order the address is written in), and reports
+ * every other pair so the page can say 'Ignored x=y' rather than drop it
+ * silently. An OPEN route is one whose whole query rides in `view` today: its
+ * unknown keys pass through untouched, and the keys it declares are the ones
+ * its screens can be seen to read.
+ */
+
+export type HistoryKind = 'push' | 'replace'
+
+/** One query key's reading: string to value (null: not a value it takes), its fallback and its history kind. */
+export interface ParamSpec<T = unknown> {
+  readonly parse: (raw: string) => T | null
+  readonly fallback: T
+  readonly history: HistoryKind
+  /**
+   * A page key spelled like a reserved key (only `state`, a board's state
+   * filter): set to say so on purpose. Without it, registering a reserved key
+   * throws.
+   */
+  readonly sharesReservedName?: true
+}
+
+export interface RouteSpec {
+  /** Unknown keys pass through untouched (the route's whole query rides in `view`). */
+  readonly open?: true
+  /** The keys, in the order the address writes them. */
+  readonly params: Readonly<Record<string, ParamSpec<unknown>>>
+}
+
+/**
+ * THE SIGN-IN, OAUTH AND ONE-TIME LINK KEYS, which stay outside this helper:
+ * an OAuth callback's `code`, `state` and `error`, a key or secrets link's
+ * one-time `t`, and the setup link's token (`setup_token`; the link itself
+ * carries it as a path segment). App reads them off the bar once, before its
+ * normalise effect, and they never reach a route, storage or a log. So the
+ * helper refuses to register, read or write one (it throws), and `splitQuery`
+ * drops one without echoing it into a notice, where a token would be shown.
+ * The join link's code rides in the fragment, which no query key reaches.
+ */
+export const RESERVED_KEYS: readonly string[] = ['code', 'state', 't', 'error', 'setup_token']
+
+/** The one reserved key a page may also use, on purpose, for its own meaning (a board's state filter). */
+const SHAREABLE_RESERVED = 'state'
+
+/**
+ * THE SHARED COMPONENTS' PREFIXES. A component drawn on several pages keeps
+ * its keys under its own prefix, written `<prefix>.<name>` (the separator is
+ * `.`), so it cannot clash with the page's own keys: `tab=runs&agent.tab=logs`.
+ * No page key may start with one of these (registering one throws). What of
+ * each component's state moves under its prefix is the area issues' work; the
+ * namespace is reserved from the start.
+ */
+export const SHARED_PREFIXES = {
+  /** The agent inspector: an agent's panes, opened from more than one list. */
+  agent: 'agent inspector',
+  /** The diff viewer: a change's files, drawn wherever a diff is shown. */
+  diff: 'diff viewer',
+  /** The checkpoint browser: a checkpoint's files, drawn wherever checkpoints are listed. */
+  ckpt: 'checkpoint browser',
+} as const
+
+export type SharedPrefix = keyof typeof SHARED_PREFIXES
+
+/** The separator between a shared component's prefix and its key. */
+export const PREFIX_SEPARATOR = '.'
+
+// ---------------------------------------------------------------- parsers
+
+/** Any non-empty string; fallback null. */
+export function text(history: HistoryKind, opts: { sharesReservedName?: true } = {}): ParamSpec<string | null> {
+  return { parse: (raw) => (raw === '' ? null : raw), fallback: null, history, ...opts }
+}
+
+/** One of `values`; anything else reads as `fallback`. */
+export function oneOf<T extends string>(values: readonly T[], fallback: T, history: HistoryKind): ParamSpec<T> {
+  return { parse: (raw) => ((values as readonly string[]).includes(raw) ? (raw as T) : null), fallback, history }
+}
+
+/** `1` is on; anything else, or absent, off. */
+export function flag(history: HistoryKind): ParamSpec<boolean> {
+  return { parse: (raw) => (raw === '1' ? true : null), fallback: false, history }
+}
+
+// ---------------------------------------------------------------- the registry
+
+/** THE REGISTRY, keyed `<sectionId>/<tab>`: each route's keys, in the order canonical writes them. */
+export const ROUTE_PARAMS = {
+  // THE ROW A LINK NAMED on Pool limits (the Tenants roster's Enforced figure).
+  'admin/limits': { params: { pool: text('push') } },
+  // One schedule, its tab and its editor; the All tenants scope; New
+  // schedule's preselected type; the proposes-only filter.
+  'automate/schedules': {
+    params: {
+      schedule: text('push'),
+      tab: text('push'),
+      edit: flag('push'),
+      scope: oneOf<'mine' | 'all'>(['mine', 'all'], 'mine', 'replace'),
+      type: text('push'),
+      proposes: flag('replace'),
+    },
+  },
+  // One inbox item, the kind filter, and the Pipeline board it was opened from with that board's filters.
+  'automate/approvals': {
+    params: {
+      approval: text('push'),
+      kind: text('replace'),
+      from: text('push'),
+      source: text('replace'),
+      state: text('replace', { sharesReservedName: true }),
+      waits: text('replace'),
+    },
+  },
+  // The Pipeline board's filters.
+  'automate/pipeline': {
+    params: { source: text('replace'), state: text('replace', { sharesReservedName: true }), waits: text('replace') },
+  },
+  // GitHub access' Choose repositories tab.
+  'config/github': { params: { view: text('push') } },
+  // A Pools row a link named; Holders filtered by pool and tenant.
+  'capacity/pools': { params: { pool: text('push') } },
+  'capacity/holders': { params: { pool: text('replace'), tenant: text('replace') } },
+  // LLM providers' chosen account and its Table / Timeline view.
+  'capacity/llm-providers': { params: { account: text('push'), view: text('push') } },
+  // API reads' failures-only filter.
+  'capacity/api-reads': { params: { failed: flag('replace') } },
+
+  // OPEN ROUTES: the whole query rides in `view` today. Declared are the keys
+  // their screens read (lanes.ts, outcomes.ts, workflowlist.ts, Runs.tsx,
+  // Repositories.tsx, paths.ts' secretsLinkView, workspacePaths.ts, App's
+  // pluginPageOf); anything else passes through.
+  'work/timeline': {
+    open: true,
+    params: {
+      lane: text('push'),
+      wf: text('push'),
+      span: text('replace'),
+      since: text('replace'),
+      until: text('replace'),
+      back: text('replace'),
+      by: text('replace'),
+      kind: text('replace'),
+      profile: text('replace'),
+      state: text('replace', { sharesReservedName: true }),
+    },
+  },
+  'work/workflows': {
+    open: true,
+    params: {
+      wf: text('push'),
+      tab: text('push'),
+      q: text('replace'),
+      owner: text('replace'),
+      profile: text('replace'),
+      stage: text('replace'),
+      state: text('replace', { sharesReservedName: true }),
+      stepstate: text('replace'),
+      sort: text('replace'),
+      // The Changes tab's step filter and opened file (WorkflowChanges.tsx).
+      step: text('replace'),
+      file: text('push'),
+    },
+  },
+  'work/runs': {
+    open: true,
+    params: {
+      run: text('push'),
+      tab: text('push'),
+      q: text('replace'),
+      state: text('replace', { sharesReservedName: true }),
+      // A run's Changes tab: its step filter and opened file.
+      step: text('replace'),
+      file: text('push'),
+      // The plugin interview's two full pages (interviewPaths.ts).
+      interview: text('push'),
+      proposal: text('push'),
+    },
+  },
+  'config/repositories': {
+    open: true,
+    params: {
+      repo: text('push'),
+      repository: text('push'),
+      tab: text('push'),
+      view: text('push'),
+      pr: text('push'),
+      q: text('replace'),
+      page: text('replace'),
+      // One QA dispatch's run page (`/qa-runs/<group_id>`).
+      qarun: text('push'),
+    },
+  },
+  'config/secrets': {
+    open: true,
+    params: {
+      scope: text('replace'),
+      repo: text('replace'),
+      dest: text('replace'),
+      action: text('push'),
+      name: text('push'),
+      env: text('push'),
+      runner_key: text('push'),
+      key: text('push'),
+      add: text('push'),
+      consumer: text('replace'),
+      view: text('push'),
+    },
+  },
+  'config/workspace': { open: true, params: { part: text('push'), tab: text('push') } },
+  'admin/workspaces': { open: true, params: { workspace: text('push'), tab: text('push') } },
+  'admin/plugins': { open: true, params: { part: text('push'), plugin: text('push') } },
+  'config/plugins': { open: true, params: { plugin: text('push') } },
+  // An agent's Browser pane opened in the theater (`?theater=1`, read on arrival only).
+  'work/running': { open: true, params: { theater: flag('push') } },
+} as const satisfies Record<string, RouteSpec>
+
+/** The shared components' keys, by prefix; registered as each area issue moves its state here. */
+export const SHARED_PARAMS: { readonly [P in SharedPrefix]: Readonly<Record<string, ParamSpec<unknown>>> } = {
+  agent: {},
+  diff: {},
+  ckpt: {},
+}
+
+type Routes = typeof ROUTE_PARAMS
+export type RouteKey = keyof Routes
+type ValueOf<S> = S extends ParamSpec<infer T> ? T : never
+/** The typed values of a registered route's keys. */
+export type RouteValues<K extends RouteKey> = { -readonly [N in keyof Routes[K]['params']]: ValueOf<Routes[K]['params'][N]> }
+
+function isReserved(name: string): boolean {
+  return RESERVED_KEYS.includes(name)
+}
+
+function refuseReserved(name: string): void {
+  if (isReserved(name)) throw new Error(`route params: '${name}' is a reserved sign-in or one-time link key`)
+}
+
+/** A reserved key throws, except `state` on a route that registers it as its own filter. */
+export function refuseOnRoute(routeKey: string, name: string): void {
+  if (name === SHAREABLE_RESERVED && REGISTRY.spec(routeKey, name)?.sharesReservedName === true) return
+  refuseReserved(name)
+}
+
+function prefixOf(name: string): string | null {
+  const at = name.indexOf(PREFIX_SEPARATOR)
+  return at === -1 ? null : name.slice(0, at)
+}
+
+function isSharedPrefix(p: string): p is SharedPrefix {
+  return Object.prototype.hasOwnProperty.call(SHARED_PREFIXES, p)
+}
+
+export interface Registry {
+  /** The keys a route carries, in the order canonical writes them; [] for a route it does not know. */
+  routeKeys(routeKey: string): readonly string[]
+  /** Whether a route's unknown keys pass through. */
+  isOpen(routeKey: string): boolean
+  /** A key's spec on a route (a page key, or a registered `<prefix>.<name>`), or null. */
+  spec(routeKey: string, name: string): ParamSpec<unknown> | null
+  /** `query` cut to what the route carries, and every other pair (reserved keys are dropped from both). */
+  splitQuery(routeKey: string, query: string): { kept: string; ignored: Array<[string, string]> }
+}
+
+type SharedDef = Readonly<Partial<Record<string, Readonly<Record<string, ParamSpec<unknown>>>>>>
+
+/** One page key's checks: not reserved (bar `state` marked so), no shared prefix, no separator. */
+function checkPageKey(route: string, name: string, s: ParamSpec<unknown>): void {
+  if (isReserved(name) && !(name === SHAREABLE_RESERVED && s.sharesReservedName === true)) {
+    throw new Error(`route params: ${route} registers '${name}', a reserved sign-in or one-time link key`)
+  }
+  const p = Object.keys(SHARED_PREFIXES).find((prefix) => name.startsWith(prefix))
+  if (p !== undefined) throw new Error(`route params: ${route}'s key '${name}' starts with the shared prefix '${p}'`)
+  if (name.includes(PREFIX_SEPARATOR)) throw new Error(`route params: ${route}'s key '${name}' holds the prefix separator`)
+}
+
+/** One shared component's keys: a prefix it holds, and keys neither reserved nor holding the separator. */
+function checkShared(p: string, params: Readonly<Record<string, ParamSpec<unknown>>> | undefined): void {
+  if (!isSharedPrefix(p)) throw new Error(`route params: '${p}' is not a shared component's prefix`)
+  for (const name of Object.keys(params ?? {})) {
+    refuseReserved(name)
+    if (name === '' || name.includes(PREFIX_SEPARATOR)) throw new Error(`route params: bad shared key '${p}' '${name}'`)
+  }
+}
+
+/** A key the route may carry at all: not reserved, bar `state` the route registers as its own. */
+function allowedOn(route: RouteSpec | undefined, k: string): boolean {
+  return !isReserved(k) || (k === SHAREABLE_RESERVED && route?.params[k]?.sharesReservedName === true)
+}
+
+/** A closed route's query: its keys in registry order, then registered shared keys; every other pair reported. */
+function splitClosed(
+  route: RouteSpec | undefined,
+  sharedSpec: (name: string) => ParamSpec<unknown> | null,
+  from: URLSearchParams,
+): { kept: string; ignored: Array<[string, string]> } {
+  const kept = new URLSearchParams()
+  const keys = route === undefined ? [] : Object.keys(route.params)
+  for (const k of keys) {
+    const v = from.get(k)
+    if (v) kept.set(k, v)
+  }
+  const ignored: Array<[string, string]> = []
+  const sharedKept = new URLSearchParams()
+  for (const [k, v] of from) {
+    if (keys.includes(k) || !allowedOn(route, k)) continue
+    if (sharedSpec(k) === null) ignored.push([k, v])
+    else if (v && !sharedKept.has(k)) sharedKept.set(k, v)
+  }
+  for (const [k, v] of sharedKept) kept.set(k, v)
+  return { kept: kept.toString(), ignored }
+}
+
+function split(
+  route: RouteSpec | undefined,
+  sharedSpec: (name: string) => ParamSpec<unknown> | null,
+  query: string,
+): { kept: string; ignored: Array<[string, string]> } {
+  const from = new URLSearchParams(query.replace(/^\?/, ''))
+  if (route?.open !== true) return splitClosed(route, sharedSpec, from)
+  const kept = new URLSearchParams()
+  for (const [k, v] of from) if (allowedOn(route, k)) kept.append(k, v)
+  return { kept: kept.toString(), ignored: [] }
+}
+
+/**
+ * Build and check a registry. Throws on a reserved key (unless it is `state`
+ * marked `sharesReservedName`), a page key that starts with a shared prefix,
+ * a prefix no shared component holds, or a shared key with a separator in it.
+ * The console's own registry is built at module load, so a bad entry fails
+ * the first import.
+ */
+export function defineRegistry(def: { routes: Readonly<Record<string, RouteSpec>>; shared?: SharedDef }): Registry {
+  for (const [route, r] of Object.entries(def.routes)) {
+    for (const [name, s] of Object.entries(r.params)) checkPageKey(route, name, s)
+  }
+  const shared = def.shared ?? {}
+  for (const [p, params] of Object.entries(shared)) checkShared(p, params)
+
+  const sharedSpec = (name: string): ParamSpec<unknown> | null => {
+    const p = prefixOf(name)
+    if (p === null) return null
+    return shared[p]?.[name.slice(p.length + 1)] ?? null
+  }
+  const routeKeysOf = (routeKey: string): readonly string[] => {
+    const r = def.routes[routeKey]
+    return r === undefined ? [] : Object.keys(r.params)
+  }
+
+  return {
+    routeKeys: routeKeysOf,
+    isOpen: (routeKey) => def.routes[routeKey]?.open === true,
+    spec: (routeKey, name) => def.routes[routeKey]?.params[name] ?? sharedSpec(name),
+    splitQuery: (routeKey, query) => split(def.routes[routeKey], sharedSpec, query),
+  }
+}
+
+/** THE CONSOLE'S REGISTRY, checked at module load. */
+export const REGISTRY: Registry = defineRegistry({ routes: ROUTE_PARAMS, shared: SHARED_PARAMS })
+
+/** The keys a route carries, in order: what App's kept keys derive from. */
+export function routeKeys(routeKey: string): readonly string[] {
+  return REGISTRY.routeKeys(routeKey)
+}
+
+/** `query` cut to the route's keys in registry order (empty values dropped), and every other pair; an open route ignores nothing. */
+export function splitQuery(routeKey: string, query: string): { kept: string; ignored: Array<[string, string]> } {
+  return REGISTRY.splitQuery(routeKey, query)
+}
+
+// ---------------------------------------------------------------- read and write
+
+/** A raw string through a spec: the parsed value, or the fallback for absent, empty or refused. */
+export function parseWith<T>(raw: string | null, parse: (raw: string) => T | null, fallback: T): T {
+  if (raw === null || raw === '') return fallback
+  const v = parse(raw)
+  return v === null ? fallback : v
+}
+
+/** One registered key's value off a view, for modules that are not components. Throws for a key the route does not register. */
+export function readParam<K extends RouteKey, N extends keyof Routes[K]['params'] & string>(
+  routeKey: K,
+  view: string | null | undefined,
+  name: N,
+): RouteValues<K>[N]
+export function readParam(routeKey: string, view: string | null | undefined, name: string): unknown
+export function readParam(routeKey: string, view: string | null | undefined, name: string): unknown {
+  refuseOnRoute(routeKey, name)
+  const s = REGISTRY.spec(routeKey, name)
+  if (s === null) throw new Error(`route params: ${routeKey} registers no '${name}'`)
+  return parseWith(new URLSearchParams((view ?? '').replace(/^\?/, '')).get(name), s.parse, s.fallback)
+}
+
+/** Every registered key's value off a view, typed. */
+export function readParams<K extends RouteKey>(routeKey: K, view: string | null | undefined): RouteValues<K> {
+  const out: Record<string, unknown> = {}
+  for (const name of routeKeys(routeKey)) out[name] = readParam(routeKey, view, name)
+  return out as RouteValues<K>
+}
+
+/**
+ * One registered key's raw string off a view: '' kept as given, null for
+ * absent. For a screen that hands the value on as written (Repositories'
+ * pass-through keys). Throws for a key the route does not register.
+ */
+export function readRaw(routeKey: string, view: string | null | undefined, name: string): string | null {
+  refuseOnRoute(routeKey, name)
+  if (REGISTRY.spec(routeKey, name) === null) throw new Error(`route params: ${routeKey} registers no '${name}'`)
+  return rawOf(view, name)
+}
+
+export function writeRaw(view: string | null | undefined, name: string, value: string | null, fallback?: string | null): string {
+  const q = new URLSearchParams((view ?? '').replace(/^\?/, ''))
+  if (value === null || value === '' || (fallback !== undefined && fallback !== null && value === fallback)) q.delete(name)
+  else q.set(name, value)
+  return q.toString()
+}
+
+/** The view with `name` set to `value`; null, '' or the fallback removes the key. Throws on a reserved key. */
+export function writeParam(view: string | null | undefined, name: string, value: string | null, fallback?: string | null): string {
+  refuseReserved(name)
+  return writeRaw(view, name, value, fallback)
+}
+
+/**
+ * `writeParam` for a route: a reserved key still throws, except `state` on a
+ * route that registers it as its own filter (`sharesReservedName`).
+ */
+export function writeRouteParam(
+  routeKey: string,
+  view: string | null | undefined,
+  name: string,
+  value: string | null,
+  fallback?: string | null,
+): string {
+  refuseOnRoute(routeKey, name)
+  return writeRaw(view, name, value, fallback)
+}
+
+/** The full key a shared component's `name` is written as: `agent.tab`. */
+export function prefixedKey(prefix: string, name: string): string {
+  if (!isSharedPrefix(prefix)) throw new Error(`route params: '${prefix}' is not a shared component's prefix`)
+  if (name === '' || name.includes(PREFIX_SEPARATOR)) throw new Error(`route params: bad shared key '${name}'`)
+  return `${prefix}${PREFIX_SEPARATOR}${name}`
+}
+
+/**
+ * The same read and write for a component drawn on several pages, over its
+ * `<prefix>.<name>` keys, so its `tab` is never the page's `tab`. Throws for a
+ * prefix that is not one of SHARED_PREFIXES.
+ */
+function rawOf(view: string | null | undefined, key: string): string | null {
+  return new URLSearchParams((view ?? '').replace(/^\?/, '')).get(key)
+}
+
+export function scoped(prefix: string): {
+  key(name: string): string
+  /** The raw value, null for absent or empty. */
+  read(view: string | null | undefined, name: string): string | null
+  /** The value through a parser; the fallback for absent, empty or refused. */
+  readAs<T>(view: string | null | undefined, name: string, parse: (raw: string) => T | null, fallback: T): T
+  write(view: string | null | undefined, name: string, value: string | null, fallback?: string | null): string
+} {
+  prefixedKey(prefix, 'x')
+  return {
+    key: (name) => prefixedKey(prefix, name),
+    read: (view, name) => parseWith(rawOf(view, prefixedKey(prefix, name)), (raw) => raw, null),
+    readAs: (view, name, parse, fallback) => parseWith(rawOf(view, prefixedKey(prefix, name)), parse, fallback),
+    write: (view, name, value, fallback) => writeRaw(view, prefixedKey(prefix, name), value, fallback),
+  }
+}
+
+// ---------------------------------------------------------------- id segments
+
+/** An id segment of a path, decoded; null on a malformed percent escape (never throws). */
+export function decodeSegment(seg: string): string | null {
+  try {
+    return decodeURIComponent(seg)
+  } catch {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------- the notice
+
+/** What a link carried that the page could not honour: keys it does not take, or an id it could not find. */
+export type LinkNoticeData = { kind: 'ignored'; pairs: Array<[string, string]> } | { kind: 'not-found'; thing: string }
+
+/** 'Ignored bogus=1' (several: 'Ignored a=1, b=2'), or '<Thing> in this link not found.' */
+export function linkNoticeText(n: LinkNoticeData): string {
+  if (n.kind === 'ignored') return `Ignored ${n.pairs.map(([k, v]) => k + '=' + v).join(', ')}`
+  return `${n.thing} in this link not found.`
+}
