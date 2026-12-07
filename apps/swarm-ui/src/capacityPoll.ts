@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { isPaused } from './fetch'
+import { addressToPath } from './paths'
+import { useRouteParam } from './routeParam'
 import { phoneWidth } from './HelpCard'
 import { POOL_FAMILY_ORDER, overCeiling, poolKind, type Capacity, type Pool } from './types'
 
@@ -61,68 +63,44 @@ export function capacityPoll(desktopMs: number): CapacityPoll {
 }
 
 /**
- * ONE PARAMETER OF THE ADDRESS (archived issue 125, archived issue 128; QA G5-23): the hash grammar's
- * query first, then the real path's query, which is where the router leaves
- * it once it has rewritten the hash -- the rule Pool limits reads its own
- * `?pool=` by (AdminSettings `linkedPool`). Followed through `hashchange` and
- * `popstate`, so a second link followed while the screen is mounted moves it.
- */
-export function linkedParam(name: string): string | null {
-  if (typeof window === 'undefined') return null
-  const hash = window.location.hash
-  const at = hash.indexOf('?')
-  if (at !== -1) return new URLSearchParams(hash.slice(at + 1)).get(name)
-  return new URLSearchParams(window.location.search).get(name)
-}
-
-/**
- * THE POOL A LINK NAMED, read off the address (archived issue 125, archived issue 128): Pools' row links
- * to `#capacity/holders?pool=<name>`, Provider quota's Feeds pool to
- * `#capacity/pools?pool=<name>`.
- */
-export function linkedPool(): string | null {
-  return linkedParam('pool')
-}
-
-function subscribeAddress(onChange: () => void): () => void {
-  if (typeof window === 'undefined') return () => {}
-  window.addEventListener('hashchange', onChange)
-  window.addEventListener('popstate', onChange)
-  return () => {
-    window.removeEventListener('hashchange', onChange)
-    window.removeEventListener('popstate', onChange)
-  }
-}
-
-export function useLinkedPool(): string | null {
-  return useSyncExternalStore(subscribeAddress, linkedPool, () => null)
-}
-
-/**
- * Any one parameter of the address, followed as `useLinkedPool` follows
- * `pool`: Holders' `tenant`, Accounts' `account` (QA G5-23: neither the
- * tenant chip nor the chosen account could be linked to).
+ * ONE PARAMETER OF THE ROUTE (archived issue 125, archived issue 128; QA G5-23;
+ * issue 520): Holders' `pool` and `tenant`, Plans' `account`, read off the
+ * route App holds through `useRouteParam` -- never off the browser's address bar --
+ * so a second link followed while the screen is mounted moves it, and a
+ * write goes through the same helper's setter. Null when the route does not
+ * name it, and on a screen mounted without App's provider.
  */
 export function useLinkedParam(name: string): string | null {
-  return useSyncExternalStore(subscribeAddress, () => linkedParam(name), () => null)
+  const [value] = useRouteParam<string | null>(name, { fallback: null })
+  return value
 }
 
 /**
- * A capacity pane's address with its query: `#capacity/holders?pool=x&tenant=eng`.
+ * THE POOL A LINK NAMED (archived issue 125, archived issue 128): Pools' row links
+ * to `/capacity/holders?pool=<name>`, Provider quota's Feeds pool to
+ * `/capacity/pools?pool=<name>`.
+ */
+export function useLinkedPool(): string | null {
+  return useLinkedParam('pool')
+}
+
+/**
+ * A capacity pane's path with its query: `/capacity/holders?pool=x&tenant=eng`.
  * Empty and null values are left out, so clearing the last one gives the bare
- * pane. Written to `location.hash`, which the router reads, canonicalises
- * (App.tsx keeps exactly these keys) and moves into the path.
+ * pane. A real path (`addressToPath`), which App's document click handler
+ * follows in-app as a pushed navigation.
  */
 export function paneHref(address: string, params: Record<string, string | null | undefined>): string {
   const q = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== '') q.set(k, v)
   const query = q.toString()
-  return query === '' ? `#${address}` : `#${address}?${query}`
+  const path = addressToPath(address)
+  return query === '' ? path : `${path}?${query}`
 }
 
-/** The in-app address of one pool's row on Pools, Holders or Pool limits. */
+/** The in-app path of one pool's row on Pools, Holders or Pool limits. */
 export function poolHref(address: 'capacity/pools' | 'capacity/holders' | 'admin/limits', pool: string): string {
-  return `#${address}?pool=${encodeURIComponent(pool)}`
+  return paneHref(address, { pool })
 }
 
 /**

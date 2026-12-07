@@ -30,13 +30,14 @@ import { NEW_SCHEDULE, SCHEDULES_ADDRESS, scheduleAddress } from './schedulePath
 import { DryRunChip, SpendBar } from './Schedules'
 import { Screen } from './Shell'
 import { pluralise } from './types'
+import { readParam } from './routeParams'
 
 /** The narrowed list's address. */
 export const SOURCES_ADDRESS = `${SCHEDULES_ADDRESS}?proposes=1`
 
 /** Whether a Schedules address asks for the sources (`proposes=1`). */
 export function proposesOf(view: string | null): boolean {
-  return view !== null && new URLSearchParams(view).get('proposes') === '1'
+  return readParam('automate/schedules', view, 'proposes')
 }
 
 /** `GET /v1/schedules`' `proposals_7d` (§3.10). */
