@@ -1041,6 +1041,31 @@ def test_over_the_ceiling_the_markdown_groups_go_first_in_the_designs_order(shar
     assert "cannot_push" in manifest["context_shards"]
 
 
+def test_over_the_ceiling_an_empty_markdown_group_is_not_named(shards):
+    # Without heuristic edges, the heuristic group is empty: dropping it cuts
+    # nothing, so `truncated` must not name it; the edges group that does go
+    # is named.
+    document = _md_graph("one", MD_TREE)
+    markdown = _heuristic_free(_md_rows(shards, MD_TREE), shards)
+    assert markdown["rows"]["edges"]
+
+    def stored(**kwargs: Any) -> tuple[dict, int]:
+        _key, raw, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
+                                        context=_context(), markdown=markdown, **kwargs)
+        return json.loads(raw), sum(len(b) for b in blobs.values())
+
+    full, total = stored()
+    assert "markdown:heuristic" not in full["truncated"]
+    manifest, cut = stored(max_commit_bytes=total - 1)
+    assert cut < total
+    assert "markdown:edges" in manifest["truncated"]
+    assert "markdown:edges" in manifest["markdown"]["truncated"]
+    assert "markdown:heuristic" not in manifest["truncated"]
+    assert "markdown:heuristic" not in manifest["markdown"]["truncated"]
+    assert "markdown:sections" not in manifest["truncated"]
+    assert "doc_edges" not in manifest["markdown_shards"]
+
+
 def test_one_shard_over_its_cap_keeps_its_first_rows_and_says_so(shards, monkeypatch):
     markdown = _md_rows(shards, MD_TREE)
     docs = [r for r in markdown["rows"]["sections"] if r["path"].startswith("docs/")]
