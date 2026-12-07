@@ -626,9 +626,52 @@ def _section_pointers(snap: Snapshot, seeds: Seeds) -> list[Candidate] | None:
     return [cand for _key, cand in found[:MAX_DOC_POINTERS]]
 
 
+def _next_component(label: str, files: list[str]) -> str:
+    counts: dict[str, int] = {}
+    for path in files:
+        rest = path if label == "." else (path[len(label) + 1:]
+                                          if path.startswith(label + "/") else None)
+        parts = rest.split("/") if rest is not None else []
+        if len(parts) >= 2 and parts[0]:
+            counts[parts[0]] = counts.get(parts[0], 0) + 1
+    return min(counts, key=lambda c: (-counts[c], len(c), c)) if counts else ""
+
+
+def community_names(rows: list[dict]) -> dict[str, str]:
+    """community id -> the name its overview page goes by (document-layer.md,
+    "How communities get names without a model"): the community's `label`,
+    told apart from a namesake by the next directory below it, then by
+    " (2)", " (3)" in id order. The indexer's `repo_index_overview.
+    community_names` names the pages; a test holds the two equal."""
+    by_label: dict[str, list[tuple[str, list[str]]]] = {}
+    for row in rows:
+        ident = row.get("id") if isinstance(row.get("id"), str) else ""
+        if not ident:
+            continue
+        files = row.get("files")
+        members = sorted({f for f in files if isinstance(f, str) and f}) \
+            if isinstance(files, list) else []
+        label = row.get("label") if isinstance(row.get("label"), str) else ""
+        by_label.setdefault(label or ".", []).append((ident, members))
+    names: dict[str, str] = {}
+    for label, group in by_label.items():
+        if len(group) == 1:
+            names[group[0][0]] = label
+            continue
+        seen: dict[str, int] = {}
+        for ident, members in sorted(group):
+            component = _next_component(label, members)
+            name = ((component if label == "." else f"{label}/{component}")
+                    if component else label)
+            seen[name] = seen.get(name, 0) + 1
+            names[ident] = name if seen[name] == 1 else f"{name} ({seen[name]})"
+    return names
+
+
 def _overview_pointer(snap: Snapshot, seeds: Seeds) -> Candidate | None:
     """The overview pointer when the snapshot stores a map (`WHOLE`), naming
-    the community of the first seed path that has a page of its own."""
+    the community of the first seed path that has a page of its own, by the
+    name the overview gives that page (`community_names`)."""
     if not snap.has_layer("overview") or snap.entry("overview", WHOLE) is None:
         return None
     if not snap.markdown("overview", path=WHOLE):
@@ -642,7 +685,8 @@ def _overview_pointer(snap: Snapshot, seeds: Seeds) -> Candidate | None:
         if (ident and ident != WHOLE and isinstance(label, str) and label
                 and snap.entry("overview", ident) is not None
                 and snap.markdown("overview", path=ident)):
-            extra = {"community": printable(label), "page": printable(ident)}
+            name = community_names(snap.shard("communities", WHOLE).rows).get(ident, label)
+            extra = {"community": printable(name), "page": printable(ident)}
             break
     if not snap.has_layer("overview"):
         return None
