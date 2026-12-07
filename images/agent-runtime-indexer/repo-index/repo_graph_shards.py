@@ -104,10 +104,30 @@ The manifest names its `compression`, so a later zstd writer is a new value,
 not a format break. Measured on this repository (lane RI9): gzip -9 holds
 the graph to about a seventh of its JSON-lines size.
 
-THE 256 MiB CEILING (§2.5). Over it, the context layers go first (they are
-advisory, and rebuilt from the clone on every run): history, co-change, test
-fixes and test runners (`context:history` in `truncated`), then rules
-(`context:rules`); `cannot_push` stays. Still over, symbol edges below confidence 0.4 are
+THE DOCUMENT LAYER (docs/design/document-layer.md, lane "Writer"). The
+manifest also carries `markdown_shards` and `markdown`: the Markdown sections
+and the edges that join them to files, symbols and each other, as
+`repo_index_markdown.extract` (beside this file) reads them from the clone, with
+no language model. `sections` by the doc's directory, `doc_edges` by the
+target's, `doc_out` by the source's (`MARKDOWN_LAYERS`); `markdown` says
+whether it is there, why not, its version, its counts, every cut, whether it
+was rebuilt in full or on the base, and `stability`, the share of the base's
+section ids that survived. A FIFTH key, not `document_shards`, whose checker
+refuses any layer but `document`: an older image would refuse every new
+manifest in `referenced_blobs`, and its sweep would stop. Rows are pointers
+and the author's own lead of at most 200 characters, never a copy of the text
+and never a summary (owner, 2026-12-06). One shard is held to 1 MiB raw and the
+layer to 32 MiB (heuristic edges, then all edges, then sections go); every cut
+is named in `markdown.truncated`. Without a clone, or when the pass fails, the
+graph is written exactly as before, with `markdown.available` false and why.
+
+THE 256 MiB CEILING (§2.5). Over it, the document layer goes first, the newest
+and least measured: its heuristic edges (`markdown:heuristic`, under 0.8),
+then every edge (`markdown:edges`), then its sections (`markdown:sections`).
+Then the context layers (they are advisory, and rebuilt from the clone on
+every run): history, co-change, test fixes and test runners
+(`context:history` in `truncated`), then rules (`context:rules`);
+`cannot_push` stays. Still over, symbol edges below confidence 0.4 are
 dropped first (`call_edges:below_0.4` in `truncated`); still over, every
 symbol edge goes and the module-level `import` edges stay
 (`call_edges:symbol`); still over, nothing is written and the run says why.
@@ -1131,6 +1151,11 @@ def _markdown_meta(markdown: dict | None) -> tuple[dict[str, list[dict]], dict]:
     return {"sections": list(sections), "edges": list(edges)}, meta
 
 
+#: The layers still stored after the first n groups of `MARKDOWN_DROP` went.
+_MARKDOWN_KEPT = (("sections", "doc_edges", "doc_out"), ("sections", "doc_edges", "doc_out"),
+                  ("sections",), ())
+
+
 def _row_bytes(row: dict) -> int:
     """A row's raw bytes in a shard: its canonical line and the newline."""
     return len(canonical(row)) + 1
@@ -1213,17 +1238,17 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
     truncated = set(str(t) for t in document.get("truncated") or [])
     layers, context_meta = _context_meta(context)
     sections, document_meta = _document_meta(index, document["commit_sha"])
-    markdown_rows_, markdown_meta = _markdown_meta(markdown)
+    md_rows, markdown_meta = _markdown_meta(markdown)
     markdown_truncated = set(str(t) for t in markdown_meta.get("truncated") or [])
     markdown_dropped = {str(k): v for k, v in dict(markdown_meta.get("dropped") or {}).items()}
     # The layer's own 32 MiB cap, after each shard's 1 MiB cap: heuristic
     # edges, then all edges, then the sections.
     level, cuts = 0, {}
-    grouped = _markdown_layers(markdown_rows_, level, cuts)
+    grouped = _markdown_layers(md_rows, level, cuts)
     while level < len(MARKDOWN_DROP) and _markdown_raw(grouped) > MAX_MARKDOWN_BYTES:
         markdown_truncated.add(MARKDOWN_DROP[level][0])
         level, cuts = level + 1, {}
-        grouped = _markdown_layers(markdown_rows_, level, cuts)
+        grouped = _markdown_layers(md_rows, level, cuts)
 
     def shard() -> tuple[dict, dict, dict, dict, dict, dict[str, bytes], int, int]:
         return _shard_all(document, edges, layers, sections, grouped)
@@ -1237,7 +1262,7 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
         truncated.add(MARKDOWN_DROP[level][0])
         markdown_truncated.add(MARKDOWN_DROP[level][0])
         level, cuts = level + 1, {}
-        grouped = _markdown_layers(markdown_rows_, level, cuts)
+        grouped = _markdown_layers(md_rows, level, cuts)
         table, index_table, context_table, document_table, markdown_table, blobs, stored, \
             raw = shard()
     for name, dropped in CONTEXT_DROP:
@@ -1303,8 +1328,7 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
         "markdown": {**markdown_meta,
                      "counts": {} if not markdown_meta["available"] else {
                          layer: sum(len(rows) for rows in grouped.get(layer, {}).values())
-                         for layer in ("sections", "doc_edges", "doc_out")
-                         if layer == "sections" and level < 3 or level < 2},
+                         for layer in _MARKDOWN_KEPT[level]},
                      "truncated": sorted(markdown_truncated),
                      "dropped": {k: markdown_dropped[k] for k in sorted(markdown_dropped)}},
         "markdown_shards": markdown_table,
@@ -2211,8 +2235,10 @@ def markdown_rows(read: Callable[[str], bytes | None], paths: Iterable[str], *,
                 "markdown:files", "markdown:sections", "markdown:edges"}:
             # A cut that depends on the whole tree is only right when the whole
             # tree was read.
-            return markdown_rows(read, paths, symbols=symbol_ids, blobs=blobs, base=None,
+            full = markdown_rows(read, paths, symbols=symbol_ids, blobs=blobs, base=None,
                                  withhold=withhold)
+            full["meta"]["full_reason"] = "the rows were cut, so the whole tree is read"
+            return full
     sections = result["sections"]
     stability = None
     if reason is None and base is not None:
@@ -2279,10 +2305,10 @@ def _withhold() -> Callable[[str], bool] | None:
         rules = importlib.import_module("swarm_redaction.rules")
     except ImportError:
         return None
-    redact = getattr(rules, "redact", None)
+    redact: Any = getattr(rules, "redact", None)
     if not callable(redact):
         return None
-    return lambda text: redact(text).count > 0
+    return lambda text: getattr(redact(text), "count", 1) > 0
 
 
 def mine_markdown(repo: Path, document: dict, *, base: dict | None = None) -> dict:

@@ -542,7 +542,8 @@ def test_swarm_apis_readers_accept_the_manifest_with_its_markdown_layer(shards, 
     _md_write(shards, store)
     raw = store.get(shards_manifest_key("one"))
     repograph.parse_manifest(raw, tenant_id=TENANT, repo_id=REPO_ID, commit_sha=_sha("one"))
-    territory._index_table(SimpleNamespace(manifest=json.loads(raw)))
+    graph: Any = SimpleNamespace(manifest=json.loads(raw))
+    territory._index_table(graph)
 
 
 def test_read_markdown_answers_nothing_when_the_layer_is_absent(shards, tmp_path):
