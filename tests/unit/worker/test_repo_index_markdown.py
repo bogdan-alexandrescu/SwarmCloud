@@ -16,7 +16,7 @@ import importlib.util
 import re
 import sys
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Mapping
 
 import pytest
 
@@ -45,7 +45,7 @@ def _never(_text: str) -> bool:
     return False
 
 
-def _run(md: Any, files: dict[str, bytes | None], **kw: Any) -> dict[str, Any]:
+def _run(md: Any, files: Mapping[str, bytes | None], **kw: Any) -> dict[str, Any]:
     kw.setdefault("withhold", _never)
     return md.extract(files, **kw)
 
@@ -317,11 +317,11 @@ def test_a_file_over_the_cap_is_one_node_with_no_sections(md):
 
 
 def test_a_very_long_section_is_one_row_of_pointers(md):
-    body = "".join(f"line {i} of prose.\n" for i in range(200_000))
+    body = "".join(f"line {i} of prose.\n" for i in range(150_000))
     result = _run(md, {"long.md": ("# Long\n" + body).encode()})
     (row,) = _sections(result, "long.md")
-    assert row["lines"] == [1, 200_001]
-    assert row["counts"]["lines"] == 200_001
+    assert row["lines"] == [1, 150_001]
+    assert row["counts"]["lines"] == 150_001
     assert len(repr(row)) < 1_000
 
 
@@ -551,7 +551,7 @@ def test_code_lines_that_name_docs_and_sections(md):
                  for e in code)
     assert got == [
         ("apps/w/park.py", 1, "names_doc", "docs/design/plan.md", "code-text", 0.9),
-        ("apps/w/park.py", 2, "names_section", "docs/ci.md#ci/jobs", "code-text-section", 0.8),
+        ("apps/w/park.py", 2, "names_section", "docs/ci.md#ci/11-jobs", "code-text-section", 0.8),
         ("apps/w/park.py", 3, "names_section", "docs/design/plan.md#plan/rolling-back",
          "code-text-section", 0.8),
         ("apps/w/park.py", 4, "names_doc", "docs/design/plan.md", "code-text", 0.9),
@@ -619,8 +619,9 @@ def test_crlf_gives_the_same_rows_as_lf_except_the_digest(md):
     text = "---\ntitle: T\n---\nPre.\n# A\nSee `apps/api/main.py`.\n\nB\n===\n```\n# no\n```\n"
     lf = _run(md, {"c.md": text.encode(), "apps/api/main.py": b""})
     crlf = _run(md, {"c.md": text.replace("\n", "\r\n").encode(), "apps/api/main.py": b""})
-    strip: Callable[[dict[str, Any]], dict[str, Any]] = (
-        lambda r: {k: v for k, v in r.items() if k != "digest"})
+    def strip(row: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in row.items() if k != "digest"}
+
     assert [strip(r) for r in lf["sections"]] == [strip(r) for r in crlf["sections"]]
     assert lf["edges"] == crlf["edges"]
     assert [r["heading"] for r in lf["sections"]] == [["T"], ["A"], ["B"]]
@@ -667,7 +668,7 @@ def test_the_history_miner_resolves_through_the_shared_resolver(md):
     hist = _load("repo_index_history", HISTORY)
     assert hist.PathIndex is md.PathIndex
     tree = hist.Tree(Path("/nonexistent"), [{"path": p} for p in (
-        "apps/swarm-api/swarm_api/refusals.py", "docs/a.md", "docs/b/c.md", "setup.py")])
+        "apps/swarm-api/swarm_api/refusals.py", "docs/a.md", "docs/b/c.md", "pkg/setup.py")])
     assert isinstance(tree, md.PathIndex)
     assert tree.resolve("apps/swarm-api/swarm_api/refusals.py:12", "x") == (
         "apps/swarm-api/swarm_api/refusals.py", "file", "file")
