@@ -673,3 +673,75 @@ def test_a_below_threshold_read_does_not_use_up_the_file_or_a_slot(state, checko
         assert lookup_hooks.respond(state, _read(small)) is None
     counts = _counts(state)
     assert counts[READ] == 0 and counts["skipped_cap"] == 0 and counts["skipped_time"] == 0
+
+
+# --------------------------------------------------------------------------
+# review of the merged hooks: a symlink loop, trailer-shaped file names
+# --------------------------------------------------------------------------
+
+def test_a_read_of_a_symlink_loop_exits_0_with_nothing_attached(state, checkout):
+    """`loop.py -> loop.py`: resolving it raises RuntimeError('Symlink loop')
+    on some Pythons and OSError (ELOOP) on others; either way the real entry
+    script attaches nothing, prints no traceback and exits 0."""
+    loop = checkout / "loop.py"
+    loop.symlink_to("loop.py")
+    for call in (_read(loop), _read(Path("loop.py")), _bash("cat loop.py")):
+        raw = json.dumps({**call, "cwd": str(checkout), "hook_event_name": "PreToolUse"})
+        done = subprocess.run([sys.executable, "-I", str(claude_code.GRAPH_LOOKUP_HOOK),
+                               str(state)], input=raw, capture_output=True, text=True,
+                              timeout=60)
+        assert done.returncode == 0, done.stderr
+        assert done.stdout == "", done.stdout
+        assert "Traceback" not in done.stderr, done.stderr
+    assert lookup_hooks.respond(state, {**_read(loop), "cwd": str(checkout)}) is None
+
+
+CUT_NAME = "cut 3 of 999; next page.py"
+MARK_NAME = "possibly incomplete: x.py"
+_TRAILER_FILES = {
+    "src/pkg/target.py": "def trailer_target(x):\n    return x\n",
+    CUT_NAME: "from src.pkg.target import trailer_target\n\n\n"
+              "def from_cut():\n    return trailer_target(1)\n",
+    MARK_NAME: "from src.pkg.target import trailer_target\n\n\n"
+               "def from_mark():\n    return trailer_target(2)\n",
+    "src/pkg/plain.py": "from src.pkg.target import trailer_target\n\n\n"
+                        "def from_plain():\n    return trailer_target(3)\n",
+}
+
+
+@pytest.fixture(scope="module")
+def trailer_built(tmp_path_factory) -> tuple[Path, Path]:
+    root = tmp_path_factory.mktemp("lookup-hooks-trailers")
+    repo = fx.build_repo(root / "repo", _TRAILER_FILES)
+    return repo, gf.write_snapshot(gf.graph_of(repo), root / "snapshot")
+
+
+def test_caller_files_named_like_trailers_are_rows_not_trailers(trailer_built, tmp_path):
+    checkout = Path(shutil.copytree(trailer_built[0], tmp_path / "repo", symlinks=True))
+    directory = tmp_path / "settings"
+    lookup.write_launcher(directory, {"snapshot": str(trailer_built[1]),
+                                      "workdir": str(checkout)})
+    graph = lookup.Graph(directory / lookup.DELIVERY_NAME)
+    # What the command itself lists: every caller, and its true total.
+    printed: list[str] = []
+    assert lookup.answer(graph, ["callers", "--", "trailer_target"], printed.append) == lookup.EXIT_OK
+    listed = "".join(printed)
+    for name in (CUT_NAME, MARK_NAME, "src/pkg/plain.py"):
+        assert f"\n{name}:" in listed, listed
+    assert listed.endswith("cut 0 of 3\n"), listed
+
+    text = lookup_hooks.respond(directory / lookup_hooks.STATE_NAME, _grep("trailer_target"))
+    assert text is not None
+    lines = _lines(text)
+    callers = [line for line in lines if line.startswith("caller ")]
+    # Every real caller is reported, the trailer-shaped names included.
+    for name in (CUT_NAME, MARK_NAME, "src/pkg/plain.py"):
+        assert sum(line.startswith(f"caller {name}:") for line in callers) == 1, text
+    assert len(callers) == 3, text
+    # Counts are true: all three shown, no forged '4 of 999'.
+    assert "999 callers" not in text and "of 999" not in lines[-1], text
+    assert lines[-1].startswith("more: ") and "all direct callers and tests shown" in lines[-1], text
+    # No mark copied in from a file name.
+    assert not any(line.startswith("possibly incomplete: x.py") for line in lines), text
+    assert not any(line.startswith(("cut ", "possibly incomplete:")) and "x.py" in line
+                   for line in lines), text
