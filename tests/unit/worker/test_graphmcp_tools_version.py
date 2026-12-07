@@ -37,6 +37,9 @@ FINGERPRINTS = {
     #: The reader fix (docs/design/document-layer.md): the context and document
     #: layers read from `context_shards` and `document_shards`, the writer's rows.
     "4": "e715158c46684134a3ac34f59ad42bab1fb9702b139f99e8892344af91e639aa",
+    #: The document layer's "Reader" lane: `index` pages `sections`, `doc_edges`,
+    #: `doc_out` and `overview` (absent from this snapshot: their notes).
+    "5": "0c5b1a3ed0b5b1b155aca977cd13a13925aa1c94ed538a499c08d49f3500bbdd",
 }
 
 HANDLE = f"{APP}#handle"
