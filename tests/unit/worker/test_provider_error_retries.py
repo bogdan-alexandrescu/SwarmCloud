@@ -359,6 +359,11 @@ def test_a_provider_error_attempt_with_attempts_left_publishes_nothing(
 
     assert len(withheld) == 1
     assert withheld[0] is not None and "provider error" in withheld[0]
+    # Withheld means `_publish_git(publish=False)`: no branch pushed, so the
+    # attempt's summary names none.
+    stored = db.doc("tasks/task_1").get("result_summary") or {}
+    assert "branch" not in stored
+    assert (stored.get("git") or {}).get("published") is not True
 
 
 def test_the_last_provider_error_attempt_publishes_as_a_failed_attempt_does(
