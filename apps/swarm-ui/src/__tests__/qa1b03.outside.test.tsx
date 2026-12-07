@@ -21,6 +21,7 @@ import { TypedConfirm } from '../components'
 import { addressToPath, pathToAddress } from '../paths'
 import { rememberWorkflow } from '../Spine'
 import { SubmitChooser } from '../SubmitChooser'
+import { withoutWorkspace } from '../workspaceAddress'
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 
@@ -65,10 +66,10 @@ describe('capacity-10: API reads has one failures-only filter, on its address', 
     // MUTATION: drop `onFailuresOnly?.(...)` from ReferenceScreen's toggle and the panel keeps "Every read" pressed.
     await waitFor(() => expect(panelPressed()).toBe('true'))
     // MUTATION: drop API reads from `keptKeys` and the address stays bare.
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/capacity/api-reads?failed=1'))
+    await waitFor(() => expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe('/capacity/api-reads?failed=1'))
     fireEvent.click(screen.getByRole('button', { name: 'Every read this tab made' }))
     await waitFor(() => expect(pagePressed()).toBe('false'))
-    await waitFor(() => expect(window.location.search).toBe(''))
+    await waitFor(() => expect(withoutWorkspace(window.location.search)).toBe(''))
   })
 
   it('opens /capacity/api-reads?failed=1 filtered, on the page and in the panel', { timeout: 40_000 }, async () => {
@@ -77,7 +78,8 @@ describe('capacity-10: API reads has one failures-only filter, on its address', 
     render(<App />)
     await waitFor(() => expect(panelPressed()).toBe('true'))
     await waitFor(() => expect(pagePressed()).toBe('true'), { timeout: 20_000 })
-    expect(window.location.search).toBe('?failed=1')
+    // The bar names the workspace too once it is known (issue 521); the filter is what this holds.
+    expect(withoutWorkspace(window.location.search)).toBe('?failed=1')
   })
 
   it('reads and writes the address both ways', () => {

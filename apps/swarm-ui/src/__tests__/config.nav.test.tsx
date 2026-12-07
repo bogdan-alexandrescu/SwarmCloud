@@ -32,6 +32,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { screenLoaded } from './screenLoaded'
+import { withoutWorkspace } from '../workspaceAddress' // the bar names the workspace in hand too (issue 521)
 
 type Json = Record<string, unknown>
 
@@ -309,7 +310,7 @@ describe('the workspace secrets one-time link', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/config/secrets'))
     // MUTATION: carry `t` through the redirect -> fails.
     expect(window.location.href).not.toContain(token)
-    expect(window.location.search).toBe('?action=add')
+    expect(withoutWorkspace(window.location.search)).toBe('?action=add')
   })
 })
 

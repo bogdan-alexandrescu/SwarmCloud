@@ -1600,23 +1600,30 @@ export function App() {
   // read here (`secretsLinkToken`), handed to the page, and sent once with
   // the write its link was minted for. Never written into a route or storage.
   const secretsLink = useRef(typeof window === 'undefined' ? null : secretsLinkToken(window.location.pathname, window.location.search))
-  // Dropped once that page has mounted with it, as the QA link is below, so a
-  // later visit is never handed a token already sent.
+  // Held while that page stays open and dropped when it is left, as the
+  // plugin link is below, so a later visit is never handed a token already
+  // sent. Not on the first render there: the page re-renders in place (its
+  // address names its workspace once known, issue 521) and must still hold it.
   const onSecretsPage = at.missing == null && at.taskId === null && at.sectionId === CONFIG && at.tab === CONFIG_SECRETS_TAB
+  const secretsLinkShown = useRef(false)
   useEffect(() => {
-    if (onSecretsPage) secretsLink.current = null
+    if (onSecretsPage) secretsLinkShown.current = true
+    else if (secretsLinkShown.current) secretsLink.current = null
   }, [onSecretsPage])
   // THE QA CREDENTIAL LINK'S TARGET AND TOKEN (lane VQ6-ROUTE; paths.ts
   // `QA_LINK_ADDRESS`), read here for the key link's reason, before the
   // normalise effect rewrites the bar to `/config/repositories?page=qa-targets`.
-  // Handed to the QA targets page as `qaLink` and dropped once that page has
-  // mounted with it (the effect below), so a later visit is never handed a
+  // Handed to the QA targets page as `qaLink` and dropped once that page is
+  // left (the effect below), so a later visit is never handed a
   // used token. Held in this ref alone: never logged, never written into a
   // route, a URL or storage.
   const qaLink = useRef<QaLink | null>(typeof window === 'undefined' ? null : qaCredentialLinkFrom(window.location.pathname, window.location.search))
   const onQaPage = at.missing == null && at.taskId === null && canonical(at) === QA_LINK_ADDRESS
+  // Held while the page stays open, as the secrets link is above (issue 521).
+  const qaLinkShown = useRef(false)
   useEffect(() => {
-    if (onQaPage) qaLink.current = null
+    if (onQaPage) qaLinkShown.current = true
+    else if (qaLinkShown.current) qaLink.current = null
   }, [onQaPage])
   // CONFIG › PLUGINS' ONE-TIME SETTINGS LINK (ConfigPlugins.tsx `pluginLinkOf`;
   // paths.ts drops its field and token from the route), read here for the key
@@ -1963,7 +1970,8 @@ export function App() {
           // The setup link's page too: it selects the link's workspace itself
           // (SetupLink.tsx), mid sign-in, and a remount would drop the sign-in.
           keepOnSwitch={(at.sectionId === WORK && (at.tab === 'new' || at.tab === 'new-workflow')) || at.sectionId === SETUP_LINK}
-          place={pathFor(at)}
+          // Without `workspace=` (issue 521): naming the workspace in place is not a new place to focus or announce.
+          place={barePathFor(at)}
           // ADMIN IS AN ADMIN'S (CONFIG-NAV; owner 2026-10-23): someone who
           // administers nothing, on an Admin address, lands on Overview, and
           // a workspace admin on a platform page lands on Workspaces you

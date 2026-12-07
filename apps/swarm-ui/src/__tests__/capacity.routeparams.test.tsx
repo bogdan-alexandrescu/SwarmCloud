@@ -20,6 +20,7 @@ import type { Result } from '../fetch'
 import type { Account, LeasePage, LeaseRow } from '../types'
 import { RouteHarness, fakeHistory } from './routeharness'
 import { serve } from './repofixture'
+import { withoutWorkspace } from '../workspaceAddress' // the bar names the workspace in hand too (issue 521)
 
 const api = vi.hoisted(() => ({ loadHolders: vi.fn(), loadAccountsBoard: vi.fn(), loadCapacity: vi.fn(), loadLeases: vi.fn() }))
 vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), ...api }))
@@ -277,6 +278,6 @@ describe('mounted in App', () => {
     await mountApp('/#capacity/holders?pool=x&tenant=eng')
     await screen.findByText('Every holder', undefined, WAIT)
     await waitFor(() => expect(drawn()).toEqual(['task-0000000001', 'task-0000000004']), WAIT)
-    expect(window.location.pathname + window.location.search).toBe('/capacity/holders?pool=x&tenant=eng')
+    expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe('/capacity/holders?pool=x&tenant=eng')
   })
 })

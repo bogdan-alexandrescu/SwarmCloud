@@ -19,6 +19,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { LeasePage, LeaseRow } from '../types'
 import { serve, visible } from './repofixture'
+import { withoutWorkspace } from '../workspaceAddress'
 
 const { ErrorBoundary } = await import('../ErrorBoundary')
 
@@ -149,7 +150,9 @@ function notices(): string[] {
     .filter((t) => /^Ignored |in this link not found\.$/.test(t))
 }
 
-const bar = () => window.location.pathname + window.location.search
+// The bar without `workspace=`, which every scoped page carries once the
+// workspace in hand is known (issue 521); this file is about Holders' own keys.
+const bar = () => window.location.pathname + withoutWorkspace(window.location.search)
 
 /** Follow an in-app link from Pools, as a reader does: App's document click handler pushes it. */
 async function followFromPools(href: string): Promise<void> {
