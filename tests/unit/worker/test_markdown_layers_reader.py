@@ -1,0 +1,397 @@
+# source-text: fixture - a sample repository whose docs name its own paths and symbols, indexed by the indexer's own functions
+"""The worker reads the document layer where and as the indexer writes it
+(docs/design/document-layer.md, the build plan's "Reader" lane).
+
+NOTHING HERE IS HAND-SHAPED. The fixture tree is committed, extracted by
+`repo_index_extract`, its Markdown sectioned by the writer's own
+`repo_graph_shards.markdown_rows` (which runs `repo_index_markdown.extract`),
+and stored by `repo_graph_shards.build`: every manifest key, shard key and row
+the reader is checked against below is the writer's.
+
+The cases are the lane's: rows read back identical to what the writer was
+given; a manifest written before the layer reads with the layer absent and
+every existing tool unchanged; a shard whose bytes are not its name, or whose
+path leaves the staged snapshot, is refused and the layer reads absent; the
+tools' answers stay bounded and escape a heading or path holding a newline or
+control characters; and `TOOLS_VERSION` is the new value.
+"""
+
+from __future__ import annotations
+
+import copy
+import gzip
+import json
+import shutil
+import unicodedata
+from pathlib import Path
+
+import graphmcp_fixtures as gf
+import pytest
+import repo_index_fixtures as fx
+
+from agent_worker.graphmcp import snapshot as snapshot_module
+from agent_worker.graphmcp import tools
+from agent_worker.graphmcp.freshness import Observation
+from agent_worker.graphmcp.snapshot import ALL_LAYERS, Snapshot
+
+USERS = "src/pkg/users.py"
+STORE = "src/pkg/store.py"
+GUIDE = "docs/guide.md"
+NOTES = "src/pkg/notes.py"
+#: A tracked doc whose path holds a newline, and whose heading holds an
+#: escape sequence, a bell, DEL, a C1 control and a line separator.
+ODD = "docs/odd\nname.md"
+ODD_HEADING = "Odd \x1b[2J\x07 bell\x7f del\x85 nel  sep " + "w" * 300
+
+FILES = {
+    **fx.PYTHON_APP,
+    "README.md": (
+        "# Shop\n\n"
+        "The users module lives in [users](src/pkg/users.py); read the "
+        "[guide](docs/guide.md#loading-users) first.\n"
+    ),
+    GUIDE: (
+        "# Guide\n\n"
+        "## Loading users\n\n"
+        "Users load through `src/pkg/store.py` and `load_user`, and "
+        "src/pkg/users.py normalises each row.\n\n"
+        "## Saving\n\n"
+        "Rows are written by `src/pkg/store.py::save`.\n"
+    ),
+    NOTES: "# The loading rules are in docs/guide.md#loading-users.\nVALUE = 1\n",
+}
+#: Tracked beside the committed tree for the Markdown pass only (git would
+#: quote the newline): the extractor takes paths as the indexer reads them.
+EXTRA = {ODD: f"# {ODD_HEADING}\n\nIt names `src/pkg/users.py`. " + "x" * 400 + ".\n"}
+MARKDOWN_LAYERS = ("sections", "doc_edges", "doc_out", "overview")
+
+
+def _no_credentials(_text: str) -> bool:
+    return False
+
+
+def write(manifest: bytes, blobs: dict[str, bytes], dest: Path) -> Path:
+    (dest / "blobs").mkdir(parents=True, exist_ok=True)
+    (dest / "manifest.json").write_bytes(manifest)
+    for hexdigest, data in blobs.items():
+        (dest / "blobs" / f"{hexdigest}.jsonl.gz").write_bytes(data)
+    return dest
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> dict:
+    """The committed tree, the writer's markdown answer, and two staged snapshots
+    of the same graph: with the document layer, and as an older writer left it."""
+    root = tmp_path_factory.mktemp("markdown-layers")
+    repo = fx.build_repo(root / "repo", FILES)
+    writer = gf.load_tool("repo_graph_shards")
+    graph = gf.graph_of(repo)
+    tracked = {path: text.encode() for path, text in {**FILES, **EXTRA}.items()}
+    markdown = writer.markdown_rows(tracked.get, list(tracked),
+                                    symbols=[s["id"] for s in graph["symbols"]],
+                                    withhold=_no_credentials)
+    given = copy.deepcopy(markdown)
+    _key, manifest, blobs = writer.build(graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID,
+                                         markdown=markdown)
+    with_layer = write(manifest, blobs, root / "with")
+    # A manifest from before the layer existed: no `markdown` or
+    # `markdown_shards` key at all, and none of its blobs.
+    older = json.loads(manifest)
+    md_blobs = {entry["blob"].split(":", 1)[1]
+                for layer in older.get("markdown_shards", {}).values()
+                for entry in layer.values()}
+    older.pop("markdown", None)
+    older.pop("markdown_shards", None)
+    before = write(json.dumps(older).encode(),
+                   {h: d for h, d in blobs.items() if h not in md_blobs}, root / "before")
+    return {"writer": writer, "given": given, "with": with_layer, "before": before,
+            "manifest": json.loads(manifest)}
+
+
+def _canon(rows: list[dict]) -> list[str]:
+    return sorted(json.dumps(row, sort_keys=True) for row in rows)
+
+
+def call(snap: Snapshot, tool: str, arguments: dict) -> tuple[dict, bool]:
+    text, failed = tools.call(snap, Observation.empty(snap.commit_sha), tool, arguments)
+    assert len(text) <= tools.ANSWER_CAP
+    return json.loads(text), failed
+
+
+def pages(snap: Snapshot, tool: str, arguments: dict) -> list[str]:
+    out, cursor = [], None
+    while True:
+        asked = dict(arguments, **({"cursor": cursor} if cursor else {}))
+        text, failed = tools.call(snap, Observation.empty(snap.commit_sha), tool, asked)
+        out.append(f"{failed} {text}")
+        cursor = json.loads(text).get("next_cursor")
+        if cursor is None:
+            return out
+
+
+def _blob(snapshot: Path, entry: dict) -> Path:
+    return snapshot / "blobs" / (entry["blob"].split(":", 1)[1] + ".jsonl.gz")
+
+
+# --- the writer's names, held equal ---------------------------------------------
+
+def test_the_reader_names_the_layers_and_version_the_writer_stores():
+    writer = gf.load_tool("repo_graph_shards")
+    assert snapshot_module.MARKDOWN_LAYERS == writer.MARKDOWN_LAYERS == MARKDOWN_LAYERS
+    assert snapshot_module.MARKDOWN_VERSION == writer.MARKDOWN_VERSION
+    assert set(MARKDOWN_LAYERS) <= set(ALL_LAYERS)
+    # Appended: every layer the tools paged before keeps its place.
+    assert ALL_LAYERS[-len(MARKDOWN_LAYERS):] == MARKDOWN_LAYERS
+
+
+def test_the_index_tool_lists_the_new_layers():
+    schema = next(t for t in tools.TOOLS if t["name"] == "index")["inputSchema"]
+    assert list(schema["properties"]["layer"]["enum"]) == list(ALL_LAYERS)
+
+
+# --- rows read back as the writer was given them ----------------------------------
+
+def test_the_snapshot_reads_back_the_rows_the_writer_was_given(built):
+    snap = Snapshot(built["with"])
+    given = built["given"]["rows"]
+    assert given["sections"] and given["edges"]
+    for layer in ("sections", "doc_edges", "doc_out"):
+        assert snap.has_layer(layer), layer
+        assert snap.keys(layer) == sorted(built["manifest"]["markdown_shards"][layer])
+    assert _canon(snap.markdown("sections")) == _canon(given["sections"])
+    assert _canon(snap.markdown("doc_edges")) == _canon(given["edges"])
+    assert _canon(snap.markdown("doc_out")) == _canon(given["edges"])
+    assert snap.unreadable == {} and snap.unstaged == []
+
+
+def test_a_path_reads_the_rows_the_writer_keys_under_it(built):
+    snap = Snapshot(built["with"])
+    edges = built["given"]["rows"]["edges"]
+    into = [e for e in edges if e["to"] == USERS or e["to"].startswith(USERS + "#")]
+    assert into, "the fixture's docs name src/pkg/users.py"
+    assert _canon(snap.markdown("doc_edges", path=USERS)) == _canon(into)
+    out = [e for e in edges if e["from"] == GUIDE or e["from"].startswith(GUIDE + "#")]
+    assert _canon(snap.markdown("doc_out", path=GUIDE)) == _canon(out)
+    sections = [r for r in built["given"]["rows"]["sections"] if r["path"] == GUIDE]
+    assert [r["heading"] for r in snap.markdown("sections", path=GUIDE)] == \
+        [r["heading"] for r in sections]
+    # Code naming a doc is keyed by the doc it names.
+    assert any(e["from"] == NOTES for e in snap.markdown("doc_edges", path=GUIDE))
+
+
+def test_the_index_tool_pages_the_stored_rows(built):
+    snap = Snapshot(built["with"])
+    for layer in ("sections", "doc_edges", "doc_out"):
+        listed, failed = call(snap, "index", {"layer": layer})
+        assert not failed and listed["keys"] == len(snap.keys(layer)) > 0
+        for key in snap.keys(layer):
+            answer, failed = call(snap, "index", {"layer": layer, "key": key})
+            assert not failed, answer
+            assert answer["total"] == snap.entry(layer, key)["records"]
+    answer, failed = call(snap, "index", {"layer": "sections", "path": GUIDE})
+    assert not failed and answer["key"] == "docs"
+    assert [r["path"] for r in answer["rows"]].count(GUIDE) >= 3
+
+
+def test_an_overview_the_writer_did_not_store_reads_as_absent(built):
+    """The overview lane has not landed: no `overview` shards, so the layer is
+    unknown, never an error or an empty map."""
+    snap = Snapshot(built["with"])
+    assert "overview" not in built["manifest"]["markdown_shards"]
+    assert not snap.has_layer("overview") and snap.markdown("overview") == []
+    answer, failed = call(snap, "index", {"layer": "overview"})
+    assert not failed and answer["keys"] == 0 and "overview" in answer["note"]
+    _answer, failed = call(snap, "index", {"layer": "overview", "path": GUIDE})
+    assert failed
+
+
+# --- a snapshot written before the layer ----------------------------------------------
+
+EXISTING = [("search", {"query": "load user"}), ("context", {"symbol": f"{USERS}#load_user"}),
+            ("impact", {"symbol": f"{STORE}#fetch"}), ("tests_for", {"files": [USERS]}),
+            ("neighbours", {"symbol": f"{USERS}#load_user"}),
+            ("territory", {"files": [USERS, STORE]}), ("similar_changes", {"files": [USERS]}),
+            ("rules_for", {"files": [USERS]}), ("call_graph", {"symbol": f"{USERS}#load_user"}),
+            ("slice", {"files": [USERS], "include": ["callers", "callees", "tests", "docs"]}),
+            ("lookup", {"op": "callers", "target": f"{STORE}#fetch"}),
+            ("lookup", {"op": "outline", "target": USERS})]
+
+
+def test_a_snapshot_from_before_the_layer_reads_it_as_absent(built):
+    snap = Snapshot(built["before"])
+    for layer in MARKDOWN_LAYERS:
+        assert not snap.has_layer(layer) and snap.keys(layer) == []
+        assert snap.markdown(layer) == [] and snap.markdown(layer, path=USERS) == []
+        answer, failed = call(snap, "index", {"layer": layer})
+        assert not failed and answer["keys"] == 0, answer
+        assert answer["note"] == tools.NO_LAYER.format(layer=layer)
+    assert snap.unreadable == {}
+
+
+def test_every_existing_tool_answers_the_same_with_or_without_the_layer(built):
+    with_layer, before = Snapshot(built["with"]), Snapshot(built["before"])
+    questions = EXISTING + [("index", {"layer": layer}) for layer in ALL_LAYERS
+                            if layer not in MARKDOWN_LAYERS]
+    for tool, arguments in questions:
+        assert pages(with_layer, tool, arguments) == pages(before, tool, arguments), tool
+
+
+# --- refused shards ------------------------------------------------------------------
+
+def _staged_copy(built: dict, dest: Path) -> tuple[Path, dict]:
+    shutil.copytree(built["with"], dest)
+    return dest, json.loads((dest / "manifest.json").read_text())
+
+
+def _first(manifest: dict, layer: str) -> dict:
+    """The entry of the layer's first key, the one `_assert_absent_...` asks for."""
+    table = manifest["markdown_shards"][layer]
+    return table[sorted(table)[0]]
+
+
+def _assert_absent_and_the_rest_answers(snapshot: Path, layer: str) -> None:
+    snap = Snapshot(snapshot)
+    key = snap.keys(layer)[0] if snap.keys(layer) else None
+    if key is not None:
+        answer, failed = call(snap, "index", {"layer": layer, "key": key})
+        assert not failed, answer
+        assert answer["rows"] == [] and layer in answer["note"]
+    assert snap.markdown(layer) == []
+    assert not snap.has_layer(layer)
+    assert layer in snap.unreadable
+    answer, failed = call(snap, "index", {"layer": layer})
+    assert not failed and answer["keys"] == 0 and layer in answer["note"]
+    # Nothing else fails: the code graph, and the other document layers.
+    for tool, arguments in EXISTING:
+        _answer, failed = call(snap, tool, arguments)
+        assert not failed, tool
+    other = "doc_edges" if layer != "doc_edges" else "sections"
+    assert snap.markdown(other), other
+
+
+def test_a_shard_whose_bytes_are_not_its_name_is_refused(built, tmp_path):
+    staged, manifest = _staged_copy(built, tmp_path / "s")
+    _blob(staged, _first(manifest, "sections")).write_bytes(gzip.compress(
+        b'{"id":"docs/guide.md#x","path":"docs/guide.md"}\n', mtime=0))
+    _assert_absent_and_the_rest_answers(staged, "sections")
+
+
+def test_a_shard_that_is_not_staged_reads_as_absent(built, tmp_path):
+    staged, manifest = _staged_copy(built, tmp_path / "s")
+    for entry in manifest["markdown_shards"]["doc_out"].values():
+        _blob(staged, entry).unlink()
+    snap = Snapshot(staged)
+    assert not snap.has_layer("doc_out") and "doc_out" in snap.unstaged
+    assert snap.markdown("doc_out") == [] and snap.markdown("sections")
+
+
+def test_a_blob_name_that_leaves_the_snapshot_is_refused(built, tmp_path):
+    staged, manifest = _staged_copy(built, tmp_path / "s")
+    (tmp_path / "outside.jsonl.gz").write_bytes(gzip.compress(b"{}\n", mtime=0))
+    key = sorted(manifest["markdown_shards"]["sections"])[0]
+    manifest["markdown_shards"]["sections"][key]["blob"] = "sha256:../../outside"
+    (staged / "manifest.json").write_text(json.dumps(manifest))
+    _assert_absent_and_the_rest_answers(staged, "sections")
+
+
+def test_a_staged_blob_that_links_outside_the_snapshot_is_refused(built, tmp_path):
+    """The bytes are right, but they live outside the snapshot staged for this
+    task: the reader opens nothing there, whatever they hold."""
+    staged, manifest = _staged_copy(built, tmp_path / "s")
+    blob = _blob(staged, _first(manifest, "doc_edges"))
+    elsewhere = tmp_path / "elsewhere" / blob.name
+    elsewhere.parent.mkdir()
+    shutil.move(blob, elsewhere)
+    blob.symlink_to(elsewhere)
+    _assert_absent_and_the_rest_answers(staged, "doc_edges")
+
+
+@pytest.mark.parametrize("change", [{"available": False}, {"version": 2}, None])
+def test_a_layer_the_manifest_does_not_offer_this_reader_reads_as_absent(built, tmp_path,
+                                                                         change):
+    """Not available, or a `markdown.version` newer than this reader: unknown
+    (the writer's `read_markdown` reads it the same way)."""
+    staged, manifest = _staged_copy(built, tmp_path / "s")
+    if change is None:
+        manifest.pop("markdown")
+    else:
+        manifest["markdown"].update(change)
+    (staged / "manifest.json").write_text(json.dumps(manifest))
+    snap = Snapshot(staged)
+    for layer in MARKDOWN_LAYERS:
+        assert not snap.has_layer(layer) and snap.markdown(layer) == []
+        answer, failed = call(snap, "index", {"layer": layer})
+        assert not failed and answer["keys"] == 0
+
+
+# --- bounded and escaped -------------------------------------------------------------
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _odd(row: dict) -> bool:
+    return str(row.get("path", "")).startswith("docs/odd") or \
+        str(row.get("from", "")).startswith("docs/odd")
+
+
+def test_the_writer_stores_the_odd_heading_and_path_as_they_are(built):
+    """The fixture is what the case says: the raw rows hold the control
+    characters, so escaping them is the tools' work."""
+    rows = [r for r in Snapshot(built["with"]).markdown("sections") if r["path"] == ODD]
+    assert rows and any("\x1b" in part for part in rows[0]["heading"])
+
+
+def test_answers_escape_and_bound_repository_strings(built, monkeypatch):
+    snap = Snapshot(built["with"])
+    seen = 0
+    for cap in (600, 4096):
+        monkeypatch.setattr(tools, "ANSWER_CAP", cap)
+        for layer in ("sections", "doc_edges", "doc_out"):
+            for key in snap.keys(layer):
+                for line in pages(snap, "index", {"layer": layer, "key": key}):
+                    failed, text = line.split(" ", 1)
+                    assert failed == "False" and len(text) <= cap
+                    assert text.isascii() and text.isprintable()
+                    for row in json.loads(text)["rows"]:
+                        for value in _strings(row):
+                            assert not any(unicodedata.category(c) in ("Cc", "Zl", "Zp")
+                                           for c in value), value
+                        if _odd(row):
+                            seen += 1
+                        for part in row.get("heading") or []:
+                            assert len(part) <= tools.SHOWN_TEXT
+                        assert len(row.get("lead") or "") <= tools.SHOWN_TEXT
+    assert seen, "the odd doc's rows were paged"
+
+
+def test_an_odd_path_and_heading_are_shown_escaped_not_dropped(built):
+    snap = Snapshot(built["with"])
+    rows, cursor = [], None
+    while True:
+        args = {"layer": "sections", "key": "docs", **({"cursor": cursor} if cursor else {})}
+        answer, failed = call(snap, "index", args)
+        assert not failed
+        rows += answer["rows"]
+        cursor = answer["next_cursor"]
+        if cursor is None:
+            break
+    odd = [r for r in rows if r.get("path", "").startswith("docs/odd")]
+    assert odd, rows
+    assert odd[0]["path"] == "docs/odd\\u000aname.md"
+    heading = odd[0]["heading"][0]
+    assert heading.startswith("Odd \\u001b[2J\\u0007 bell\\u007f del\\u0085 nel\\u2028 sep ")
+    assert len(heading) <= tools.SHOWN_TEXT
+
+
+# --- the version ---------------------------------------------------------------------
+
+def test_tools_version_moved_with_the_document_layer():
+    assert tools.TOOLS_VERSION == "5"
