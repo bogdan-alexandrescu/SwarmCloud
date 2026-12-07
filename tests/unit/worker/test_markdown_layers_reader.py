@@ -93,6 +93,19 @@ def built(tmp_path_factory) -> dict:
     _key, manifest, blobs = writer.build(graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID,
                                          markdown=markdown)
     with_layer = write(manifest, blobs, root / "with")
+    # The same graph and markdown through the writer when its overview render
+    # cannot finish (the writer's own, documented route: it stores no `overview`
+    # key, names `markdown:overview` in `markdown.truncated`, and keeps every
+    # other layer). That is how an index looks whose writer predates the
+    # overview. The module is withheld only for this one `build` call.
+    def _no_overview_module():
+        raise ImportError("repo_index_overview is not installed")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(writer, "_overview_module", _no_overview_module)
+        _k, no_ov_manifest, no_ov_blobs = writer.build(
+            graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID, markdown=copy.deepcopy(markdown))
+    without_overview = write(no_ov_manifest, no_ov_blobs, root / "without-overview")
     # A manifest from before the layer existed: no `markdown` or
     # `markdown_shards` key at all, and none of its blobs.
     older = json.loads(manifest)
@@ -104,7 +117,8 @@ def built(tmp_path_factory) -> dict:
     before = write(json.dumps(older).encode(),
                    {h: d for h, d in blobs.items() if h not in md_blobs}, root / "before")
     return {"writer": writer, "given": given, "with": with_layer, "before": before,
-            "manifest": json.loads(manifest)}
+            "without_overview": without_overview, "manifest": json.loads(manifest),
+            "no_overview_manifest": json.loads(no_ov_manifest)}
 
 
 def _canon(rows: list[dict]) -> list[str]:
@@ -194,16 +208,49 @@ def test_the_index_tool_pages_the_stored_rows(built):
     assert [r["path"] for r in answer["rows"]].count(GUIDE) >= 3
 
 
-def test_an_overview_the_writer_did_not_store_reads_as_absent(built):
-    """The overview lane has not landed: no `overview` shards, so the layer is
-    unknown, never an error or an empty map."""
-    snap = Snapshot(built["with"])
-    assert "overview" not in built["manifest"]["markdown_shards"]
+def test_a_snapshot_with_no_overview_reads_with_the_overview_absent(built):
+    """A snapshot the writer stored no `overview` for (built by the writer with
+    its overview render unavailable, see `built`): the layer is unknown, never an
+    error or an empty map, and every other layer reads as in the full snapshot."""
+    snap = Snapshot(built["without_overview"])
+    assert "overview" not in built["no_overview_manifest"]["markdown_shards"]
     assert not snap.has_layer("overview") and snap.markdown("overview") == []
     answer, failed = call(snap, "index", {"layer": "overview"})
     assert not failed and answer["keys"] == 0 and "overview" in answer["note"]
     _answer, failed = call(snap, "index", {"layer": "overview", "path": GUIDE})
     assert failed
+    full = Snapshot(built["with"])
+    for layer in ("sections", "doc_edges", "doc_out"):
+        assert snap.has_layer(layer), layer
+        assert snap.keys(layer) == full.keys(layer)
+        assert _canon(snap.markdown(layer)) == _canon(full.markdown(layer))
+
+
+def test_the_overview_the_writer_stored_is_what_the_reader_returns(built):
+    """The real writer's overview, read by the real reader: the same rows, the
+    same key names, through `Snapshot` and through the `index` tool."""
+    stored = built["manifest"]["markdown_shards"].get("overview")
+    assert stored, "the writer stores an overview beside the available document layer"
+    snap = Snapshot(built["with"])
+    assert snap.has_layer("overview")
+    assert snap.keys("overview") == sorted(stored)
+    expected: list[dict] = []
+    for key in sorted(stored):
+        raw = gzip.decompress(_blob(built["with"], stored[key]).read_bytes())
+        rows = [json.loads(line) for line in raw.decode().splitlines() if line]
+        assert rows and all(row["page"] == key for row in rows)
+        assert len(rows) == stored[key]["records"]
+        assert snap.markdown("overview", path=key) == rows
+        expected += rows
+    assert snap.markdown("overview") == expected
+    assert snap.unreadable == {} and snap.unstaged == []
+    listed, failed = call(snap, "index", {"layer": "overview"})
+    assert not failed and listed["keys"] == len(stored)
+    for key in sorted(stored):
+        answer, failed = call(snap, "index", {"layer": "overview", "key": key})
+        assert not failed, answer
+        assert answer["total"] == stored[key]["records"]
+        assert answer["rows"] == snap.markdown("overview", path=key)
 
 
 # --- a snapshot written before the layer ----------------------------------------------
