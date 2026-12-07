@@ -269,7 +269,7 @@ describe('mounted in App', () => {
       return a!
     }, WAIT)
     fireEvent.click(link)
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/capacity/holders?pool=y'), WAIT)
+    await waitFor(() => expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe('/capacity/holders?pool=y'), WAIT)
     await screen.findByText('Every holder', undefined, WAIT)
     await waitFor(() => expect(drawn()).toEqual(['task-0000000002']), WAIT)
   })

@@ -24,7 +24,7 @@
  * in-flight cases go red; drop `kind === 'group'` from `adminWorkspaces` and
  * the personal-admin case does; return all of PANEL_PAGES.admin from
  * `adminPagesFor` for a workspace admin and the eng case does; drop
- * `chooseTenant` from the workspace page's route and its case does.
+ * the workspace page's view (`viewTenant`, workspaceRoute.ts) and its case does.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
@@ -195,7 +195,7 @@ describe('Admin › Workspaces you admin (NAV-ADMIN-ROLE)', () => {
   // The group workspaces' rows; the caller's own personal workspace leads the list as its own row (HOME-ADMIN).
   const rows = () => [...document.querySelectorAll<HTMLElement>('.wya-row:not(.is-personal)')]
 
-  it('lists eng, and its name opens eng\'s own page, which selects eng', async () => {
+  it('lists eng, and its name opens eng\'s own page, which views eng without storing a pick (issue 521)', async () => {
     serve(ME(false), [PERSONAL, group('eng', 'admin'), group('ops', 'member')])
     await app('/admin/workspaces')
     await waitFor(() => expect(rows()).toHaveLength(1))
@@ -208,8 +208,10 @@ describe('Admin › Workspaces you admin (NAV-ADMIN-ROLE)', () => {
     expect(chosenTenant()).toBeNull()
     fireEvent.click(eng.querySelector<HTMLAnchorElement>('.wya-name a')!)
     await waitFor(() => expect(window.location.pathname).toBe('/admin/workspaces/eng'))
-    // MUTATION: drop `chooseTenant` from WorkspacePageRoute -> the switcher keeps the default and this fails.
-    await waitFor(() => expect(chosenTenant(), 'the page did not select eng').toBe('eng'))
+    // MUTATION: drop the view from workspaceRoute.ts -> the switcher keeps the default and this fails.
+    await waitFor(() => expect(chosenTenant(), 'the page did not view eng').toBe('eng'))
+    // The page no longer picks for the tab (owner 2026-11-29): the stored choice is untouched.
+    expect(sessionStorage.getItem('swarm.tenant')).toBeNull()
   })
 
   it('moves the page to the workspace the switcher picks, on the same tab', async () => {

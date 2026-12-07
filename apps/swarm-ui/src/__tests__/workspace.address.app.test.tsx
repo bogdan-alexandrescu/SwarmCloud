@@ -75,6 +75,7 @@ function api(): Call[] {
     if (url.includes('/v1/tenants/mine')) return json(200, MINE)
     if (url.includes('/v1/tenants/me')) return json(200, me(tenant ?? DEFAULT))
     if (url.includes('/v1/capacity')) return json(200, capacity(tenant ?? DEFAULT))
+    if (url.includes('/v1/runs')) return json(200, { runs: [], next_page_token: null })
     return json(200, { pools: [] })
   }) as unknown as typeof fetch
   return calls

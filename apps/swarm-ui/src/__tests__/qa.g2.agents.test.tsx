@@ -266,11 +266,11 @@ describe('G2-22: the list’s filters are in the address', () => {
       expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe('/agents/recent?group=wf&first=failed')
       fireEvent.click(group)
       await act(async () => {})
-      expect(window.location.pathname + window.location.search).toBe('/agents/recent?first=failed')
+      expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe('/agents/recent?first=failed')
       // Opening an agent keeps the list it came from in its path.
       fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="task_bbbbbbbb00000000000b"]')!)
       await act(async () => {})
-      expect(window.location.pathname + window.location.search).toBe(
+      expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe(
         '/agents/recent/task_bbbbbbbb00000000000b?first=failed',
       )
     } finally {
