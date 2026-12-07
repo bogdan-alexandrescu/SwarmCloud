@@ -689,3 +689,419 @@ def test_the_sweep_takes_the_same_configuration(shards, tmp_path, monkeypatch, c
     assert shards.main(["sweep", "--store", str(store), "--repo-id", REPO_ID,
                         "--destination", _destination(tenant="research")]) == 1
     assert "outside" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# the document layer's writer (docs/design/document-layer.md, lane "Writer"):
+# `markdown_shards` and the `markdown` block. Every fixture row comes from the
+# writer's own `markdown_rows`, which runs the merged extractor
+# (repo_index_markdown.extract) over a tree, never from a hand-shaped copy.
+# --------------------------------------------------------------------------
+
+MD_TREE: dict[str, bytes] = {
+    "README.md": (b"# Widgets\n\nStart at `src/alpha_module.py`, then read "
+                  b"[the guide](docs/guide.md#setup).\n"),
+    "docs/guide.md": (b"# Guide\n\nHow the widgets are built.\n\n## Setup\n\n"
+                      b"Call `alpha_entry` from `src/alpha_module.py`.\n\n## Usage\n\n"
+                      b"See [the readme](../README.md) and `beta_module.py`.\n"),
+    "docs/other.md": b"# Other\n\nThe second module is `src/beta_module.py`.\n",
+    "src/alpha_module.py": (b"def alpha_entry():\n    # docs/guide.md#setup explains it\n"
+                            b"    return 1\n"),
+    "src/beta_module.py": b"def beta_entry():\n    return 2\n",
+}
+
+
+def _md_symbols(tree: dict[str, bytes]) -> list[str]:
+    return sorted(f"{path}#{line.split('(')[0][4:]}" for path, data in tree.items()
+                  if path.endswith(".py") for line in data.decode().splitlines()
+                  if line.startswith("def "))
+
+
+def _md_blobs(tree: dict[str, bytes]) -> dict[str, str]:
+    """A git blob id per path, as the graph's `files` rows carry it."""
+    return {path: hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+            for path, data in tree.items()}
+
+
+def _md_graph(commit: str, tree: dict[str, bytes]) -> dict:
+    symbols = [_symbol(s.split("#")[0], s.split("#")[1]) for s in _md_symbols(tree)]
+    blobs = _md_blobs(tree)
+    return {
+        "schema": "swarm.repo-graph/v1", "kind": "full", "commit_sha": _sha(commit),
+        "branch": "main", "base_sha": None, "languages": [], "truncated": [],
+        "extractor": {"name": "swarm-repo-index", "version": "3"},
+        "symbols": symbols, "call_edges": [], "symbol_test_map": [],
+        "files": [{"path": path, "blob": blobs[path]} for path in sorted(tree)],
+    }
+
+
+def _md_rows(shards: Any, tree: dict[str, bytes], base: dict | None = None,
+             reads: list[str] | None = None) -> dict:
+    def read(path: str) -> bytes | None:
+        if reads is not None:
+            reads.append(path)
+        return tree.get(path)
+
+    return shards.markdown_rows(read, sorted(tree), symbols=_md_symbols(tree),
+                                blobs=_md_blobs(tree), base=base)
+
+
+def _md_write(shards: Any, store: Any, commit: str, tree: dict[str, bytes],
+              base_commit: str | None = None, **kwargs: Any) -> dict:
+    base = None if base_commit is None else shards.base_markdown(
+        store, tenant_id=TENANT, repo_id=REPO_ID, base_commit=_sha(base_commit))
+    markdown = _md_rows(shards, tree, base)
+    return shards.write_graph(_md_graph(commit, tree), store, tenant_id=TENANT,
+                              repo_id=REPO_ID, markdown=markdown,
+                              base_commit=None if base_commit is None else _sha(base_commit),
+                              **kwargs)
+
+
+def _md_manifest(store: Any, commit: str) -> dict:
+    return json.loads(store.get(shards_manifest_key(commit)))
+
+
+def shards_manifest_key(commit: str) -> str:
+    return f"tenants/{TENANT}/repos/{REPO_ID}/graph/{_sha(commit)}/manifest.json"
+
+
+def _md_read(shards: Any, store: Any, commit: str, layer: str, path: str | None = None
+             ) -> list[dict]:
+    return shards.read_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                                commit_sha=_sha(commit), layer=layer, path=path)
+
+
+def _sorted(shards: Any, layer: str, rows: list[dict]) -> list[dict]:
+    return sorted(rows, key=lambda row: (shards._ORDER[layer](row), shards.canonical(row)))
+
+
+def test_the_extractors_rows_are_stored_and_read_back_identical(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    markdown = _md_rows(shards, MD_TREE)
+    rows = markdown["rows"]
+    assert rows["sections"] and rows["edges"], markdown
+    shards.write_graph(_md_graph("one", MD_TREE), store, tenant_id=TENANT, repo_id=REPO_ID,
+                       markdown=markdown)
+    manifest = _md_manifest(store, "one")
+    assert manifest["markdown"]["available"] is True
+    assert manifest["markdown"]["version"] == shards.MARKDOWN_VERSION
+    assert manifest["markdown"]["counts"] == {"sections": len(rows["sections"]),
+                                              "doc_edges": len(rows["edges"]),
+                                              "doc_out": len(rows["edges"])}
+    # Sections by the doc's directory, edges by the target's and by the source's.
+    assert set(manifest["markdown_shards"]["sections"]) == {".", "docs"}
+    assert set(manifest["markdown_shards"]["doc_edges"]) == {
+        shards.module_of(edge["to"]) for edge in rows["edges"]}
+    assert set(manifest["markdown_shards"]["doc_out"]) == {
+        shards.module_of(edge["from"]) for edge in rows["edges"]}
+    assert _md_read(shards, store, "one", "sections") == _sorted(
+        shards, "sections", rows["sections"])
+    assert _sorted(shards, "doc_edges", _md_read(shards, store, "one", "doc_edges")) == \
+        _sorted(shards, "doc_edges", rows["edges"])
+    assert _sorted(shards, "doc_out", _md_read(shards, store, "one", "doc_out")) == \
+        _sorted(shards, "doc_out", rows["edges"])
+    # By path: the sections of one doc, the edges into one file, the edges out of one.
+    assert _md_read(shards, store, "one", "sections", "docs/guide.md") == [
+        row for row in _sorted(shards, "sections", rows["sections"])
+        if row["path"] == "docs/guide.md"]
+    into = _md_read(shards, store, "one", "doc_edges", "src/alpha_module.py")
+    assert into and {edge["to"] for edge in into} == {"src/alpha_module.py"}
+    assert {edge["from"].split("#")[0] for edge in into} == {"README.md", "docs/guide.md"}
+    out = _md_read(shards, store, "one", "doc_out", "src/alpha_module.py")
+    assert [(edge["kind"], edge["to"]) for edge in out] == [
+        ("names_section", "docs/guide.md#guide/setup")]
+
+
+def test_the_layer_holds_pointers_and_leads_never_text(shards):
+    rows = _md_rows(shards, MD_TREE)["rows"]
+    stored = b"".join(shards.canonical(row) for row in rows["sections"])
+    assert b"How the widgets are built" not in stored
+    for row in rows["sections"]:
+        assert "text" not in row and "summary" not in row and "body" not in row
+
+
+def test_a_second_build_over_an_unchanged_tree_carries_every_shard(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    first = _md_write(shards, store, "one", MD_TREE)
+    second = _md_write(shards, store, "two", MD_TREE, base_commit="one")
+    assert "markdown_shards_rewritten" not in first  # no base, nothing to count against
+    assert second["blobs_written"] == 0, second
+    assert second["markdown_shards_rewritten"] == 0
+    assert second["markdown_shards_carried"] == sum(
+        len(keys) for keys in _md_manifest(store, "two")["markdown_shards"].values())
+    assert _md_manifest(store, "two")["markdown"]["rebuilt"] == "incremental"
+    assert _md_manifest(store, "two")["markdown"]["stability"] == 1.0
+
+
+def test_an_incremental_run_does_not_read_a_source_file_that_did_not_change(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store, "one", MD_TREE)
+    base = shards.base_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                                base_commit=_sha("one"))
+    tree = {**MD_TREE, "docs/other.md": MD_TREE["docs/other.md"] + b"\nMore.\n"}
+    reads: list[str] = []
+    incremental = _md_rows(shards, tree, base, reads)
+    assert incremental["meta"]["rebuilt"] == "incremental"
+    assert "src/alpha_module.py" not in reads and "src/beta_module.py" not in reads
+    # ... and its rows are exactly what a full run over the same tree gives.
+    assert incremental["rows"] == _md_rows(shards, tree)["rows"]
+
+
+def _rows_by_shard(shards: Any, store: Any, commit: str) -> dict[tuple[str, str], list[dict]]:
+    manifest = _md_manifest(store, commit)
+    out = {}
+    for layer, keys in manifest["markdown_shards"].items():
+        for key, entry in keys.items():
+            data = store.get(shards.blob_key(TENANT, REPO_ID, entry["blob"].split(":", 1)[1]))
+            out[(layer, key)] = shards.decode_shard(data)
+    return out
+
+
+def _of(row: dict, path: str) -> bool:
+    return row.get("path") == path or str(row.get("from", "")).split("#")[0] == path
+
+
+def test_changing_one_document_replaces_only_its_rows(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store, "one", MD_TREE)
+    tree = {**MD_TREE, "docs/other.md": b"# Other\n\nNow it names `src/alpha_module.py`.\n"}
+    report = _md_write(shards, store, "two", tree, base_commit="one")
+    before, after = _rows_by_shard(shards, store, "one"), _rows_by_shard(shards, store, "two")
+    manifest_one, manifest_two = _md_manifest(store, "one"), _md_manifest(store, "two")
+    rewritten = 0
+    for (layer, key), rows in after.items():
+        old = before.get((layer, key), [])
+        # Every row not from docs/other.md is exactly as it was.
+        assert [r for r in rows if not _of(r, "docs/other.md")] == \
+            [r for r in old if not _of(r, "docs/other.md")]
+        touched = any(_of(r, "docs/other.md") for r in rows + old)
+        same = (manifest_one["markdown_shards"].get(layer, {}).get(key) or {}).get("blob") == \
+            manifest_two["markdown_shards"][layer][key]["blob"]
+        assert same or touched, (layer, key)
+        rewritten += not same
+    assert report["markdown_shards_rewritten"] == rewritten > 0
+    new = [r for rows in after.values() for r in rows if _of(r, "docs/other.md")]
+    assert any(r.get("to") == "src/alpha_module.py" for r in new)
+    assert not any(r.get("to") == "src/beta_module.py" and _of(r, "docs/other.md")
+                   for r in new)
+    assert manifest_two["markdown"]["rebuilt"] == "incremental"
+
+
+def test_deleting_a_document_removes_its_rows_and_re_resolves_edges_into_it(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store, "one", MD_TREE)
+    assert any(e["to"].startswith("docs/guide.md")
+               for e in _md_read(shards, store, "one", "doc_edges"))
+    tree = {k: v for k, v in MD_TREE.items() if k != "docs/guide.md"}
+    _md_write(shards, store, "two", tree, base_commit="one")
+    sections = _md_read(shards, store, "two", "sections")
+    edges = _md_read(shards, store, "two", "doc_edges")
+    assert not [s for s in sections if s["path"] == "docs/guide.md"]
+    assert not [e for e in edges if e["to"].startswith("docs/guide.md")
+                or e["from"].startswith("docs/guide.md")]
+    # The README's link into it and the code that named it are re-resolved:
+    # the link is now broken, never an edge to a path that is gone.
+    readme = [s for s in sections if s["path"] == "README.md" and s["level"] == 1][0]
+    assert readme["counts"]["broken_links"] == 1
+    assert not [e for e in edges if e["from"] == "src/alpha_module.py"]
+    assert _md_manifest(store, "two")["markdown"]["rebuilt"] == "incremental"
+    # Exactly what a full run over the new tree gives.
+    full = _md_rows(shards, tree)["rows"]
+    assert sections == _sorted(shards, "sections", full["sections"])
+    assert _sorted(shards, "doc_edges", edges) == _sorted(shards, "doc_edges", full["edges"])
+
+
+def test_an_edge_into_a_moved_target_is_re_resolved(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store, "one", MD_TREE)
+    before = _md_read(shards, store, "one", "doc_edges", "src/beta_module.py")
+    assert any(e["evidence"] == "code-basename" for e in before)
+    tree = {k: v for k, v in MD_TREE.items() if k != "src/beta_module.py"}
+    tree["src/lib/beta_module.py"] = MD_TREE["src/beta_module.py"]
+    _md_write(shards, store, "two", tree, base_commit="one")
+    assert _md_read(shards, store, "two", "doc_edges", "src/beta_module.py") == []
+    moved = _md_read(shards, store, "two", "doc_edges", "src/lib/beta_module.py")
+    # The basename mention follows the file; the exact old path names nothing now.
+    assert [e["evidence"] for e in moved] == ["code-basename"]
+    full = _md_rows(shards, tree)["rows"]
+    assert _sorted(shards, "doc_edges", _md_read(shards, store, "two", "doc_edges")) == \
+        _sorted(shards, "doc_edges", full["edges"])
+
+
+def test_an_added_document_is_found_by_code_that_already_named_it(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    tree = {**MD_TREE, "src/beta_module.py": b"# see docs/later.md\ndef beta_entry():\n"
+            b"    return 2\n"}
+    _md_write(shards, store, "one", tree)
+    head = {**tree, "docs/later.md": b"# Later\n\nWritten after the code.\n"}
+    _md_write(shards, store, "two", head, base_commit="one")
+    out = _md_read(shards, store, "two", "doc_out", "src/beta_module.py")
+    assert [(e["kind"], e["to"]) for e in out] == [("names_doc", "docs/later.md")]
+    full = _md_rows(shards, head)["rows"]
+    assert _sorted(shards, "doc_edges", _md_read(shards, store, "two", "doc_edges")) == \
+        _sorted(shards, "doc_edges", full["edges"])
+
+
+@pytest.mark.parametrize("base", [None, "not-a-base"])
+def test_without_a_usable_base_the_layer_is_rebuilt_in_full(shards, base):
+    markdown = _md_rows(shards, MD_TREE, None if base is None else {"version": 99})
+    assert markdown["meta"]["rebuilt"] == "full"
+    assert markdown["meta"]["stability"] is None
+
+
+def test_a_base_from_another_markdown_version_rebuilds_in_full(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store, "one", MD_TREE)
+    base = shards.base_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                                base_commit=_sha("one"))
+    assert base is not None
+    markdown = _md_rows(shards, MD_TREE, {**base, "version": shards.MARKDOWN_VERSION + 1})
+    assert markdown["meta"]["rebuilt"] == "full"
+    assert "version" in markdown["meta"]["full_reason"]
+
+
+def test_too_many_changes_rebuild_in_full(shards, tmp_path, monkeypatch):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store, "one", MD_TREE)
+    base = shards.base_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                                base_commit=_sha("one"))
+    monkeypatch.setattr(shards, "MAX_INCREMENTAL_CHANGES", 1)
+    tree = {**MD_TREE, "docs/other.md": b"# Other\n", "README.md": b"# Widgets\n"}
+    assert _md_rows(shards, tree, base)["meta"]["rebuilt"] == "full"
+
+
+def test_the_incremental_cap_is_the_extractors(shards):
+    extract = _load("repo_index_extract", EXTRACTOR)
+    assert shards.MAX_INCREMENTAL_CHANGES == extract.MAX_INCREMENTAL_CHANGES
+
+
+def _context() -> dict:
+    noise = hashlib.sha256(b"ctx").hexdigest()
+    return {"layers": {"history": [{"path": "src/alpha_module.py", "changes": [
+        {"pr": 1, "sha": noise[:40], "title": "t", "date": "2026-01-01T00:00:00Z"}]}],
+        "rules": [{"path": "src/alpha_module.py", "kind": "doc", "source": "README.md",
+                   "line": 3, "section": "Widgets", "evidence": "path-ref",
+                   "confidence": 0.9}],
+        "cannot_push": [{"pattern": ".github/workflows/**"}]},
+        "meta": {"available": True, "reason": None}}
+
+
+def _heuristic_free(markdown: dict, shards: Any) -> dict:
+    rows = markdown["rows"]
+    return {**markdown, "rows": {**rows, "edges": [
+        e for e in rows["edges"] if e["confidence"] >= shards.MARKDOWN_HEURISTIC]}}
+
+
+def test_over_the_ceiling_the_markdown_groups_go_first_in_the_designs_order(shards):
+    document = _md_graph("one", MD_TREE)
+    markdown = _md_rows(shards, MD_TREE)
+    assert any(e["confidence"] < shards.MARKDOWN_HEURISTIC for e in markdown["rows"]["edges"])
+    assert [name for name, _ in shards.MARKDOWN_DROP] == [
+        "markdown:heuristic", "markdown:edges", "markdown:sections"]
+
+    def stored(md: dict | None, **kwargs: Any) -> tuple[dict, int]:
+        _key, raw, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
+                                        context=_context(), markdown=md, **kwargs)
+        return json.loads(raw), sum(len(b) for b in blobs.values())
+
+    _, without_heuristic = stored(_heuristic_free(markdown, shards))
+    _, without_markdown = stored(None)
+    manifest, total = stored(markdown, max_commit_bytes=without_heuristic)
+    assert total <= without_heuristic
+    assert "markdown:heuristic" in manifest["truncated"]
+    assert "markdown:edges" not in manifest["truncated"]
+    assert manifest["markdown"]["counts"]["doc_edges"] == len(
+        _heuristic_free(markdown, shards)["rows"]["edges"])
+    # Down to the graph and context alone: every markdown group goes, in order,
+    # and no context layer is dropped while a markdown group is left.
+    manifest, total = stored(markdown, max_commit_bytes=without_markdown)
+    assert {"markdown:heuristic", "markdown:edges", "markdown:sections"} <= \
+        set(manifest["truncated"])
+    assert manifest["markdown_shards"] == {}
+    assert manifest["markdown"]["counts"] == {}
+    assert not [t for t in manifest["truncated"] if t.startswith("context:")]
+    assert "history" in manifest["context_shards"]
+    # Below that, the context goes next, and cannot_push never.
+    manifest, _ = stored(markdown, max_commit_bytes=without_markdown - 1)
+    assert "context:history" in manifest["truncated"]
+    assert "cannot_push" in manifest["context_shards"]
+
+
+def test_one_shard_over_its_cap_keeps_its_first_rows_and_says_so(shards, monkeypatch):
+    markdown = _md_rows(shards, MD_TREE)
+    docs = [r for r in markdown["rows"]["sections"] if r["path"].startswith("docs/")]
+    first = len(shards.canonical(_sorted(shards, "sections", docs)[0])) + 1
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_SHARD_BYTES", first)
+    _key, raw, blobs = shards.build(_md_graph("one", MD_TREE), tenant_id=TENANT,
+                                    repo_id=REPO_ID, markdown=markdown)
+    manifest = json.loads(raw)
+    name = "markdown:shard:sections/docs"
+    assert name in manifest["markdown"]["truncated"]
+    assert manifest["markdown"]["dropped"][name] == len(docs) - 1
+    entry = manifest["markdown_shards"]["sections"]["docs"]
+    rows = shards.decode_shard(blobs[entry["blob"].split(":", 1)[1]])
+    assert rows == _sorted(shards, "sections", docs)[:1]
+
+
+def test_the_layer_over_its_byte_cap_drops_heuristic_edges_first(shards, monkeypatch):
+    markdown = _md_rows(shards, MD_TREE)
+    document = _md_graph("one", MD_TREE)
+    _key, raw, _ = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
+                                markdown=_heuristic_free(markdown, shards))
+    cap = sum(entry["raw_bytes"] for keys in json.loads(raw)["markdown_shards"].values()
+              for entry in keys.values())
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_BYTES", cap)
+    _key, raw, _ = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID, markdown=markdown)
+    manifest = json.loads(raw)
+    assert manifest["markdown"]["truncated"] == ["markdown:heuristic"]
+    assert manifest["markdown"]["counts"]["sections"] == len(markdown["rows"]["sections"])
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_BYTES", 1)
+    _key, raw, _ = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID, markdown=markdown)
+    manifest = json.loads(raw)
+    assert manifest["markdown"]["truncated"] == [
+        "markdown:edges", "markdown:heuristic", "markdown:sections"]
+    assert manifest["markdown_shards"] == {}
+
+
+def test_the_cli_mines_the_markdown_of_the_clone(shards, tmp_path):
+    work = tmp_path / "work"
+    for path, data in MD_TREE.items():
+        (work / "repo" / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / "repo" / path).write_bytes(data)
+    graph = work / "repo-graph.json"
+    graph.write_text(json.dumps(_md_graph("one", MD_TREE)))
+    store = tmp_path / "store"
+    assert shards.main(["write", "--graph", str(graph), "--repo-id", REPO_ID, "--tenant",
+                        TENANT, "--store", str(store), "--no-sweep"]) == 0
+    manifest = json.loads((store / shards_manifest_key("one")).read_text())
+    assert manifest["markdown"]["available"] is True, manifest["markdown"]
+    assert manifest["markdown_shards"]["sections"]
+    # Without a clone the graph is written as before, and the block says why.
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "g.json").write_text(json.dumps(_md_graph("two", MD_TREE)))
+    assert shards.main(["write", "--graph", str(other / "g.json"), "--repo-id", REPO_ID,
+                        "--tenant", TENANT, "--store", str(store), "--no-sweep"]) == 0
+    manifest = json.loads((store / shards_manifest_key("two")).read_text())
+    assert manifest["markdown"]["available"] is False and manifest["markdown"]["reason"]
+    assert manifest["markdown_shards"] == {}
+
+
+def test_the_cli_builds_on_the_bases_markdown(shards, tmp_path):
+    work = tmp_path / "work"
+    store = tmp_path / "store"
+
+    def run(commit: str, tree: dict[str, bytes], *extra: str) -> dict:
+        for path, data in tree.items():
+            (work / "repo" / path).parent.mkdir(parents=True, exist_ok=True)
+            (work / "repo" / path).write_bytes(data)
+        (work / "repo-graph.json").write_text(json.dumps(_md_graph(commit, tree)))
+        assert shards.main(["write", "--graph", str(work / "repo-graph.json"), "--repo-id",
+                            REPO_ID, "--tenant", TENANT, "--store", str(store),
+                            "--no-sweep", *extra]) == 0
+        return json.loads((store / shards_manifest_key(commit)).read_text())
+
+    run("one", MD_TREE)
+    second = run("two", MD_TREE, "--base-commit", _sha("one"))
+    assert second["markdown"]["rebuilt"] == "incremental"
+    assert second["markdown_shards"] == run("one", MD_TREE)["markdown_shards"]

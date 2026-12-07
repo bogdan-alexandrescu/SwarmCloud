@@ -420,3 +420,202 @@ def test_an_incremental_write_counts_the_document_shards_it_carried(shards, tmp_
                                 index=index, base_commit=_sha("one"))
     assert report["document_shards_rewritten"] == 1
     assert report["document_shards_carried"] == len(shards.DOCUMENT_SECTIONS) - 2
+
+
+# --------------------------------------------------------------------------
+# the document layer under `markdown_shards` (docs/design/document-layer.md,
+# "Where it lives"): its own top-level key and `markdown` block, beside
+# `document_shards`, which still refuses any layer but `document`.
+# --------------------------------------------------------------------------
+
+#: Today's manifest (main at 84f54de, before the document layer) of
+#: `build(_version_3(), index=_index())`, and of its blob names: what a graph
+#: with no Markdown must still be once the two new keys are taken out.
+TODAYS_MANIFEST_SHA256 = "c98750ebd01aae960cfd34eab43049cb18f205ed71981b7a09ec23f7af73be78"
+TODAYS_BLOB_NAMES_SHA256 = "cd1a790a870ca81fe951d3d447368a42ab7925a2f76faf050c921b72ca8e350a"
+
+MD_FILES = {
+    "src/a.py": b"def f():\n    return 1\n",
+    "lib/b.py": b"def g():\n    return 2\n",
+    "docs/guide.md": (b"# Guide\n\n## Setup\n\nStart at `src/a.py` and `lib/b.py`, "
+                      b"then [the notes](notes.md#later).\n"),
+    "docs/notes.md": b"# Notes\n\n## Later\n\nSee `src/a.py::f`.\n",
+}
+
+
+def _markdown(shards, files: dict[str, bytes] = MD_FILES) -> dict:
+    """The writer's own rows over `files`, through the merged extractor."""
+    return shards.markdown_rows(files.get, sorted(files), symbols=["src/a.py#f", "lib/b.py#g"],
+                                blobs={p: hashlib.sha1(d).hexdigest() for p, d in files.items()})
+
+
+def _md_write(shards, store, commit: str = "one", **kwargs) -> dict:
+    return shards.write_graph(_version_3(commit), store, tenant_id=TENANT, repo_id=REPO_ID,
+                              markdown=_markdown(shards), **kwargs)
+
+
+def test_the_manifest_gains_the_markdown_key_and_block(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store)
+    manifest = _manifest(store, "one")
+    assert shards.MARKDOWN_LAYERS == ("sections", "doc_edges", "doc_out", "overview")
+    assert set(manifest["markdown_shards"]) == {"sections", "doc_edges", "doc_out"}
+    block = manifest["markdown"]
+    assert set(block) >= {"available", "reason", "version", "counts", "truncated",
+                          "stability"}
+    assert block["available"] is True and block["reason"] is None
+    assert block["version"] == shards.MARKDOWN_VERSION
+    # The format stays 3, and nothing moved into the keys today's readers check.
+    assert manifest["format_version"] == 3
+    assert "sections" not in manifest["index_shards"]
+    assert set(manifest["document_shards"]) <= {"document"}
+
+
+def test_each_new_layer_has_its_order(shards):
+    order = shards._ORDER
+    a = {"id": "d.md#a", "path": "d.md", "lines": [9, 9]}
+    b = {"id": "c.md#b", "path": "c.md", "lines": [20, 30]}
+    c = {"id": "d.md#c", "path": "d.md", "lines": [2, 4]}
+    assert sorted([a, b, c], key=order["sections"]) == [b, c, a]
+    e1 = {"to": "x.py", "from": "b.md#", "line": 3}
+    e2 = {"to": "x.py", "from": "a.md#", "line": 9}
+    e3 = {"to": "w.py", "from": "c.md#", "line": 1}
+    assert sorted([e1, e2, e3], key=order["doc_edges"]) == [e3, e2, e1]
+    assert sorted([e1, e2, e3], key=order["doc_out"]) == [e2, e1, e3]
+
+
+def test_the_checker_accepts_a_valid_markdown_table(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store)
+    manifest = _manifest(store, "one")
+    blobs = {entry["blob"].split(":", 1)[1]
+             for layer in manifest["markdown_shards"].values() for entry in layer.values()}
+    assert blobs and blobs <= shards.referenced_blobs(manifest)
+    # The overview lane's layer is known already, so an image of this lane
+    # reads (and sweeps) the manifests the next lane writes.
+    manifest["markdown_shards"]["overview"] = {}
+    shards.referenced_blobs(manifest)
+
+
+@pytest.mark.parametrize("mutate, message", [
+    (lambda m: m.__setitem__("markdown_shards", []), "markdown_shards is not an object"),
+    (lambda m: m["markdown_shards"].__setitem__("prose", {}), "unknown markdown layer"),
+    (lambda m: m["markdown_shards"].__setitem__("sections", []), "unknown markdown layer"),
+    (lambda m: m["markdown_shards"]["sections"].__setitem__("docs", {"blob": "md5:00"}),
+     "no sha256 blob"),
+    (lambda m: m["markdown_shards"]["sections"].__setitem__("docs", "sha256:" + "0" * 64),
+     "no sha256 blob"),
+])
+def test_the_checker_refuses_each_malformed_markdown_table(shards, tmp_path, mutate, message):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store)
+    manifest = _manifest(store, "one")
+    mutate(manifest)
+    with pytest.raises(ValueError, match=message):
+        shards.referenced_blobs(manifest)
+
+
+def test_the_document_checker_still_refuses_markdown_under_document_shards(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store)
+    manifest = _manifest(store, "one")
+    manifest["document_shards"]["sections"] = manifest["markdown_shards"]["sections"]
+    with pytest.raises(ValueError, match="unknown document layer"):
+        shards.referenced_blobs(manifest)
+
+
+def test_the_sweep_keeps_every_markdown_blob(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store)
+    swept = shards.sweep(store, tenant_id=TENANT, repo_id=REPO_ID, grace=timedelta(0))
+    assert swept["deleted"] == 0, swept
+    assert shards.read_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                                commit_sha=_sha("one"), layer="sections")
+
+
+def test_swarm_apis_readers_accept_the_manifest_with_its_markdown_layer(shards, tmp_path):
+    from types import SimpleNamespace
+
+    from swarm_api import repograph, territory
+
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store)
+    raw = store.get(shards_manifest_key("one"))
+    repograph.parse_manifest(raw, tenant_id=TENANT, repo_id=REPO_ID, commit_sha=_sha("one"))
+    territory._index_table(SimpleNamespace(manifest=json.loads(raw)))
+
+
+def test_read_markdown_answers_nothing_when_the_layer_is_absent(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store)
+    manifest = _manifest(store, "one")
+
+    def read() -> list[dict]:
+        return shards.read_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                                    commit_sha=_sha("one"), layer="sections")
+
+    def put(changed: dict) -> None:
+        store.put(shards_manifest_key("one"), shards.canonical(changed) + b"\n",
+                  no_clobber=False)
+
+    assert read()
+    with pytest.raises(ValueError, match="not a markdown layer"):
+        shards.read_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                             commit_sha=_sha("one"), layer="document")
+    # A version newer than this reader knows is the layer being absent.
+    put({**manifest, "markdown": {**manifest["markdown"],
+                                  "version": shards.MARKDOWN_VERSION + 1}})
+    assert read() == []
+    put({**manifest, "markdown": {**manifest["markdown"], "available": False}})
+    assert read() == []
+    # A manifest from before this layer.
+    put({k: v for k, v in manifest.items() if k not in ("markdown", "markdown_shards")})
+    assert read() == []
+    # A blob an older image's sweep deleted: unknown, never an error.
+    put(manifest)
+    entry = next(iter(manifest["markdown_shards"]["sections"].values()))
+    blob = tmp_path / shards.blob_key(TENANT, REPO_ID, entry["blob"].split(":", 1)[1])
+    blob.unlink()
+    assert read() == []
+
+
+def test_a_rewritten_markdown_blob_is_refused(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store)
+    manifest = _manifest(store, "one")
+    entry = next(iter(manifest["markdown_shards"]["sections"].values()))
+    blob = tmp_path / shards.blob_key(TENANT, REPO_ID, entry["blob"].split(":", 1)[1])
+    blob.write_bytes(b"other bytes")
+    with pytest.raises(ValueError, match="digest"):
+        shards.read_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,
+                             commit_sha=_sha("one"), layer="sections")
+
+
+def test_an_incremental_write_counts_the_markdown_shards_it_carried(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store, "one")
+    report = _md_write(shards, store, "two", base_commit=_sha("one"))
+    total = sum(len(keys) for keys in _manifest(store, "two")["markdown_shards"].values())
+    assert report["markdown_shards_carried"] == total > 0
+    assert report["markdown_shards_rewritten"] == 0
+    assert report["markdown"] == {"available": True, "reason": None}
+
+
+@pytest.mark.parametrize("markdown", ["none", "no-markdown-files"])
+def test_a_graph_without_markdown_is_todays_graph_plus_the_two_keys(shards, markdown):
+    """Byte-identical to the writer before this layer, except the two new keys,
+    so a snapshot written now stays readable by today's worker and services."""
+    files = {"src/a.py": MD_FILES["src/a.py"], "lib/b.py": MD_FILES["lib/b.py"]}
+    given = None if markdown == "none" else _markdown(shards, files)
+    _key, raw, blobs = shards.build(_version_3(), tenant_id=TENANT, repo_id=REPO_ID,
+                                    index=_index(), markdown=given)
+    manifest = json.loads(raw)
+    assert manifest["markdown_shards"] == {}
+    assert manifest["markdown"]["available"] is (given is not None)
+    today = {k: v for k, v in manifest.items() if k not in ("markdown", "markdown_shards")}
+    assert hashlib.sha256(shards.canonical(today) + b"\n").hexdigest() == TODAYS_MANIFEST_SHA256
+    assert hashlib.sha256("".join(sorted(blobs)).encode()).hexdigest() == \
+        TODAYS_BLOB_NAMES_SHA256
+    # Today's sweep and readers check exactly these four keys and ignore the rest.
+    stripped = shards.canonical(today) + b"\n"
+    assert shards.referenced_blobs(json.loads(stripped)) == shards.referenced_blobs(manifest)
