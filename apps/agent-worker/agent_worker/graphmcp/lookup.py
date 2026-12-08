@@ -1507,13 +1507,19 @@ def _doc_links(graph: Graph, args: argparse.Namespace, argv: list[str], write: E
 # a row that repeats one common word ranks under one that matches several.
 #
 # The constants were judged on the development set beside the lookup tests
-# (`graph_lookup_doc_devset.jsonl`, 38 questions with no benchmark target
-# among them) and checked on 22 held-out questions written before the
-# judging, on a real index of this repository: first-three hits 14 of 38
-# (origin/main's BM25: 10) and 8 of 22 (origin/main: 8). The earlier constants,
-# a heading weight of 3, a mild `b` of 0.3 for the short fields, the full share
-# and two sections per document, scored 8 of 38 and 7 of 22 there: under
-# origin/main on both, so they were dropped. A lift for the document whose
+# (`graph_lookup_doc_devset.jsonl`, 38 questions; its rows that targeted a
+# benchmark section the overlap reviews named were replaced) and checked on 22
+# held-out questions written before the judging, on a real index of this
+# repository. Before the last replacement: first-three hits 14 of 38
+# (origin/main's BM25: 10) and 8 of 22 (origin/main: 8); the earlier
+# constants, a heading weight of 3, a mild `b` of 0.3 for the short fields, the
+# full share and two sections per document, scored 8 of 38 and 7 of 22, under
+# origin/main on both, so they were dropped. Re-judged on the set as it stands
+# (the held-out questions are not in the repository and were not re-run): 16
+# of 38 (origin/main: 14); no single change of a constant below scores more,
+# and the earlier constants together score 17 with the heading weight on the
+# leaf heading only, 15 with it on both heading fields, a one-question spread
+# that does not outweigh their held-out loss. A lift for the document whose
 # headings, taken together, match more of the question was measured and left
 # out: it put a document's every section above the right one.
 #
@@ -1525,18 +1531,22 @@ def _doc_links(graph: Graph, args: argparse.Namespace, argv: list[str], write: E
 #: Field weights of the section score (leaf, ancestors, lead, document): the
 #: lead weighs most, the three heading and path fields alike. A heading weight
 #: of 3 put a short heading that repeats one word of the question first:
-#: first-three hits 10 of 38 on the development set, none gained held out.
+#: first-three hits 10 of 38 on the development set's first version, none
+#: gained held out; 16 of 38, as now, on the set as it stands.
 DOC_FIELD_WEIGHT = (1.0, 1.0, 1.5, 1.0)
 #: Length normalisation per field: BM25's usual 0.75 for every field. A mild
-#: 0.3 for the headings and the path scored 11 of 38, none gained held out.
+#: 0.3 for the headings and the path scored 11 of 38 (16 on the set as it
+#: stands, as now), none gained held out.
 DOC_FIELD_B = (0.75, 0.75, 0.75, 0.75)
 #: The power of the matched share of the question's idf a score is scaled by:
 #: 0.5 (its square root). The full share (1.0) scored 11 of 38 on the
 #: development set; none (0.0) scored the same there and no better held out.
+#: On the set as it stands both score 15 of 38, against 16.
 DOC_COVERAGE = 0.5
 #: Sections of one document among the first `DOC_DIVERSE_ROWS` rows (3: with 2
 #: the development set scored 12 of 38, its right sections pushed down by the
-#: cap); after those rows every remaining section follows in score order.
+#: cap; on the set as it stands 2 scores 15 and 4 scores 16, against 16); after
+#: those rows every remaining section follows in score order.
 DOC_FIRST_PER_DOCUMENT = 3
 DOC_DIVERSE_ROWS = 10
 

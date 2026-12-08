@@ -14,10 +14,12 @@ it needs are ones the writer never produces.
 `graph_lookup_doc_devset.jsonl` beside this file is the development set the
 ranking was judged on (a question an engineer would ask, the section judged to
 answer it). Its first version shared nine target sections with the benchmark's
-questions; those rows were replaced, and `BENCHMARK_TARGETS` below keeps the
-nine (path, heading line) pairs so that none comes back. The list is stored
-here, never read from the benchmark, and holds only the targets the overlap
-review named: it guards against those, not against every benchmark target. The
+questions, and a later review named a tenth (docs/notifications.md:32); those
+rows were replaced, and `BENCHMARK_TARGETS` below keeps the ten (path, heading
+line) pairs so that none comes back. The list is stored here, never read from
+the benchmark, and holds only the targets the overlap reviews named: it guards
+against those, not against every benchmark target, so it does not show that no
+other overlap remains. The
 set's first-three hits on a real index of this repository are reported in the
 change, not asserted here (an index of the whole repository is not a unit
 test's fixture). It is held well-formed below.
@@ -41,7 +43,7 @@ from agent_worker.graphmcp.snapshot import Snapshot, tokenize
 
 DEVSET = Path(__file__).with_name("graph_lookup_doc_devset.jsonl")
 #: Benchmark target sections (path, heading line) the development set once
-#: shared, as the overlap review named them; no development row may target one.
+#: shared, as the overlap reviews named them; no development row may target one.
 BENCHMARK_TARGETS = frozenset({
     ("docs/concurrency.md", 113),
     ("docs/quota-management.md", 99),
@@ -52,6 +54,7 @@ BENCHMARK_TARGETS = frozenset({
     ("docs/clone-bundles.md", 16),
     ("docs/runbooks/quota-throttled-tenant.md", 37),
     ("docs/runbooks/quota-throttled-tenant.md", 139),
+    ("docs/notifications.md", 32),
 })
 
 SHOP = "src/shop/cart.py"

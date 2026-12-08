@@ -1393,25 +1393,31 @@ later rows and pages, so every match is still reachable.
 
 The constants were judged on a development set of 38 questions over this
 repository's docs (`tests/unit/worker/graph_lookup_doc_devset.jsonl`). Its
-first version shared nine target sections with the benchmark's questions.
-Those rows were replaced, and the lookup tests keep the nine targets as a
-stored list that no development row may use. The list holds only the targets
-that review named, so it is a guard against those nine, not a proof that no
-other benchmark target is in the set. The result was then checked on 22
-held-out questions written before the judging and kept out of the
-repository. On a real index of this repository (the tree without
-`benchmarks/document-layer`), first-three hits are:
+first version shared nine target sections with the benchmark's questions, and
+a later review named a tenth. Those rows were replaced, and the lookup tests
+keep the ten targets as a stored list that no development row may use. The
+list holds only the targets those reviews named, so it is a guard against
+those ten, not a proof that no other benchmark target is in the set. The
+result was checked on 22 held-out questions written before the judging and
+kept out of the repository. On a real index of this repository (the tree
+without `benchmarks/document-layer`), first-three hits are:
 
-| ranking | development set (38) | held out (22) |
-|---|---|---|
-| origin/main's BM25 over heading path and lead | 10 | 8 |
-| this ranking's first constants (heading weight 3, `b` 0.3 for the short fields, the full idf share, two sections per document) | 8 | 7 |
-| this ranking as it ships | 14 | 8 |
+| ranking | development set (38), before the tenth row was replaced | held out (22) | development set (38) as it stands |
+|---|---|---|---|
+| origin/main's BM25 over heading path and lead | 10 | 8 | 14 |
+| this ranking's first constants (heading weight 3, `b` 0.3 for the short fields, the full idf share, two sections per document) | 8 | 7 | 17 with the heading weight on the leaf heading, 15 on both heading fields |
+| this ranking as it ships | 14 | 8 | 16 |
 
-The first constants were under origin/main on both sets, so they were
-dropped. A wide range of settings scores 14 and 8; none of the settings best
-on the development set scored more than 8 held out, so the held-out result is
-"no worse than origin/main", not a gain.
+The first constants were under origin/main on both sets at first, so they
+were dropped. A wide range of settings scored 14 and 8; none of the settings
+best on the development set scored more than 8 held out, so the held-out
+result is "no worse than origin/main", not a gain. After the tenth row was
+replaced the constants were judged again on the development set (the held-out
+questions were not re-run): no single change of one constant scores above 16
+(heading weight 3, every weight 1, a lead weight of 2, `b` 0.3 and four
+sections per document score 16; the full share, no share and two sections per
+document 15). The first constants together score one question more under one
+reading, which does not outweigh their held-out loss, so the constants stay.
 A document-level lift, from the headings of the whole document, was tried and
 left out: it put a document's every section above the right one. The
 remaining misses mostly ask in words that only a section's body holds, and

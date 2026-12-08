@@ -1,6 +1,6 @@
 {"q": "why did merge step pages need more detail than one stalled-on-CI line", "path": "docs/waiting.md", "heading": "Why it exists", "line": 8}
 {"q": "why is the window before an unreached execution is reclaimed 480 seconds not 300", "path": "docs/concurrency.md", "heading": "7. Timeouts that keep accounting honest", "line": 242}
-{"q": "why can't a stale needs-you item linger after the thing it asked about is resolved", "path": "docs/notifications.md", "heading": "Why derived, not stored", "line": 32}
+{"q": "how many rows does a judgement ledger keep per attempt and where is it written", "path": "docs/jev-data-flow.md", "heading": "What each audit line records", "line": 164}
 {"q": "what stops two scheduler ticks from firing the same scheduled run twice", "path": "docs/schedules.md", "heading": "2.2 Exactly once per slot", "line": 555}
 {"q": "what upper bound can the self-adjusting concurrency target never exceed", "path": "docs/quota-management.md", "heading": "The invariant that must never break", "line": 201}
 {"q": "which files count as a lane's territory for locking", "path": "docs/lane-queue.md", "heading": "4.1 Where the territory comes from", "line": 211}
