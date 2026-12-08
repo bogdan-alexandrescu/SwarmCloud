@@ -121,7 +121,7 @@ from agent_worker.contextpack.retrieve import DOC_MIN_CONFIDENCE
 from agent_worker.graphmcp import shim, tools
 from agent_worker.graphmcp.freshness import Freshness
 from agent_worker.graphmcp.server import GraphServer
-from agent_worker.graphmcp.snapshot import (BM25_B, BM25_K1, WHOLE, Snapshot, SnapshotError,
+from agent_worker.graphmcp.snapshot import (BM25_K1, WHOLE, Snapshot, SnapshotError,
                                             load_freshness_record, module_of, path_of,
                                             tokenize)
 
@@ -1407,13 +1407,14 @@ def _doc_links(graph: Graph, args: argparse.Namespace, argv: list[str], write: E
 #
 # A heading is a handful of words, so the length normalisation of each short
 # field is mild (`DOC_FIELD_B`); without it a two-word heading that repeats one
-# word of the question outranks a longer one that names the behaviour. Two
-# further terms come from the same rows: a section's score is scaled by the
-# share of the question's weight (idf) it matches across its fields, so a row
-# that repeats one common word ranks under one that matches several; and a
-# document whose headings, taken together, match more of the question lifts its
-# sections a little (`DOC_TOPIC_WEIGHT`), so the document that is about the
-# question is preferred to one that only uses a word of it.
+# word of the question outranks a longer one that names the behaviour (the
+# lead keeps BM25's usual `b`). A section's score is then scaled by the share
+# of the question's weight (idf) it matches across its fields, so a row that
+# repeats one common word ranks under one that matches several. A lift for
+# the document whose headings, taken together, match more of the question was
+# measured and left out: on the development set beside the lookup tests it
+# put a document's every section above the right one (first-three hits 15 to
+# 11).
 #
 # The first rows are diverse: at most `DOC_FIRST_PER_DOCUMENT` sections of one
 # document among the first `DOC_DIVERSE_ROWS`; the document's other sections
