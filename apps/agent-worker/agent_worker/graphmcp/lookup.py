@@ -180,9 +180,12 @@ HEADING_WITHHELD = "(credential-shaped text withheld)"
 #: are unknown").
 DOCS_UNKNOWN = ("UNKNOWN: no section names `{target}` at `{sha}`; a doc may describe it in "
                 "words this index does not match (try doc-search)")
-#: docs-for's one line when edges under the pack's shown confidence were kept out.
-WEAK_HIDDEN = ("not shown: {count} weaker mention{s} (confidence under {bar}, a guess from "
-               "a bare word)")
+#: docs-for's one line when edges under the pack's shown confidence were kept out,
+#: counted per evidence kind (`{kinds}`: "3 code-path-suffix, 1 code-name"): a
+#: hidden edge may be a path suffix or a qualified name as well as a bare word.
+WEAK_HIDDEN = "not shown: {count} weaker mention{s} under confidence {bar}: {kinds}"
+#: Symbol kinds whose members (`path#Owner.member`) a docs-for answer counts.
+MEMBER_KINDS = ("class",)
 NO_SECTION = "unknown: no section of `{path}` matches {what!r} in the index"
 NO_PAGE = ("unknown: no overview page is named {label!r}; `" + COMMAND
            + " overview --all` lists them")
@@ -921,9 +924,9 @@ def _ambiguous_note(rows: list[dict]) -> list[str]:
 
 # docs-for --------------------------------------------------------------------------
 
-def _symbol_target(graph: Graph, text: str, write: Emit, note: Emit) -> str | None:
-    """`text` as a symbol id through `def`; None when no symbol is named so.
-    Several print their candidates and raise `_Ambiguous`."""
+def _symbol_target(graph: Graph, text: str, write: Emit, note: Emit) -> tuple[str, str] | None:
+    """(`text` as a symbol id, its kind) through `def`; None when no symbol is
+    named so. Several print their candidates and raise `_Ambiguous`."""
     answer = graph.ask({"op": "def", "target": text})
     rows = [row for row in answer.get("rows") or [] if isinstance(row, dict) and row.get("path")]
     if answer.get("ambiguous"):
@@ -935,7 +938,17 @@ def _symbol_target(graph: Graph, text: str, write: Emit, note: Emit) -> str | No
         raise _Ambiguous
     if len(rows) != 1:
         return None
-    return f"{rows[0]['path']}#{rows[0].get('name')}"
+    return f"{rows[0]['path']}#{rows[0].get('name')}", str(rows[0].get("kind") or "")
+
+
+def _symbol_kind(graph: Graph, ident: str) -> str:
+    """The kind `def` gives the symbol id `ident`; "" when it names none."""
+    try:
+        answer = graph.ask({"op": "def", "target": ident})
+    except Unavailable:
+        return ""
+    rows = [row for row in answer.get("rows") or [] if isinstance(row, dict)]
+    return str(rows[0].get("kind") or "") if len(rows) == 1 else ""
 
 
 class _Ambiguous(Exception):
@@ -950,19 +963,29 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
     if not target:
         edges, _ = _all_rows(graph, "doc_edges", keys)
     else:
+        kind = ""
         if "#" in target or "/" in target or _is_doc(target) or (
                 graph.workdir is not None and (graph.workdir / target).exists()):
             wanted = _relative(target) if "#" not in target else target
+            if "#" in target and not _is_doc(target):
+                kind = _symbol_kind(graph, target)
         else:
             try:
-                wanted = _symbol_target(graph, target, write, note) or _relative(target)
+                found = _symbol_target(graph, target, write, note)
             except _Ambiguous:
                 return EXIT_AMBIGUOUS
+            wanted, kind = found or (_relative(target), "")
         shown = _escaped(wanted)
+        # A file's answer counts every symbol of it; a class's counts its
+        # members (`path#Class.member`), each row naming the member it links
+        # to; a function's or a method's counts only itself.
+        if "#" not in wanted:
+            within: tuple[str, ...] = (wanted + "#", shown + "#")
+        else:
+            within = (wanted + ".", shown + ".") if kind in MEMBER_KINDS else ()
         _head, rows, _ = _index(graph, "doc_edges", path=path_of(wanted) or wanted)
         edges = [e for e in rows if str(e.get("to")) in (wanted, shown)
-                 or ("#" not in wanted and str(e.get("to")).startswith((wanted + "#",
-                                                                       shown + "#")))]
+                 or (within and str(e.get("to")).startswith(within))]
     # Shown as the context pack shows them: a kind under its bar is kept out
     # by a confidence under DOC_MIN_CONFIDENCE (document-layer.md, "How it
     # will be measured"), so a bare word guessed at a symbol of the file is
@@ -1007,8 +1030,19 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
     top = [header(block), _frame(block, "this repository's documents")]
     empty = DOCS_UNKNOWN.format(target=target or "anything", sha=_sha(block))
     notes = [WEAK_HIDDEN.format(count=len(weak), s="" if len(weak) == 1 else "s",
-                                bar=DOC_MIN_CONFIDENCE)] if weak else []
+                                bar=DOC_MIN_CONFIDENCE, kinds=_per_evidence(weak))] if weak else []
     return _doc_page(write, note, top, rows_out, argv, args.offset, args.limit, notes, empty)
+
+
+def _per_evidence(edges: list[dict]) -> str:
+    """"3 code-path-suffix, 1 code-name": the edges counted per evidence kind,
+    most first."""
+    counts: dict[str, int] = {}
+    for edge in edges:
+        kind = str(edge.get("evidence") or "unknown")
+        counts[kind] = counts.get(kind, 0) + 1
+    return ", ".join(f"{n} {kind}" for kind, n in sorted(counts.items(),
+                                                          key=lambda p: (-p[1], p[0])))
 
 
 # section ---------------------------------------------------------------------------
@@ -1352,6 +1386,103 @@ def _doc_links(graph: Graph, args: argparse.Namespace, argv: list[str], write: E
 
 
 # doc-search ------------------------------------------------------------------------
+#
+# A section is ranked by BM25F over what its row already stores (no body text
+# is indexed; document-layer.md, "What a document node is"), with four fields
+# weighted by how much each says about the section itself:
+#
+#   leaf        the section's own heading: what it is about
+#   ancestors   the headings above it, the document's title among them: the
+#               context it sits in
+#   lead        the first 200 characters of its body: the words it opens with
+#   document    the document's path and title, shared by all of its sections
+#
+# A heading is a handful of words, so the length normalisation of each short
+# field is mild (`DOC_FIELD_B`); without it a two-word heading that repeats one
+# word of the question outranks a longer one that names the behaviour. Two
+# further terms come from the same rows: a section's score is scaled by the
+# share of the question's weight (idf) it matches across its fields, so a row
+# that repeats one common word ranks under one that matches several; and a
+# document whose headings, taken together, match more of the question lifts its
+# sections a little (`DOC_TOPIC_WEIGHT`), so the document that is about the
+# question is preferred to one that only uses a word of it.
+#
+# The first rows are diverse: at most `DOC_FIRST_PER_DOCUMENT` sections of one
+# document among the first `DOC_DIVERSE_ROWS`; the document's other sections
+# follow in score order on the later rows, so all of them stay reachable by
+# paging.
+
+#: Field weights of the section score (leaf, ancestors, lead, document).
+DOC_FIELD_WEIGHT = (3.0, 1.0, 1.5, 1.0)
+#: Length normalisation per field: mild for headings and the path (a few words
+#: each), BM25's usual for the lead.
+DOC_FIELD_B = (0.3, 0.3, 0.75, 0.3)
+#: The power of the matched share of the question's idf a score is scaled by.
+DOC_COVERAGE = 1.0
+#: Sections of one document among the first `DOC_DIVERSE_ROWS` rows; after
+#: those rows every remaining section follows in score order.
+DOC_FIRST_PER_DOCUMENT = 2
+DOC_DIVERSE_ROWS = 10
+
+
+def _doc_fields(row: Mapping[str, Any], title: str) -> tuple[list[str], ...]:
+    heading = row.get("heading")
+    parts = [str(p) for p in heading if isinstance(p, str)] if isinstance(heading, list) else []
+    leaf = tokenize(parts[-1]) if parts else []
+    above = tokenize(" ".join(parts[:-1]))
+    lead = tokenize(str(row.get("lead") or ""))
+    document = tokenize(" ".join([str(row.get("path") or "").replace("/", " "), title]))
+    return leaf, above, lead, document
+
+
+def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
+    """(score, section) for every section any query term matches, in the order
+    doc-search prints them."""
+    wanted = sorted(set(tokenize(words)))
+    titles: dict[str, str] = {}
+    for row in sorted(sections, key=lambda r: _span(r)[0]):
+        heading = row.get("heading")
+        if isinstance(heading, list) and heading and isinstance(heading[0], str):
+            titles.setdefault(str(row.get("path")), heading[0])
+    fields = [_doc_fields(row, titles.get(str(row.get("path")), "")) for row in sections]
+    count = max(len(sections), 1)
+    average = [max(sum(len(f[i]) for f in fields) / count, 1.0) for i in range(4)]
+    frequency: dict[str, int] = {}
+    for found in fields:
+        present = set(found[0]) | set(found[1]) | set(found[2]) | set(found[3])
+        for term in present.intersection(wanted):
+            frequency[term] = frequency.get(term, 0) + 1
+    idf = {term: math.log(1.0 + (count - df + 0.5) / (df + 0.5))
+           for term, df in frequency.items()}
+    total = sum(idf.values()) or 1.0
+    scored: list[tuple[float, dict]] = []
+    for row, found in zip(sections, fields):
+        score = 0.0
+        matched = 0.0
+        for term in idf:
+            weighted = sum(DOC_FIELD_WEIGHT[i] * found[i].count(term)
+                           / (1.0 - DOC_FIELD_B[i] + DOC_FIELD_B[i] * len(found[i]) / average[i])
+                           for i in range(4) if found[i])
+            if not weighted:
+                continue
+            matched += idf[term]
+            score += idf[term] * weighted * (BM25_K1 + 1.0) / (weighted + BM25_K1)
+        if score > 0:
+            score *= (matched / total) ** DOC_COVERAGE
+            scored.append((round(score, 3), row))
+    scored.sort(key=lambda pair: (-pair[0], str(pair[1].get("path")), _span(pair[1])[0]))
+    first: list[tuple[float, dict]] = []
+    later: list[tuple[float, dict]] = []
+    taken: dict[str, int] = {}
+    for pair in scored:
+        path = str(pair[1].get("path"))
+        if len(first) < DOC_DIVERSE_ROWS and taken.get(path, 0) < DOC_FIRST_PER_DOCUMENT:
+            taken[path] = taken.get(path, 0) + 1
+            first.append(pair)
+        else:
+            later.append(pair)
+    return first + later
+
 
 def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: Emit,
                 note: Emit) -> int:
@@ -1361,27 +1492,7 @@ def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: 
         raise Usage("doc-search takes words the index's tokenizer keeps (not only stopwords)")
     block, keys = _layer(graph, "sections")
     sections, _ = _all_rows(graph, "sections", keys, SEARCH_FIELDS)
-    terms = [tokenize(" ".join([_title(r), str(r.get("lead") or "")])) for r in sections]
-    count = max(len(sections), 1)
-    average = (sum(len(t) for t in terms) / count) or 1.0
-    frequency: dict[str, int] = {}
-    for found in terms:
-        for term in set(found) & wanted:
-            frequency[term] = frequency.get(term, 0) + 1
-    scored: list[tuple[float, dict]] = []
-    for row, found in zip(sections, terms):
-        score = 0.0
-        for term in wanted:
-            tf = found.count(term)
-            if not tf:
-                continue
-            df = frequency[term]
-            idf = math.log(1.0 + (count - df + 0.5) / (df + 0.5))
-            score += idf * tf * (BM25_K1 + 1.0) / (
-                tf + BM25_K1 * (1.0 - BM25_B + BM25_B * len(found) / average))
-        if score > 0:
-            scored.append((round(score, 3), row))
-    scored.sort(key=lambda pair: (-pair[0], str(pair[1].get("path")), _span(pair[1])[0]))
+    scored = _doc_rank(sections, words)
     rows = []
     for score, row in scored:
         first, last = _span(row)
@@ -1426,7 +1537,17 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
             raise Usage("overview takes a page name or --all, not both")
         files = {str(r.get("id")): r.get("files") for r in communities}
         shared = _shared(names)
-        rows = [(f"{COMMAND} overview {ident if name in shared else shlex.quote(visible(name))}",
+
+        def command(ident: str, name: str) -> str:
+            # The name is repository text (a directory or a file path) and is
+            # redacted as every printed line is: a credential-shaped one is
+            # never printed, and its row opens the page by its id instead.
+            named = f"{COMMAND} overview {shlex.quote(visible(name))}"
+            if name in shared or _withheld([named]):
+                return f"{COMMAND} overview {ident}"
+            return named
+
+        rows = [(command(ident, name),
                  f"{ident}  {len(files.get(ident) or [])} files"
                  + ("" if ident in keys else "  no page")
                  + (f"  named {shlex.quote(visible(name))} as {shared[name] - 1} other"
@@ -1444,18 +1565,19 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
         if not matches and label in keys and label != WHOLE:
             matches = [label]
         if len(matches) > 1:
-            # Two communities the map names alike (a directory and its
-            # namesake's next directory): each is opened by its id.
-            for line in top:
-                write(line + "\n")
-            note(visible(f"ambiguous: {len(matches)} communities are named {label!r}; open "
-                         "one by its id") + "\n")
+            # Two communities the map names alike: only namesakes with no
+            # file of their own keep a shared label (`community_names`), rows
+            # the writer does not produce. Each is opened by its id, listed
+            # through the page helper: capped, with the `cut` trailer.
             files = {str(r.get("id")): r.get("files") for r in communities}
-            for line in _rows_shown([(f"{COMMAND} overview {ident}",
-                                      f"{ident}  {len(files.get(ident) or [])} files")
-                                     for ident in matches]):
-                write(line + "\n")
-            return EXIT_AMBIGUOUS
+            ambiguous = [f"ambiguous: {len(matches)} communities are named {_safe(label)!r}; "
+                         "open one by its id"]
+            listed = _rows_shown([(f"{COMMAND} overview {ident}",
+                                   f"{ident}  {len(files.get(ident) or [])} files")
+                                  for ident in matches])
+            code = _doc_page(write, note, top, listed, argv, args.offset, args.limit,
+                             ambiguous, "")
+            return EXIT_AMBIGUOUS if code == EXIT_OK else code
         if len(matches) != 1:
             for line in top:
                 write(line + "\n")
@@ -1473,7 +1595,10 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
 
 def _shared(names: Mapping[str, str]) -> dict[str, int]:
     """name -> how many communities go by it, for each name more than one
-    does (`community_names` tells namesakes apart by label, not across)."""
+    does. `community_names` gives every community with a file of its own a
+    tracked path no other holds (its label, its deepest majority directory or
+    one of its files); only namesakes with no file of their own keep a shared
+    label, and those are listed here."""
     counts: dict[str, int] = {}
     for name in names.values():
         counts[name] = counts.get(name, 0) + 1

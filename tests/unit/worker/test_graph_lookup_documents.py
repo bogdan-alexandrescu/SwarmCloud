@@ -734,9 +734,14 @@ def test_docs_for_keeps_a_weak_guess_out_and_counts_it(staged, built):
     assert not any(r.startswith(f"{WORDS}:7-") for r in rows), rows
     assert all("(code-name " not in r for r in rows), rows
     hidden = [n for n in notes if n.startswith("not shown: ")]
+    # Counted per evidence kind, read back from the stored edges.
+    kinds: dict[str, int] = {}
+    for edge in weak:
+        kinds[edge["evidence"]] = kinds.get(edge["evidence"], 0) + 1
+    per_kind = ", ".join(f"{n} {k}" for k, n in sorted(kinds.items(), key=lambda p: (-p[1], p[0])))
     assert hidden == [f"not shown: {len(weak)} weaker mention{'' if len(weak) == 1 else 's'} "
-                      f"(confidence under {retrieve.DOC_MIN_CONFIDENCE}, a guess from a "
-                      "bare word)"]
+                      f"under confidence {retrieve.DOC_MIN_CONFIDENCE}: {per_kind}"]
+    assert "bare word" not in hidden[0]
     assert notes[-1].startswith("cut ")
 
 
