@@ -289,6 +289,63 @@ Short, because each is already argued above, and each has been shipped wrong som
 4. **Never render `$0.00` for an agent with no usage data**, and never build the cost column on `GET /v1/tasks/{id}/artifacts` either — that endpoint reads a subcollection nothing writes (`store.py:501-522`) and returns `[]` for every agent forever. The real artifact list is `task.result_summary.artifacts`. §2.4(a).
 5. **Never let a client-side filter, sort or grouping look server-side.** Owner filter, standalone toggle, column sort and workflow grouping all operate on the loaded page only, and each says so in its own control. §2.1, §2.4(c)(d)(e).
 
+#### 2.7 What lives in the URL (issue 522)
+
+A reload, Back/Forward or a pasted link reopens what the reader was looking at: the list, the open agent and its pane, and the state inside that pane. Everything below is read and written through the route-param helper (`src/routeParams.ts`, `src/routeParam.tsx`); the Agents route (`work/running`) is one registry entry, so the same keys are read on the list (`/agents/<tab>`) and on an open agent's address (`/agents/<tab>/<id>/<pane>`), and every route write — the list following the open agent's group (`onGroup`), a list change (`onList`) — keeps them.
+
+**The history rule.** A change that moves the reader to another thing — a tab, a sub-tab, an opened item — **pushes** a history entry, so Back undoes it. A change made while looking at the same thing — typing, a filter, a sort, paging, a scroll position — **replaces** the current entry, so Back does not step through every keystroke and every filter the reader tried.
+
+**Keys shared by several panes are spelled `<prefix>.<name>`** (`SHARED_PREFIXES`): `agent.` for the Logs pane, `diff.` for the diff viewer, `ckpt.` for the checkpoint browser. The prefix keeps two screens' `q` or `view` from colliding on one address, and lets the diff viewer read the same keys on every page that draws it.
+
+**The list (`/agents/live|waiting|recent`).** The path and its address keys were already route state; the tab change now pushes.
+
+| Key | What it holds | History | Why |
+|---|---|---|---|
+| path tab `/agents/<tab>` | Live, Waiting or Recent; the tabs are `<a href="/agents/<tab>">` | push | a tab is another list |
+| `state` | Recent's state filter; an unknown value opens Recent with one notice `Ignored state=<x>` and the bar rewritten without it | replace | a filter |
+| `group=wf`, `first=failed`, `browser=unused` | the list's toggles | replace | filters |
+| `profile` | runner profile filter, by name | replace | a filter |
+| `q` | the search box | replace | typing |
+| `owner` | owner filter | replace | a filter |
+| `sort` | `started-desc`, `started-asc` or `spent` (absent: the default order) | replace | a sort |
+| `only=browsers` | the All \| Browsers switch | replace | a filter |
+| `needs` | the Needs-you strip's picked kind; an unknown kind picks none | replace | a filter |
+
+A row's opener and a Live wall tile are `<a href="/agents/<tab>/<id>?<the list's keys>">`, so cmd-click, a middle click and Copy link work; a plain left click is still the app's (push). Opening an agent carries the list's keys; changing the agent or the pane drops the pane's own keys.
+
+**The inspector (`/agents/<tab>/<id>/<pane>`).** Pane tabs are links to the pane's address with the list's keys (never the pane's own); a plain click pushes.
+
+| Key | Pane | What it holds | History | Why |
+|---|---|---|---|---|
+| `agent.stream` | Logs | the stream shown | push | a sub-tab |
+| `agent.attempt` | Logs | the attempt shown, by its number as the reader sees it; a number the task does not have reads as the latest, with one notice | push | an opened item: a link opens one attempt's logs |
+| `agent.q` | Logs | search text | replace | typing |
+| `agent.from` | Logs | the from-start window | replace | paging |
+| `ckpt.open` | Checkpoints | the checkpoint whose browser is open, `<attempt id>/<checkpoint id>` | push | an opened item |
+| `ckpt.file` | Checkpoints | the file selected in it; Back closes the file | push | an opened item |
+| `diff.view` | Changes, and every page drawing the diff viewer | `unified` or `split`; the URL wins over the stored choice | replace | a display choice (docs/web-ui/diff-viewer.md) |
+| `diff.filter`, `diff.find` | as above | the file filter and the Find query | replace | typing |
+| path `/changes/<file>` | Changes | the file open; an unknown file shows one notice `File in this link not found.` and the bar is rewritten to `/changes` | push | an opened item |
+| `offset` | Changes | the patch window's byte offset | replace | paging |
+| path `/artifacts/<name>` | Artifacts | the artifact open; an unknown name shows one notice `Artifact in this link not found.` and the bar is rewritten to `/artifacts` | push | an opened item |
+| path `/artifacts/staged/<key>` | Artifacts | the viewer open on a staged (upstream) file | push | an opened item |
+| `mode` | Artifacts | `raw` (JSON) or `source` (Markdown); a mode that does not fit the file reads as its default | replace | a display choice |
+| `offset` | Artifacts | the large-file window offset | replace | paging |
+
+**The theater (`/agents/<tab>/<id>/browser`).** The route is the one writer of these keys; the theater reads them from the route and writes through it, and no other code writes the bar for them.
+
+| Key | What it holds | History | Why |
+|---|---|---|---|
+| `theater=1` | the theater is open; read on every render, not only on arrival, so a reload keeps it open and a route write (`onGroup`, `onList`) keeps it | push on open; Esc or close replaces and removes `theater`, `wf`, `side`, `replay` and `at` | opening is a view, so Back closes it (owner's call) |
+| `wf` | the workflow the theater was opened from; prev/next and the other-live chips follow that workflow's live steps (`workflowLiveAgents`) | push | it names what the theater walks |
+| `side` | the side tab: `handoff`, `timeline` or `logs` (absent: hand-off while one is asked for, else timeline) | push | a sub-tab |
+| `replay` | the replay segment, `<attempt>.<seq>`; an unknown segment reads as live | replace | a position in the same recording |
+| `at` | the replay position in seconds, written on seek, pause, a segment change and once per whole second | replace | a position, not a place to go back to |
+
+The position is `at`, not `t`: `t` is a reserved key (`RESERVED_KEYS` in `src/routeParams.ts`), the one-time token of a key or secrets link, which App reads off the bar once and which never reaches a route, storage or a log. The helper refuses to register, read or write a reserved key, and drops one from a query without echoing it, so a replay position spelled `t` could never be linked. The other-live agent chips are `<a href={theaterPath(id, wf)}>`.
+
+**Home (`/`).** The fragment names a section: `#home-needs`, `#home-work`, `#home-finished` or `#home-start`. App keeps it on `/` while the bar is on `/` (as it keeps the guide's heading), and only for a fragment that is not an old hash address: `#work/...` is still resolved as one. Home scrolls to the section once, after the reads that draw the page have answered, so cards filling in above it do not push it away. The jump links are `<a href="#<id>">`, and a click writes the fragment with `replaceState`: moving within the page is not a history entry.
+
 ### 3. The workflow board: what a row is called, what it opened, and where a step's details open
 
 **A row leads with the spec's `label`, and the `wf_` id is its second line.** An id is how a workflow is pasted, not how it is recognised: ten rows of `wf_5e5a…` cannot be told apart without opening them. The API serves no label on a workflow — the frozen `Workflow` has no metadata — but a submission's `label` is written into the workflow's metadata as `unit`, and every step agent carries that metadata, so the board reads it off the first joined step agent (`workflowLabel` in `src/stepviews.ts`). It is the agent's **masked** metadata, like everything else on an agent. With no step agent joined, or no `unit`, the row leads with the id alone, as it always did. The step inspector's head names the workflow the same way.
