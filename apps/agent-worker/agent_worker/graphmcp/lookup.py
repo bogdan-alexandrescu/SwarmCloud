@@ -966,12 +966,10 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
     if not target:
         edges, _ = _all_rows(graph, "doc_edges", keys)
     else:
-        kind = ""
+        kind: str | None = None
         if "#" in target or "/" in target or _is_doc(target) or (
                 graph.workdir is not None and (graph.workdir / target).exists()):
             wanted = _relative(target) if "#" not in target else target
-            if "#" in target and not _is_doc(target):
-                kind = _symbol_kind(graph, target)
         else:
             try:
                 found = _symbol_target(graph, target, write, note)
@@ -979,14 +977,21 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
                 return EXIT_AMBIGUOUS
             wanted, kind = found or (_relative(target), "")
         shown = _escaped(wanted)
+        _head, rows, _ = _index(graph, "doc_edges", path=path_of(wanted) or wanted)
         # A file's answer counts every symbol of it; a class's counts its
         # members (`path#Class.member`), each row naming the member it links
-        # to; a function's or a method's counts only itself.
+        # to; a function's or a method's counts only itself. The kind is asked
+        # of `def` only when an edge to such a dotted name is there to count.
         if "#" not in wanted:
             within: tuple[str, ...] = (wanted + "#", shown + "#")
         else:
-            within = (wanted + ".", shown + ".") if kind in MEMBER_KINDS else ()
-        _head, rows, _ = _index(graph, "doc_edges", path=path_of(wanted) or wanted)
+            within = (wanted + ".", shown + ".")
+            if not any(str(e.get("to")).startswith(within) for e in rows):
+                within = ()
+            elif kind is None and not _is_doc(wanted):
+                kind = _symbol_kind(graph, wanted)
+            if kind not in MEMBER_KINDS:
+                within = ()
         edges = [e for e in rows if str(e.get("to")) in (wanted, shown)
                  or (within and str(e.get("to")).startswith(within))]
     # Shown as the context pack shows them: a kind under its bar is kept out
