@@ -33,7 +33,7 @@ describe('the registry', () => {
     expect(routeKeys('admin/limits')).toEqual(['pool'])
     expect(routeKeys('automate/schedules')).toEqual(['schedule', 'tab', 'edit', 'scope', 'type', 'proposes'])
     expect(routeKeys('automate/approvals')).toEqual(['approval', 'kind', 'from', 'source', 'state', 'waits'])
-    expect(routeKeys('automate/pipeline')).toEqual(['source', 'state', 'waits'])
+    expect(routeKeys('automate/pipeline')).toEqual(['source', 'state', 'waits', 'stage'])
     expect(routeKeys('config/github')).toEqual(['view'])
     expect(routeKeys('capacity/pools')).toEqual(['pool'])
     expect(routeKeys('capacity/holders')).toEqual(['pool', 'tenant'])

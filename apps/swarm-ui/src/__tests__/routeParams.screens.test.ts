@@ -127,7 +127,9 @@ describe('Approvals and the Pipeline board', () => {
   })
   it.each<[string | null, unknown]>([
     [null, { source: null, state: null, waits: false }],
-    ['source=schedule&state=held&waits=person', { source: 'schedule', state: 'held', waits: true }],
+    ['source=schedule&state=waiting&waits=person', { source: 'schedule', state: 'waiting', waits: true }],
+    // A state the board does not know reads as absent (issue 524 row 11); the source is the server's to refuse.
+    ['source=schedule&state=held&waits=person', { source: 'schedule', state: null, waits: true }],
     ['source=&state=&waits=bot', { source: null, state: null, waits: false }],
   ])('filtersOf(%s)', (view, want) => {
     expect(filtersOf(view)).toEqual(want)

@@ -132,9 +132,9 @@ export const ROUTE_PARAMS = {
       waits: text('replace'),
     },
   },
-  // The Pipeline board's filters.
+  // The Pipeline board's filters, and the stage a phone shows (one at a time).
   'automate/pipeline': {
-    params: { source: text('replace'), state: text('replace', { sharesReservedName: true }), waits: text('replace') },
+    params: { source: text('replace'), state: text('replace', { sharesReservedName: true }), waits: text('replace'), stage: text('replace') },
   },
   // GitHub access' Choose repositories tab.
   'config/github': { params: { view: text('push') } },
