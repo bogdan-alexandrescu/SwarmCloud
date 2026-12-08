@@ -30,6 +30,10 @@ fixed it before the first run. The question set, gold answers, bars and
   line that answers or scores a question. After that, `METHOD.md` changed
   only by the appended, dated amendment on the tree (2026-12-08).
 * No language model answered or judged any question, in either arm.
+* **A second run was made on 2026-12-08, after product fixes merged.** It is
+  reported in [Second run](#second-run-2026-12-08) at the end of this file.
+  Everything before that section is the record of the first run and is
+  unchanged.
 
 **Outcome: three of the four bars the scorer applies are missed, and the
 overview bar is missed too. Under the design, the layer stays off.** The token
@@ -330,3 +334,378 @@ python3 benchmarks/document-layer/score.py score \
 gold commit with its whole ancestry under `$TMPDIR/doc-layer-bench/tree`
 (objects from the running clone when that is complete, else from its
 `origin`) and removes that directory at the end (`--keep` keeps it).
+
+## Second run, 2026-12-08
+
+* Product code: `main` at `47a9df4`. Since the first run, these changes have
+  merged:
+  * the shard writer splits an oversize markdown shard into `<key>#<n>` parts,
+    where it used to drop rows;
+  * the extractor links unique path suffixes, `PATH::NAME` members and
+    qualified-name tails, each under an evidence kind of its own;
+  * `swarm-lookup` shows only confident `docs-for` rows, matches numbered
+    headings, lists every community in `overview --all`, prints the map's
+    snapshot header once, and observes freshness once per lookup.
+* **Not merged yet:** the change that gives overview communities real path
+  names and tightens the map's budget. The two overview bars were expected to
+  read as before. They do (see below).
+* **Order of the commits.** `82503a4` adds the METHOD.md addendum "Second run"
+  alone. `e46b330` then makes the one harness change it describes. `44be13e`
+  holds the run's outputs. This section comes after all three.
+* **The harness change, and why it was needed.** `overview --all` now names a
+  community by its id when two communities share a page name, and puts the
+  name in a `named '<name>' as N other…` note on that row. The first run's
+  parser would have read the id as the page name. `run.py` now takes the name
+  from the note when a row has one. No row at the gold commit had such a note:
+  each of the 48 rows printed its own name. So in this run the change altered
+  no figure. Nothing else in the harness changed: the lookup arguments, the
+  paging, the pointer parsing and the scoring are the first run's.
+* Command:
+  `python3 benchmarks/document-layer/run.py --keep` (`--keep` only kept the
+  scratch directory, so the shard parts could be measured afterwards). It ran
+  once and took about 5 minutes. No language model answered or judged any
+  question.
+* The baseline arm's answers and score came out byte-identical to the first
+  run's (`answers-baseline.jsonl` and `score-baseline.txt` did not change).
+
+**Outcome: two of the four bars the scorer applies are now met (says and
+tokens). Explains and names are still missed, and so are both overview bars.
+The edge bar is still waiting for a person's verdicts. Under the design, the
+layer stays off.**
+
+### The bars, first run and second run
+
+| bar | threshold | first run | second run | verdict now |
+|---|---|---|---|---|
+| explains: a gold section in the first three lines | at least 16 of 20 | 5 of 20 | **12 of 20** | **MISSED** |
+| says: the gold lines with the right line numbers | at least 19 of 20 | 12 of 20 | **19 of 20** (line numbers right in all 19 printed answers; 0 mismatches) | MET |
+| names: pooled recall, with its precision | recall at least 0.8, at the edge precision | 0.600 (36 of 60 gold sections), precision 0.462 | **0.367 (22 of 60)**, precision **1.000** (0 false pointers) | **MISSED** |
+| tokens per correct answer, layer / grep-and-read baseline | at most 0.6 | 856.7 / 8,302.5 = 0.103 | 558.1 / 8,302.5 = **0.067** | MET |
+| overview: the map within 1,500 tokens, as printed | at most 1,500 | 1,764 (2 pages) | **1,731** (2 pages, 6,924 bytes) | **MISSED** |
+| overview: every community name a path that exists | all | 5 of 44 `--all` names, 3 of 20 map names are not paths | **6 of 48** `--all` names, **3 of 20** map names are not paths | **MISSED** |
+| undocumented, on its own | no bar | 0 of 6 | 0 of 6 (doc-search printed 3 rows for each) | no bar |
+| edge precision per evidence kind | 0.98 (`link`, `link-anchor`, `code-path`, `code-symbol-id`), 0.85 (others shown) | 300 edges sampled, not judged | **sample redrawn** (below), not judged | **neither met nor missed: needs a person's verdicts** |
+
+**A correction to the first run's names figures.** The first run's table above
+says "0.600 (60 of 100)", and its cause 1 and cause 2 count 40 and 34 missed
+gold sections. The scorer's own figures are different. The 20 `names`
+questions have **60** gold sections, not 100; 100 is the gold count of all 60
+design questions. The first run found 36 and missed 24. The recall, 0.600, was
+right. Every names count in this section comes from `score-layer.json`.
+
+#### Both arms, by kind (second run)
+
+| kind | layer correct | layer tokens | baseline correct | baseline tokens |
+|---|---|---|---|---|
+| explains | 12 / 20 | 5,872 | 3 / 20 | 204,196 |
+| says | 19 / 20 | 9,962 | 20 / 20 | 6,626 |
+| names | 3 / 20 (recall 0.367, precision 1.000) | 3,141 | 20 / 20 | 146,185 |
+| design kinds together | **34 / 60** | 18,975 | **43 / 60** | 357,007 |
+| undocumented | 0 / 6 | 1,784 | 0 / 6 | 34,960 |
+
+The token bar is met for the same reason as before, and should again be read
+together with the misses. The layer's correct answers are cheap, but it still
+answers fewer questions than grep and reading (34 against 43).
+
+### Build of the markdown layer (second run)
+
+| measure | first run | second run |
+|---|---|---|
+| extractor, whole tree (`--no-lsp`) | 45.3 s | 50.2 s |
+| writer | 37.4 s | 40.9 s |
+| markdown layer alone (`mine_markdown`) | 7.4 s | 8.2 s |
+| sections extracted / stored | 5,958 / 4,512 (1,446 cut) | 5,958 / **5,958** (none cut) |
+| edges extracted / stored in `doc_edges` | 28,817 / 28,649 (168 cut) | 30,654 / **30,654** (none cut) |
+| edges stored in `doc_out` | 19,095 (9,722 cut) | **30,654** (none cut) |
+| rows the reader counted as omitted | not recorded | 0 sections, 0 edges |
+| documents with sections in the index (283 Markdown files tracked) | 232 | **282** |
+| gold sections of the 60 design questions in the index | 68 of 100 | **100 of 100** |
+| markdown layer stored (gzip) / raw | 1,998,013 / 16,436,999 bytes, 481 blobs | 2,454,481 / 21,599,331 bytes, 495 blobs |
+| raw, per layer | `doc_edges` 7.9 MB, `doc_out` 5.0 MB, `sections` 3.3 MB, `overview` 0.3 MB | `doc_edges` 8.5 MB, `doc_out` 8.5 MB, `sections` 4.4 MB, `overview` 0.3 MB |
+| overview rows stored | 2,701 (`markdown:overview:budget` dropped 59) | 2,703 (`markdown:overview:budget` dropped 60) |
+| whole graph, raw / stored | 268,081,974 / 22,122,692 bytes | 273,244,306 / 22,579,160 bytes |
+
+**Shards split into parts.** No markdown row was cut. The 1 MiB cap
+(`MAX_MARKDOWN_SHARD_BYTES`, `repo_graph_shards.py:361`) now splits five keys
+into parts. These are raw sizes of each part's blob:
+
+* `sections/docs`: `docs` 271,547 · `docs#2` 1,032,469 · `docs#3` 466,335
+  bytes.
+* `sections/docs/design`: `docs/design` 1,032,036 · `docs/design#2` 329,961.
+* `doc_out/docs`: `docs` 497,738 · `#2` 999,722 · `#3` 1,001,984 · `#4`
+  109,326.
+* `doc_out/docs/design`: `docs/design` 1,027,513 · `#2` 1,018,542 · `#3`
+  838,843.
+* `doc_edges/apps/swarm-api/swarm_api`: the key 987,932 · `#2` 195,380.
+
+Every other key is one blob under the cap. The largest unsplit blobs are
+`doc_edges/docs/design` (820,008) and `doc_edges/docs` (719,231).
+
+**The whole-graph ceiling dropped nothing.** `MAX_COMMIT_BYTES`
+(`repo_graph_shards.py:274`, 256 MiB) is compared with the *stored* bytes,
+22,579,160. None of the drop steps at `repo_graph_shards.py:1411-1444` ran.
+The manifest's `truncated` names only:
+
+* `symbol_test_map`, which is the extractor's own derived-map budget
+  (`repo_index_extract.py:264`), not the ceiling;
+* the markdown block's `markdown:overview:budget`, the renderer's map budget
+  (60 rows).
+
+**Stored edges by evidence kind** (first run in brackets):
+
+| kind | edges |
+|---|---|
+| `code-path` | 8,149 (8,149) |
+| `code-name` | 6,304 (6,140) |
+| `code-basename` | 3,855 (3,851) |
+| `code-text` | 3,077 (3,077) |
+| `code-text-section` | 2,444 (2,444) |
+| `code-qualname` | 1,778 (1,778) |
+| **`code-path-suffix`** | **1,461 (new)** |
+| `code-symbol-id` | 1,213 (1,213) |
+| `link` | 933 (933) |
+| `link-anchor` | 576 (576) |
+| `bare-path` | 424 (424) |
+| **`code-path-symbol`** | **376 (new)** |
+| `code-relative` | 64 (64) |
+
+The extractor's other new kind, `code-qualname-tail`, made **no** edge at the
+gold commit.
+
+Confidences as stored:
+
+* `code-symbol-id` and most `code-path` (7,091): 0.95;
+* `code-text`: 0.9;
+* `code-relative`: 0.85;
+* `bare-path`, `code-text-section` and 1,058 `code-path`: 0.8;
+* `code-path-suffix`, `code-path-symbol` and `code-qualname`: 0.75;
+* `code-basename` and `code-name`: 0.5.
+
+### Lookup latency (no bar), beside the first run
+
+| subcommand | first run, median (2026-12-08 files) | second run, median | second run, max | calls |
+|---|---|---|---|---|
+| `doc-search` | 46.7 s | **3.17 s** | 3.75 s | 28 |
+| `docs-for` | 22.7 s | **1.46 s** | 3.03 s | 20 |
+| `section` | 15.0 s | **1.99 s** | 2.18 s | 20 |
+
+The run used four lookups at a time, as in the first run. The likely cause of
+the drop is that freshness is now observed once per lookup, not once per page.
+That was 24 of a `doc-search`'s 30 seconds in the first run's profile. The
+second run did not profile a lookup. `doc-search` still takes longer than the
+terse hooks' 2-second `HOOK_SECONDS`.
+
+### Every question still missed, by cause
+
+Each miss was read from [`diagnosis.json`](diagnosis.json) and
+[`lookups.jsonl`](lookups.jsonl). For the `names` misses, the edge rows from
+each missed gold section were also read back from the kept snapshot through
+the worker reader (`lookup._all_rows` over `doc_edges`). That read was only
+for diagnosis: no answer or score depends on it.
+
+#### Cause A (new; the largest): docs-for hides the extractor's new links under its confidence gate
+
+`_docs_for` (`apps/agent-worker/agent_worker/graphmcp/lookup.py:970-971`) keeps
+only edges at `DOC_MIN_CONFIDENCE` or more, which is 0.8
+(`apps/agent-worker/agent_worker/contextpack/retrieve.py:125`). Weaker edges
+are counted on one line: `not shown: N weaker mentions (confidence under
+0.8, a guess from a bare word)`. The extractor gives its new kinds 0.75
+(`images/agent-runtime-indexer/repo-index/repo_index_markdown.py:211-223`):
+
+* `code-path-suffix`;
+* `code-path-symbol`;
+* `code-qualname`;
+* `code-qualname-tail`, which gets 0.6.
+
+So every edge the first run's cause 2 asked for now exists, and none of them
+is shown. The note's wording, "a guess from a bare word", is also wrong for a
+`livegate/qatarget.py` path suffix.
+
+This cause accounts for **28 of the 38 missed gold sections**, in 13
+questions. By the kind of the hidden edge:
+
+* `code-path-suffix` (0.75), 12 sections:
+  * names-03: 3 sections;
+  * names-04, 05, 06 and 07: 2 sections each;
+  * names-11: 1 section.
+
+  For example, names-03 printed 4 of its 8 sections and `not shown: 9 weaker
+  mentions`.
+* `code-basename` (0.5), 7 sections: names-01 (1), 03 (1), 08 (2), 11 (1) and
+  12 (2).
+* `code-qualname` (0.75), 4 sections: names-15 (1) and 16 (3).
+* `code-name` (0.5), 5 sections: names-15 (2), 16 (1), 18 (1) and 20 (1).
+
+**names-15, 18 and 20 were correct in the first run and are now wrong.**
+Their gold edges are `code-name` or `code-qualname`, which used to be shown.
+names-15 and 18 now answer `UNKNOWN` (exit 4) with only the `not shown` line.
+
+The gate removed every false pointer, so precision went from 0.462 to 1.000.
+It also removed true pointers, and recall fell from 0.600 to 0.367.
+
+#### Cause B (first run's cause 3, now 9 sections): the name is not an indexed symbol
+
+The extractor resolves a code-span name only against the graph's symbol ids
+(`repo_index_markdown.py:996-1011`). Those ids hold functions, classes and
+methods. No module-level constant or proposed name is among the graph's
+106,848 symbols: there is no id ending `#GATE_SLOTS`, `#MAX_ORIGINS` or
+`#transactional_snapshot`. So no edge is made, and `docs-for` answers
+`UNKNOWN` (exit 4) with no `not shown` line.
+
+* names-13 `transactional_snapshot`: 4 sections. A proposed name, as in the
+  first run.
+* names-17 `GATE_SLOTS`: 2 sections. Written `secretrelease.GATE_SLOTS`. It is
+  a constant at `secretrelease.py:107`, not a symbol, so the new
+  qualified-name tail rule has nothing to match.
+* names-19 `MAX_ORIGINS`: 2 sections. A constant in two files. **This corrects
+  the first run's cause 3**, which said the name was ambiguous between
+  symbols. It is not a symbol at all.
+* names-11: 1 section. `docs/design/live-browser.md:1058` names `tabs.py` in
+  plain prose, outside a code span. That section has no edge to the file.
+
+#### Cause C (new): docs-for on a class does not count edges to its members
+
+names-14 asks `docs-for AccountPoolMixin`. The symbol resolves to
+`accountpool.py#AccountPoolMixin`. With a `#` in the target, `_docs_for` keeps
+only edges whose target is exactly that symbol (`lookup.py:961-964`).
+
+The gold section (`docs/BUILD_PROMPT_V2.md:424`) has two `code-symbol-id` edges
+at 0.95, to `AccountPoolMixin._lease_account` and
+`AccountPoolMixin._account_credential_env`. Neither is counted, and the answer
+is `UNKNOWN` (exit 4).
+
+The same rule would still hide 2 of names-16's sections, whose edges go to
+`FirestoreMergeSlots.wake`, even if cause A were removed.
+
+This cause accounts for 1 section here, and 2 more sit behind cause A.
+
+#### Cause D (first run's cause 5, now 8 questions): doc-search ranks headings and leads only
+
+`_doc_search` (`lookup.py:1356-1395`) runs BM25 over each section's heading
+path and 200-character lead, and nothing else (line 1364). Every gold section
+is now in the index, so all 8 `explains` misses are ranking misses:
+
+* **explains-02, 04 and 10** were missed in the first run too. Their gold
+  section is not on the first page of 16 to 18 rows. In explains-02, a newly
+  indexed `docs/design/workflow-pause.md` section now ranks above the first
+  run's first row.
+  explains-04 got three sections of the quota documents. explains-10 got
+  `docs/acceptance.md` three times again.
+* **explains-08 regressed.** It was correct in the first run, with the gold at
+  rank 2. Sections of `docs/gke-dispatch-403.md` are now indexed and take
+  ranks 1 and 2 ("The 403 that means 404 … Kubernetes authorises before it
+  resolves"). Those sections were cut in the first run. The gold is now at
+  rank 4.
+* **explains-12, 13, 17 and 19.** The gold document was cut in the first run
+  and is now indexed, but it does not rank in the first three:
+  * explains-19's gold, `docs/waiting.md` "Where it is served", is at rank 5.
+    The first three rows are other sections of the same document;
+  * explains-12, 13 and 17 are not on the first page (13 to 15 rows), behind
+    sections that repeat the question's words in their headings.
+
+The ranks were read from one diagnostic `doc-search` per question with
+`--limit 40` (one 4 KiB page). They were not used in any answer.
+
+#### The one says miss: the harness's fixed fallback (unchanged)
+
+says-13 still names no section in quotes. METHOD.md's fallback asks
+`doc-search` with the whole question, and all three first rows are in
+`docs/design/runner-sizes.md` ("FROZEN CONTRACT: change requests > RS-1 …").
+No `CONTRACT.md` section is on the first page, so no section was asked for.
+
+### First-run causes: gone, and remaining
+
+| first-run cause | now | questions recovered |
+|---|---|---|
+| 1. the 1 MiB shard cap dropped whole documents | **gone**: no row cut, 100 of 100 gold sections indexed | **14**: explains-03, 06, 07, 09, 11, 15, 16, 18 (8); says-04, 05, 15, 17, 19, 20 (6; says-05 also needed cause 6). Its other 4 explains questions (12, 13, 17, 19) are now ranking misses (cause D). Its 6 names sections are indexed and still missed (causes A and B). |
+| 2. partial paths and qualified names never linked | **gone in the extractor** (1,461 `code-path-suffix` and 376 `code-path-symbol` edges). **Replaced by cause A**: `docs-for` hides those edges. | 0 questions |
+| 3. names that are not one indexed symbol | **remains** (cause B), now also names-17 | 0 |
+| 4. docs-for on a file lists sections that name a symbol in it | **gone**: 42 false pointers became 0, precision 1.000. It was removed by the same gate that causes A. | 0 questions directly. 3 correct names answers were lost (names-15, 18, 20). |
+| 5. doc-search ranks only headings and leads | **remains** (cause D), now 8 questions (explains-08 regressed) | 0 |
+| 6. section did not match a numbered heading | **gone** | **2**: says-18, and says-05 together with cause 1 |
+| harness fallback for says-13 | remains | 0 |
+| overview `--all` missed the four largest communities | **gone**: `--all` lists all 48, and the map and `--all` agree on every name and id | (an overview check, not a question) |
+| overview: ` (2)` names are not paths | **remains** (fix not merged) | — |
+| overview: the printed map is over 1,500 tokens | **remains** (fix not merged) | — |
+
+Net: the design questions answered went from 23 to 34. That is 15 recovered
+(8 explains, 7 says) and 4 lost: explains-08, and names-15, 18 and 20 to the
+gate. names-02, 09 and 10 stayed correct.
+
+### The overview (second run)
+
+As the brief expected, both bars read as before:
+
+* **Size.** `swarm-lookup overview` printed the map in two pages, 6,924 bytes,
+  **1,731 tokens**. That is 33 fewer than the first run, because the second
+  page no longer repeats the snapshot header. The map's own rows are 5,969
+  bytes (1,493 tokens), within the renderer's budget, but the printed answer
+  still does not fit one 4 KiB page (`DOC_CAP`, `lookup.py:158`).
+* **Names.** `overview --all` lists **48** communities. That is every one: the
+  first run's four missing rows are back. The map's heading says 48 as well,
+  and the map and `--all` now give each id the same name.
+* **Names that are not paths.** Six of the 48 `--all` names are not paths:
+  * `apps/swarm-api/swarm_api/routes (2)` and `routes (3)`;
+  * `apps/swarm-api/swarm_api/schedtypes (2)`;
+  * `apps/swarm-ui/src (2)`, `(3)` and `(4)`.
+
+  Three of them are in the map: the `routes` and `schedtypes` names. The
+  ` (n)` suffix is still added at `repo_index_overview.py:259-260` and
+  `contextpack/retrieve.py:666-667`. The count went from 5 to 6 because the
+  first run's `--all` was missing c0005 (`routes`), and its namesakes were
+  numbered without it.
+
+### Edge precision (second run): the sample must be redrawn, and was
+
+The first run's [`edge-sample.tsv`](edge-sample.tsv) was drawn from 11
+evidence kinds. The extractor now makes two more, `code-path-suffix` and
+`code-path-symbol`, and the `code-name` and `code-basename` populations
+changed (6,140 → 6,304 and 3,851 → 3,855). METHOD.md section 7 splits 300
+evenly over the kinds present, so the old sample is no longer drawn from the
+same edges.
+
+`run.py` redrew the sample from this run's 30,654 edges with the same seed
+(`20261207`) and the same rule:
+
+* 24 of `bare-path`, the remainder going to the first kind in sorted order;
+* 23 each of the other 12 kinds, including the two new ones.
+
+It is committed in `44be13e` with the `person_verdict` column empty, checked:
+0 of 300 rows have a verdict. **Any verdicts given on the first run's sample
+do not carry over.** None had been given.
+
+The bar stays **neither met nor missed** until a person judges the new
+sample. The design applies the 0.85 bar to every kind shown in the pack. The
+pack now shows only kinds at 0.8 or more, so `code-path-suffix`,
+`code-path-symbol`, `code-qualname`, `code-basename` and `code-name` are kept
+out until their judged precision justifies raising them. Their judgement
+decides whether cause A can be lifted.
+
+### Conclusion the design draws (second run)
+
+**The layer stays off.** Four bars block it:
+
+* **explains: 12 of 20**, against 16. Cause D: doc-search ranks headings and
+  leads only.
+* **names: recall 0.367**, against 0.8. Mainly cause A: the confidence gate
+  hides the new edge kinds. Then causes B and C.
+* **overview, size: 1,731 tokens**, against 1,500. Its fix is not merged.
+* **overview, names: 6 of 48 not paths.** Its fix is not merged.
+
+Edge precision is also unjudged. Even with every other bar met, the layer
+could not be switched on until a person fills `person_verdict` in the redrawn
+sample.
+
+says (19 of 20) and tokens (0.067) are met.
+
+### What this run did not verify
+
+* Edge precision: it needs a person.
+* The language-server pass, build time in the indexer image, and peak memory,
+  as in the first run.
+* Whether lowering the gate, or raising the new kinds' confidence, would bring
+  names recall over 0.8. Changing either is a product decision that depends on
+  the edge verdicts. It was not tried, because tuning so that a bar passes is
+  ruled out.
+* The run was made once, not three times as the first run was. Its answers
+  were not checked for repeatability against a second run.

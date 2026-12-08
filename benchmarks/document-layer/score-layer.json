@@ -2,22 +2,22 @@
   "bars": [
     {
       "bar": "explains: gold section in the first 3 lines for >= 16 of 20",
-      "measured": "5 of 20",
-      "met": false
-    },
-    {
-      "bar": "says: gold lines printed with the right numbers for >= 19 of 20",
       "measured": "12 of 20",
       "met": false
     },
     {
+      "bar": "says: gold lines printed with the right numbers for >= 19 of 20",
+      "measured": "19 of 20",
+      "met": true
+    },
+    {
       "bar": "names: recall >= 0.8",
-      "measured": "0.600 (precision 0.462)",
+      "measured": "0.367 (precision 1.0)",
       "met": false
     },
     {
       "bar": "tokens per correct answer <= 0.6 x the grep baseline",
-      "measured": "856.7 / 8302.5 = 0.103",
+      "measured": "558.1 / 8302.5 = 0.067",
       "met": true
     },
     {
@@ -96,7 +96,7 @@
     },
     {
       "answered": true,
-      "bytes": 1188,
+      "bytes": 1100,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -104,23 +104,23 @@
       "id": "explains-02",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 297
+      "tokens": 275
     },
     {
       "answered": true,
-      "bytes": 1127,
-      "correct": false,
-      "false_pointers": 3,
-      "gold_found": 0,
+      "bytes": 1105,
+      "correct": true,
+      "false_pointers": 2,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "explains-03",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 282
+      "tokens": 277
     },
     {
       "answered": true,
-      "bytes": 1148,
+      "bytes": 1119,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -128,67 +128,67 @@
       "id": "explains-04",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 287
+      "tokens": 280
     },
     {
       "answered": true,
-      "bytes": 1247,
+      "bytes": 960,
       "correct": true,
       "false_pointers": 2,
       "gold_found": 1,
       "gold_total": 1,
       "id": "explains-05",
       "kind": "explains",
-      "tempting_hits": 0,
-      "tokens": 312
+      "tempting_hits": 1,
+      "tokens": 240
     },
     {
       "answered": true,
-      "bytes": 1358,
-      "correct": false,
-      "false_pointers": 3,
-      "gold_found": 0,
-      "gold_total": 1,
-      "id": "explains-06",
-      "kind": "explains",
-      "tempting_hits": 0,
-      "tokens": 340
-    },
-    {
-      "answered": true,
-      "bytes": 1109,
-      "correct": false,
-      "false_pointers": 3,
-      "gold_found": 0,
-      "gold_total": 1,
-      "id": "explains-07",
-      "kind": "explains",
-      "tempting_hits": 0,
-      "tokens": 278
-    },
-    {
-      "answered": true,
-      "bytes": 1316,
+      "bytes": 1274,
       "correct": true,
       "false_pointers": 2,
       "gold_found": 1,
       "gold_total": 1,
-      "id": "explains-08",
+      "id": "explains-06",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 329
+      "tokens": 319
     },
     {
       "answered": true,
-      "bytes": 1219,
+      "bytes": 1233,
+      "correct": true,
+      "false_pointers": 2,
+      "gold_found": 1,
+      "gold_total": 1,
+      "id": "explains-07",
+      "kind": "explains",
+      "tempting_hits": 0,
+      "tokens": 309
+    },
+    {
+      "answered": true,
+      "bytes": 1287,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
       "gold_total": 1,
+      "id": "explains-08",
+      "kind": "explains",
+      "tempting_hits": 0,
+      "tokens": 322
+    },
+    {
+      "answered": true,
+      "bytes": 1243,
+      "correct": true,
+      "false_pointers": 2,
+      "gold_found": 1,
+      "gold_total": 1,
       "id": "explains-09",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 305
+      "tokens": 311
     },
     {
       "answered": true,
@@ -204,19 +204,19 @@
     },
     {
       "answered": true,
-      "bytes": 1192,
-      "correct": false,
-      "false_pointers": 3,
-      "gold_found": 0,
+      "bytes": 1204,
+      "correct": true,
+      "false_pointers": 2,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "explains-11",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 298
+      "tokens": 301
     },
     {
       "answered": true,
-      "bytes": 1183,
+      "bytes": 1210,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -224,11 +224,11 @@
       "id": "explains-12",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 296
+      "tokens": 303
     },
     {
       "answered": true,
-      "bytes": 1137,
+      "bytes": 1002,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -236,11 +236,11 @@
       "id": "explains-13",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 285
+      "tokens": 251
     },
     {
       "answered": true,
-      "bytes": 1467,
+      "bytes": 1444,
       "correct": true,
       "false_pointers": 2,
       "gold_found": 1,
@@ -248,35 +248,35 @@
       "id": "explains-14",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 367
+      "tokens": 361
     },
     {
       "answered": true,
-      "bytes": 1516,
-      "correct": false,
-      "false_pointers": 3,
-      "gold_found": 0,
+      "bytes": 1282,
+      "correct": true,
+      "false_pointers": 2,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "explains-15",
       "kind": "explains",
-      "tempting_hits": 0,
-      "tokens": 379
+      "tempting_hits": 1,
+      "tokens": 321
     },
     {
       "answered": true,
-      "bytes": 1448,
-      "correct": false,
-      "false_pointers": 3,
-      "gold_found": 0,
+      "bytes": 1371,
+      "correct": true,
+      "false_pointers": 2,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "explains-16",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 362
+      "tokens": 343
     },
     {
       "answered": true,
-      "bytes": 1390,
+      "bytes": 1306,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -284,35 +284,35 @@
       "id": "explains-17",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 348
+      "tokens": 327
     },
     {
       "answered": true,
-      "bytes": 1219,
-      "correct": false,
-      "false_pointers": 3,
-      "gold_found": 0,
+      "bytes": 1183,
+      "correct": true,
+      "false_pointers": 2,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "explains-18",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 305
+      "tokens": 296
     },
     {
       "answered": true,
-      "bytes": 1297,
+      "bytes": 799,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
       "gold_total": 1,
       "id": "explains-19",
       "kind": "explains",
-      "tempting_hits": 0,
-      "tokens": 325
+      "tempting_hits": 1,
+      "tokens": 200
     },
     {
       "answered": true,
-      "bytes": 1001,
+      "bytes": 948,
       "correct": true,
       "false_pointers": 2,
       "gold_found": 1,
@@ -320,7 +320,7 @@
       "id": "explains-20",
       "kind": "explains",
       "tempting_hits": 0,
-      "tokens": 251
+      "tokens": 237
     },
     {
       "answered": true,
@@ -360,27 +360,27 @@
     },
     {
       "answered": true,
-      "bytes": 379,
-      "correct": false,
+      "bytes": 1907,
+      "correct": true,
       "false_pointers": 0,
-      "gold_found": 0,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "says-04",
       "kind": "says",
       "tempting_hits": 0,
-      "tokens": 95
+      "tokens": 477
     },
     {
       "answered": true,
-      "bytes": 408,
-      "correct": false,
+      "bytes": 1696,
+      "correct": true,
       "false_pointers": 0,
-      "gold_found": 0,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "says-05",
       "kind": "says",
       "tempting_hits": 0,
-      "tokens": 102
+      "tokens": 424
     },
     {
       "answered": true,
@@ -492,19 +492,19 @@
     },
     {
       "answered": true,
-      "bytes": 402,
-      "correct": false,
+      "bytes": 1497,
+      "correct": true,
       "false_pointers": 0,
-      "gold_found": 0,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "says-15",
       "kind": "says",
       "tempting_hits": 0,
-      "tokens": 101
+      "tokens": 375
     },
     {
       "answered": true,
-      "bytes": 3109,
+      "bytes": 3225,
       "correct": true,
       "false_pointers": 0,
       "gold_found": 1,
@@ -512,71 +512,71 @@
       "id": "says-16",
       "kind": "says",
       "tempting_hits": 0,
-      "tokens": 778
+      "tokens": 807
     },
     {
       "answered": true,
-      "bytes": 386,
-      "correct": false,
+      "bytes": 1920,
+      "correct": true,
       "false_pointers": 0,
-      "gold_found": 0,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "says-17",
       "kind": "says",
       "tempting_hits": 0,
-      "tokens": 97
+      "tokens": 480
     },
     {
       "answered": true,
-      "bytes": 381,
-      "correct": false,
+      "bytes": 1344,
+      "correct": true,
       "false_pointers": 0,
-      "gold_found": 0,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "says-18",
       "kind": "says",
       "tempting_hits": 0,
-      "tokens": 96
+      "tokens": 336
     },
     {
       "answered": true,
-      "bytes": 400,
-      "correct": false,
+      "bytes": 3285,
+      "correct": true,
       "false_pointers": 0,
-      "gold_found": 0,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "says-19",
       "kind": "says",
       "tempting_hits": 0,
-      "tokens": 100
+      "tokens": 822
     },
     {
       "answered": true,
-      "bytes": 369,
-      "correct": false,
+      "bytes": 1240,
+      "correct": true,
       "false_pointers": 0,
-      "gold_found": 0,
+      "gold_found": 1,
       "gold_total": 1,
       "id": "says-20",
       "kind": "says",
       "tempting_hits": 0,
-      "tokens": 93
+      "tokens": 310
     },
     {
       "answered": true,
-      "bytes": 3607,
+      "bytes": 717,
       "correct": false,
-      "false_pointers": 9,
-      "gold_found": 2,
+      "false_pointers": 0,
+      "gold_found": 1,
       "gold_total": 2,
       "id": "names-01",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 902
+      "tokens": 180
     },
     {
       "answered": true,
-      "bytes": 796,
+      "bytes": 870,
       "correct": true,
       "false_pointers": 0,
       "gold_found": 3,
@@ -584,23 +584,23 @@
       "id": "names-02",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 199
+      "tokens": 218
     },
     {
       "answered": true,
-      "bytes": 1540,
+      "bytes": 1146,
       "correct": false,
-      "false_pointers": 2,
-      "gold_found": 5,
+      "false_pointers": 0,
+      "gold_found": 4,
       "gold_total": 8,
       "id": "names-03",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 385
+      "tokens": 287
     },
     {
       "answered": true,
-      "bytes": 458,
+      "bytes": 536,
       "correct": false,
       "false_pointers": 0,
       "gold_found": 1,
@@ -608,11 +608,11 @@
       "id": "names-04",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 115
+      "tokens": 134
     },
     {
       "answered": true,
-      "bytes": 458,
+      "bytes": 536,
       "correct": false,
       "false_pointers": 0,
       "gold_found": 1,
@@ -620,43 +620,43 @@
       "id": "names-05",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 115
+      "tokens": 134
     },
     {
       "answered": true,
-      "bytes": 5978,
+      "bytes": 594,
       "correct": false,
-      "false_pointers": 25,
+      "false_pointers": 0,
       "gold_found": 1,
       "gold_total": 3,
       "id": "names-06",
       "kind": "names",
-      "tempting_hits": 1,
-      "tokens": 1495
+      "tempting_hits": 0,
+      "tokens": 149
     },
     {
       "answered": true,
-      "bytes": 896,
+      "bytes": 673,
       "correct": false,
-      "false_pointers": 1,
+      "false_pointers": 0,
       "gold_found": 2,
       "gold_total": 4,
       "id": "names-07",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 224
+      "tokens": 169
     },
     {
       "answered": true,
-      "bytes": 1192,
+      "bytes": 531,
       "correct": false,
-      "false_pointers": 1,
-      "gold_found": 3,
+      "false_pointers": 0,
+      "gold_found": 1,
       "gold_total": 3,
       "id": "names-08",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 298
+      "tokens": 133
     },
     {
       "answered": true,
@@ -672,7 +672,7 @@
     },
     {
       "answered": true,
-      "bytes": 569,
+      "bytes": 737,
       "correct": true,
       "false_pointers": 0,
       "gold_found": 2,
@@ -680,31 +680,31 @@
       "id": "names-10",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 143
+      "tokens": 185
     },
     {
       "answered": true,
-      "bytes": 615,
+      "bytes": 542,
       "correct": false,
       "false_pointers": 0,
-      "gold_found": 1,
+      "gold_found": 0,
       "gold_total": 3,
       "id": "names-11",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 154
+      "tokens": 136
     },
     {
       "answered": true,
-      "bytes": 2349,
+      "bytes": 815,
       "correct": false,
-      "false_pointers": 4,
-      "gold_found": 4,
+      "false_pointers": 0,
+      "gold_found": 2,
       "gold_total": 4,
       "id": "names-12",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 588
+      "tokens": 204
     },
     {
       "answered": true,
@@ -732,27 +732,27 @@
     },
     {
       "answered": true,
-      "bytes": 1043,
-      "correct": true,
+      "bytes": 511,
+      "correct": false,
       "false_pointers": 0,
-      "gold_found": 3,
+      "gold_found": 0,
       "gold_total": 3,
       "id": "names-15",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 261
+      "tokens": 128
     },
     {
       "answered": true,
-      "bytes": 876,
+      "bytes": 514,
       "correct": false,
       "false_pointers": 0,
-      "gold_found": 2,
+      "gold_found": 0,
       "gold_total": 4,
       "id": "names-16",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 219
+      "tokens": 129
     },
     {
       "answered": true,
@@ -768,10 +768,10 @@
     },
     {
       "answered": true,
-      "bytes": 509,
-      "correct": true,
+      "bytes": 511,
+      "correct": false,
       "false_pointers": 0,
-      "gold_found": 1,
+      "gold_found": 0,
       "gold_total": 1,
       "id": "names-18",
       "kind": "names",
@@ -792,19 +792,19 @@
     },
     {
       "answered": true,
-      "bytes": 857,
-      "correct": true,
+      "bytes": 804,
+      "correct": false,
       "false_pointers": 0,
-      "gold_found": 3,
+      "gold_found": 2,
       "gold_total": 3,
       "id": "names-20",
       "kind": "names",
       "tempting_hits": 0,
-      "tokens": 215
+      "tokens": 201
     },
     {
       "answered": true,
-      "bytes": 1319,
+      "bytes": 1221,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -812,7 +812,7 @@
       "id": "undocumented-01",
       "kind": "undocumented",
       "tempting_hits": 0,
-      "tokens": 330
+      "tokens": 306
     },
     {
       "answered": true,
@@ -828,7 +828,7 @@
     },
     {
       "answered": true,
-      "bytes": 1145,
+      "bytes": 1029,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -836,11 +836,11 @@
       "id": "undocumented-03",
       "kind": "undocumented",
       "tempting_hits": 0,
-      "tokens": 287
+      "tokens": 258
     },
     {
       "answered": true,
-      "bytes": 1213,
+      "bytes": 1214,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -864,7 +864,7 @@
     },
     {
       "answered": true,
-      "bytes": 1176,
+      "bytes": 1276,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -872,57 +872,57 @@
       "id": "undocumented-06",
       "kind": "undocumented",
       "tempting_hits": 0,
-      "tokens": 294
+      "tokens": 319
     }
   ],
   "summary": {
-    "design_correct": 23,
-    "design_tokens": 19705,
+    "design_correct": 34,
+    "design_tokens": 18975,
     "kinds": {
       "explains": {
         "answered": 20,
-        "bytes": 24952,
-        "correct": 5,
-        "false_pointers": 55,
+        "bytes": 23460,
+        "correct": 12,
+        "false_pointers": 48,
         "questions": 20,
-        "tempting_hits": 0,
-        "tokens": 6245,
-        "tokens_per_correct": 1249.0
+        "tempting_hits": 3,
+        "tokens": 5872,
+        "tokens_per_correct": 489.3
       },
       "names": {
         "answered": 20,
-        "bytes": 24240,
-        "correct": 6,
-        "false_pointers": 42,
-        "macro_recall": 0.5979166666666667,
-        "precision": 0.46153846153846156,
+        "bytes": 12534,
+        "correct": 3,
+        "false_pointers": 0,
+        "macro_recall": 0.35000000000000003,
+        "precision": 1.0,
         "questions": 20,
-        "recall": 0.6,
-        "tempting_hits": 1,
-        "tokens": 6067,
-        "tokens_per_correct": 1011.2
+        "recall": 0.36666666666666664,
+        "tempting_hits": 0,
+        "tokens": 3141,
+        "tokens_per_correct": 1047.0
       },
       "says": {
         "answered": 20,
-        "bytes": 29536,
-        "correct": 12,
+        "bytes": 39816,
+        "correct": 19,
         "false_pointers": 0,
         "questions": 20,
         "tempting_hits": 0,
-        "tokens": 7393,
-        "tokens_per_correct": 616.1
+        "tokens": 9962,
+        "tokens_per_correct": 524.3
       },
       "undocumented": {
         "answered": 6,
-        "bytes": 7239,
+        "bytes": 7126,
         "correct": 0,
         "false_pointers": 18,
         "questions": 6,
         "tempting_hits": 0,
-        "tokens": 1812,
+        "tokens": 1784,
         "tokens_per_correct": null
       }
     },
-    "tokens_per_correct": 856.7391304347826
+    "tokens_per_correct": 558.0882352941177
   }
 }

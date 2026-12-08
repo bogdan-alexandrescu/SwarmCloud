@@ -224,3 +224,49 @@ it stops if the result is shallow), so the build depends on the gold commit
 alone. The running clone still gets `git fetch --depth=1 origin <sha>` when it
 lacks the commit, because `score.py` reads the gold files from it. No question,
 gold pointer, bar, lookup argument or scoring rule changed.
+
+## Second run, 2026-12-08: what changes in the harness and why (nothing above changed)
+
+Written before the second run. Between the first run and the second, these
+product changes merged to `main`: the shard writer splits an oversize markdown
+shard into parts `<key>`, `<key>#2`, … instead of dropping its rows; the
+extractor links unique path suffixes, `PATH::NAME` members and qualified-name
+tails under evidence kinds of their own; and `swarm-lookup` shows only
+confident `docs-for` rows, matches numbered headings, lists every community in
+`overview --all`, prints the map's snapshot header once and observes freshness
+once per lookup.
+
+Only one of them changes something `run.py` reads, and it changes one parser.
+
+* **`overview --all` row names.** When two communities have the same page
+  name, a row of `overview --all` now opens the community by its id
+  (`swarm-lookup overview c0006`) and puts the name in a note on that row:
+  `named '<name>' as N other(s) …: open it by its id`. The first run's parser
+  took the words after `swarm-lookup overview` as the name. Under the new
+  format it would read the id `c0006` as a page name and count it as a name
+  that is not a path. That reads the product wrongly. From the second run on,
+  `measure_overview` and `diagnose` take a row's name from its
+  `named '<name>'` note when the row has one, and from the command otherwise.
+  The section 6 check is unchanged: every name must be a path that exists at
+  the gold commit. A namesake's name is checked once per row, as before.
+
+What does **not** change, with the reason:
+
+* **Split shards.** The worker reader presents a key's parts as one shard
+  (`snapshot.shard_parts`). So `lookup._layer` still lists one key per
+  directory, and `lookup._all_rows` still reads every row. Section 1 step 6
+  counts the blobs named under `markdown_shards`. The digests are taken from
+  the whole block, so parts are counted with no change.
+* **`docs-for`'s `not shown: N weaker mention(s) …` line.** It is not a
+  `PATH:N` row, so section 3 does not make a pointer of it. It is printed, so
+  it counts in `output_bytes`, like every other note. A subject with only weak
+  edges now exits 4 (UNKNOWN) with no rows. Section 2 acts on an exit code only
+  for exit 3 (`PATH::NAME`), so this changes nothing in the harness.
+* **Numbered headings, the header printed once, and freshness observed once per
+  lookup.** These change what is printed and how long it takes. They do not
+  change how the printed text is parsed.
+
+No question, gold pointer, bar, lookup argument or scoring rule changed. The
+scratch directory is kept for the second run (`--keep`) only so that the
+stored size of each markdown shard part can be read from the manifest
+afterwards. That changes nothing the run computes.
