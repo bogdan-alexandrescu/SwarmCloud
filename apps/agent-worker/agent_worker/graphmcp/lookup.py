@@ -1663,7 +1663,7 @@ def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: 
     body = _body_terms(graph)
     # A section's id joins it to its terms; without terms it is not asked for.
     sections, _ = _all_rows(graph, "sections", keys,
-                            SEARCH_FIELDS + (("id",) if body else ()))
+                            SEARCH_FIELDS + (("id",) if body and SEARCH_FIELDS else ()))
     scored = _doc_rank(sections, words, body)
     rows = []
     for score, row in scored:
@@ -1673,7 +1673,9 @@ def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: 
                      f"{_title(row)}  score {score}" + (f"  {lead}" if lead else "")
                      + _stale(row)))
     empty = (f"unknown: no heading or lead holds {words!r} at `{_sha(block)}`; a section "
-             "may say it in its body, which this search does not read")
+             "may say it in its body, which this search does not read") if not body else (
+        f"unknown: no heading, lead or stored body term holds {words!r} at `{_sha(block)}`; "
+        "a section may say it in its body in words its few stored terms leave out")
     return _doc_page(write, note, [header(block), _frame(block, "this repository's documents")],
                      _rows_shown(rows), argv, args.offset, args.limit, [], empty)
 

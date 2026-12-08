@@ -201,9 +201,11 @@ def test_a_documents_path_lifts_its_sections(staged):
 
 
 def test_the_search_still_ranks_only_stored_fields(staged):
-    # A word only in a section's body past its lead is never found.
+    # A word in a section's body past its lead that is not one of its few
+    # stored body terms is never found: the search reads no checkout.
     head, notes, code = _apart(staged, "doc-search", "sleepingbeauty")
-    assert code == lookup.EXIT_UNKNOWN and notes[0].startswith("unknown: no heading or lead")
+    assert code == lookup.EXIT_UNKNOWN, notes
+    assert notes[0].startswith("unknown: no heading, lead or stored body term"), notes
 
 
 def test_the_development_set_is_well_formed():
