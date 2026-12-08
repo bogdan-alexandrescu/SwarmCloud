@@ -207,6 +207,8 @@ def test_a_snapshot_with_no_overview_reads_with_the_overview_absent(built):
     error or an empty map, and every other layer reads as in the full snapshot."""
     snap = Snapshot(built["without_overview"])
     assert "overview" not in built["no_overview_manifest"]["markdown_shards"]
+    # The documented failure route: the writer names the overview it could not build.
+    assert "markdown:overview" in built["no_overview_manifest"]["markdown"]["truncated"]
     assert not snap.has_layer("overview") and snap.markdown("overview") == []
     answer, failed = call(snap, "index", {"layer": "overview"})
     assert not failed and answer["keys"] == 0 and "overview" in answer["note"]
