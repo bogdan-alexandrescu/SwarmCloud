@@ -80,8 +80,11 @@ subcommands"). Five answers read the `sections`, `doc_edges`, `doc_out` and
                checkout and checked against the stored digest. A code FILE is
                answered exactly as before.
   doc-links    the edges out of and into a document or one section.
-  doc-search   BM25 over the stored heading paths and leads only, with the
-               symbol terms' tokenizer (`snapshot.tokenize`); never the checkout.
+  doc-search   BM25F over what a section row stores: its own heading, the
+               headings above it, its lead and its document's path and title
+               (`_doc_rank`), with the symbol terms' tokenizer
+               (`snapshot.tokenize`), at most `DOC_FIRST_PER_DOCUMENT` sections
+               of one document among the first rows; never the checkout.
   overview     the map, one community's page by the name the overview gives it
                (`contextpack.retrieve.community_names`, the pack's and the
                writer's rule; a name given as one argument or as several
