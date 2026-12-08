@@ -497,6 +497,23 @@ def answer_baseline(q: dict, docs: Docs) -> dict:
 # --------------------------------------------------------------- overview, edges
 
 
+_NAMED = re.compile(r"  named ('(?:[^']|'\\'')*'|\S+) as \d+ other")
+
+
+def listed_pages(listing: str) -> list[tuple[str, str]]:
+    """(community id, page name) of every `overview --all` row. A row whose
+    name another community shares opens by id and carries the name in its
+    `named '<name>' as N other...` note (METHOD.md, "Second run")."""
+    out = []
+    for line in listing.split("\n"):
+        if line.startswith("swarm-lookup overview "):
+            cmd, rest = line.split("  ", 1)
+            named = _NAMED.search("  " + rest)
+            name = shlex.split(named.group(1))[0] if named else " ".join(shlex.split(cmd)[2:])
+            out.append((rest.split()[0], name))
+    return out
+
+
 def measure_overview(look: Lookup, tree: Path) -> dict:
     look.log = []
     code, text = look.paged(["overview"])
@@ -504,12 +521,7 @@ def measure_overview(look: Lookup, tree: Path) -> dict:
     map_log = list(look.log)
     look.log = []
     code_all, listing = look.paged(["overview", "--all"])
-    names = []
-    for line in listing.split("\n"):
-        if line.startswith("swarm-lookup overview "):
-            cmd = line.split("  ", 1)[0]
-            words = shlex.split(cmd)[2:]
-            names.append(" ".join(words))
+    names = [name for _ident, name in listed_pages(listing)]
     tracked = set(must(["git", "-C", str(tree), "ls-files"]).stdout.split("\n"))
     dirs = {"/".join(p.split("/")[:i]) for p in tracked for i in range(1, p.count("/") + 1)}
     missing = [n for n in names if n.rstrip("/") not in tracked and n.rstrip("/") not in dirs]
@@ -754,11 +766,7 @@ def diagnose(questions: list[dict], scored: dict, answers: list[dict], logs: lis
     ov = built["overview"]
     map_rows = [line for line in ov["map"].split("\n") if line.startswith("overview/*:")]
     map_names = [(m.group(1), m.group(2)) for m in map(_MAP_NAME.match, map_rows) if m]
-    listed = {}
-    for line in ov["listing"].split("\n"):
-        if line.startswith("swarm-lookup overview "):
-            cmd, rest = line.split("  ", 1)
-            listed[rest.split()[0]] = " ".join(shlex.split(cmd)[2:])
+    listed = dict(listed_pages(ov["listing"]))
     heading = re.search(r"(\d+) communities", ov["map"])
     out["overview"] = {
         "map_row_text_bytes": sum(len(r.split("  ", 1)[1].encode("utf-8")) + 1 for r in map_rows),
