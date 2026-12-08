@@ -40,7 +40,10 @@ pattern) gives no rows at all, so the writer stores no `overview` key.
 BOUNDS (the design's "The map: at most 1,500 tokens" and "A community page: at
 most 1,500 tokens"). A map or a page is at most MAX_PAGE_BYTES of UTF-8 (each
 line and its newline), 1,500 tokens counted the way the pack counts them,
-`ceil(bytes / 4)` (contextpack/build.py). Each part of a page holds at most
+`ceil(bytes / 4)` (contextpack/build.py). The map is counted AS PRINTED by
+`swarm-lookup overview`: its lines get MAP_BYTES, each charged its printed
+location, so header, frames, trailers and rows stay within MAX_PAGE_BYTES
+(the arithmetic is at MAP_BYTES). Each part of a page holds at most
 MAX_PART_LINES lines (the tests three) and says "(shown of total)"; a part the
 budget cut is named in the footer with the lines it lost. At most MAX_PAGES
 pages are written, largest community first; every repository value is
@@ -81,10 +84,13 @@ DETAILS THE DESIGN LEAVES OPEN, decided the way the markdown layer decides:
     layer is empty on a clone without merged PRs).
   * A rule "reaches" a community when its path is one of the community's
     files or a directory holding one.
-  * Two communities with one label: the next directory below the label that
-    most of each one's files share (shortest, then first, on a tie), and if
-    that still collides, " (2)", " (3)" by id. The name stays a path a
-    reader can check.
+  * Two communities with one label: each is named by a longer path of its
+    own that tells it apart (`community_names`): the deepest directory below
+    the label holding more than half of its files, when no other community
+    reaches it, else the first of its own files, in path order, directly in
+    that directory (then any other of its files). No counter and no bracket:
+    every name is a tracked path a reader can check, unique, and the same
+    from the same rows in any order.
 """
 
 from __future__ import annotations
@@ -102,6 +108,38 @@ MAP_KEY = "*"
 PAGE_KEY = re.compile(r"^(?:\*|c[0-9]{1,9})$")
 #: 1,500 tokens at the pack's `ceil(bytes / 4)`.
 MAX_PAGE_BYTES = 1500 * 4
+#: THE MAP IS MEASURED AS PRINTED (document-layer.md, "How it will be measured":
+#: "the map within 1,500 tokens"). `swarm-lookup overview` (graphmcp/lookup.py,
+#: `_overview` -> `_doc_page`) prints the stored lines in pages of at most
+#: DOC_CAP = 4,096 bytes and DEFAULT_LIMIT = 60 rows, and adds, in bytes with
+#: each newline:
+#:   the snapshot header, once:         104  ("snapshot <12 hex>; behind the
+#:       checkout by 99999 commits; changed since the index 99999; dirty 99999";
+#:       a freshness `note`, written only when git fails, is not budgeted)
+#:   the repository-text frame, per page: 210  (FRAME at a 12-hex sha, "the
+#:       repository's overview")
+#:   the `cut` trailer of page one:      62  ("cut 999 of 999; next page:
+#:       swarm-lookup overview --offset 999")
+#:   the `cut` trailer of the last page:  13  ("cut 0 of 999")
+#:   each row's location, per line:      16  ("overview/*:999" and two spaces)
+#: The map is at most MAP_MAX_LINES = 2 x 60 rows, and a page holds at least
+#: 4,096 - 210 - 62 - one row of its bytes, so the printed map is two pages
+#: (unless one line passes about 1,900 bytes, which takes values of
+#: multi-byte characters only). The fixed overhead is therefore
+#:   104 + 2 x 210 + 62 + 13 = 599 bytes,
+#: and the map's lines get 6,000 - 599 = 5,401 bytes, each line charged its
+#: 16-byte location on top of its own bytes and newline. On this repository
+#: (26 lines) the stored map was 5,998 bytes and printed 7,039 (1,760 tokens,
+#: the header still on both pages); it is now held to 6,000 printed.
+#: A test recomputes each overhead from lookup.py's own strings.
+MAP_PRINT_HEADER_BYTES = 104
+MAP_PRINT_FRAME_BYTES = 210
+MAP_PRINT_TRAILER_BYTES = 62 + 13
+MAP_PRINT_PAGES = 2
+MAP_PRINT_ROW_BYTES = 16
+MAP_MAX_LINES = MAP_PRINT_PAGES * 60
+MAP_BYTES = (MAX_PAGE_BYTES - MAP_PRINT_HEADER_BYTES
+             - MAP_PRINT_PAGES * MAP_PRINT_FRAME_BYTES - MAP_PRINT_TRAILER_BYTES)
 #: Pages written, largest community first.
 MAX_PAGES = 500
 #: Lines one part of a page holds before the budget is asked.
@@ -217,47 +255,72 @@ def _ancestors(path: str) -> list[str]:
 
 # --- names --------------------------------------------------------------------
 
-def _next_component(label: str, files: list[str]) -> str:
-    counts: dict[str, int] = {}
-    for path in files:
-        if label != ".":
-            if not path.startswith(label + "/"):
-                continue
-            rest = path[len(label) + 1:]
-        else:
-            rest = path
-        parts = rest.split("/")
-        if len(parts) >= 2 and parts[0]:
-            counts[parts[0]] = counts.get(parts[0], 0) + 1
-    if not counts:
-        return ""
-    return min(counts, key=lambda c: (-counts[c], len(c), c))
+def _deeper(label: str, files: list[str]) -> list[str]:
+    """`label`, then each directory below it that holds more than half of the
+    community's files, one component at a time (the child holding most of
+    them; shortest, then first, on a tie)."""
+    chain, here = [label], label
+    while True:
+        prefix = "" if here == "." else here + "/"
+        counts: dict[str, int] = {}
+        for path in files:
+            parts = path[len(prefix):].split("/") if path.startswith(prefix) else []
+            if len(parts) >= 2 and parts[0]:
+                counts[parts[0]] = counts.get(parts[0], 0) + 1
+        if not counts:
+            return chain
+        child = min(counts, key=lambda c: (-counts[c], len(c), c))
+        if counts[child] * 2 <= len(files):
+            return chain
+        here = prefix + child
+        chain.append(here)
+
+
+def _candidates(label: str, files: list[str]) -> list[str]:
+    """The paths a community may be named by, in the order they are tried:
+    `_deeper`'s directories, shortest first, then its files, those directly
+    in the deepest directory first, each group in path order."""
+    chain = _deeper(label, files)
+    deepest = chain[-1]
+    inside = [f for f in files if (posixpath.dirname(f) or ".") == deepest]
+    rest = [f for f in files if (posixpath.dirname(f) or ".") != deepest]
+    return list(dict.fromkeys([*chain, *sorted(inside), *sorted(rest)]))
 
 
 def community_names(communities: list[dict]) -> dict[str, str]:
-    """community id -> its name: `_community_label`'s directory, told apart from
-    a namesake by the next directory below it, then by a number."""
-    by_label: dict[str, list[dict]] = {}
+    """community id -> its name, a path that exists in the tree.
+
+    A community whose `_community_label` directory no other community has is
+    named by it. Communities sharing one label are each named by the first of
+    their `_candidates` that no other community's candidates hold: a deeper
+    directory holding more than half of its files when that tells it apart,
+    else one of its own files (directly in that directory first, path order).
+    A file is in one community only, so a name is found for every community
+    with a file; names are unique, need no counter, and depend only on the
+    rows, never on their order. A row with no id is skipped; a namesake with
+    no file of its own (never written by the extractor) keeps its label.
+    `retrieve.community_names` in the worker is the same rule; a test holds
+    the two equal."""
+    rows: list[tuple[str, str, list[str]]] = []
     for row in communities:
-        by_label.setdefault(_str(row.get("label")) or ".", []).append(row)
+        cid = _str(row.get("id"))
+        files = row.get("files")
+        members = sorted({f for f in files if isinstance(f, str) and f}) \
+            if isinstance(files, list) else []
+        if cid:
+            rows.append((cid, _str(row.get("label")) or ".", members))
+    labels: dict[str, int] = {}
+    for _cid, label, _members in rows:
+        labels[label] = labels.get(label, 0) + 1
+    tried = {cid: (_candidates(label, members) if labels[label] > 1 else [label])
+             for cid, label, members in rows}
+    held: dict[str, int] = {}
+    for paths in tried.values():
+        for path in paths:
+            held[path] = held.get(path, 0) + 1
     names: dict[str, str] = {}
-    for label in sorted(by_label):
-        group = sorted(by_label[label], key=lambda r: _str(r.get("id")))
-        if len(group) == 1:
-            names[_str(group[0].get("id"))] = label
-            continue
-        wanted: dict[str, str] = {}
-        for row in group:
-            files = [f for f in row.get("files") or [] if isinstance(f, str)]
-            component = _next_component(label, files)
-            wanted[_str(row.get("id"))] = (component if label == "." else
-                                           f"{label}/{component}") if component else label
-        seen: dict[str, int] = {}
-        for row in group:
-            cid = _str(row.get("id"))
-            name = wanted[cid]
-            seen[name] = seen.get(name, 0) + 1
-            names[cid] = name if seen[name] == 1 else f"{name} ({seen[name]})"
+    for cid, label, _members in rows:
+        names[cid] = next((p for p in tried[cid] if held[p] == 1), label)
     return names
 
 
@@ -285,28 +348,38 @@ class _Part:
         self.suffix = suffix
 
 
-def _assemble(head: list[str], parts: list[_Part]) -> tuple[list[str], int]:
+def _assemble(head: list[str], parts: list[_Part], *, limit: int = MAX_PAGE_BYTES,
+              row: int = 0, max_lines: int = 0) -> tuple[list[str], int]:
     """(the page's lines, lines the budget cut): head, each part's heading and
-    as many of its lines as fit in order, then the footer naming the cuts."""
+    as many of its lines as fit in order, then the footer naming the cuts.
+    The lines take at most `limit` bytes, each line charged `row` bytes more
+    than its own (the map's printed location, MAP_PRINT_ROW_BYTES), and are
+    at most `max_lines` lines when it is set (MAP_MAX_LINES)."""
+    def size(lines: list[str]) -> int:
+        return _size(lines) + row * len(lines)
+
     worst = _footer([(part.label, part.total) for part in parts])
-    budget = MAX_PAGE_BYTES - _size(head) - _size([worst])
+    budget = limit - size(head) - size([worst])
+    slots = max_lines - len(head) - 1 if max_lines else -1
     body: list[str] = []
     cuts: list[tuple[str, int]] = []
     for part in parts:
-        reserve = _size([_part_heading(part.title, part.total, part.total, part.suffix)])
-        if reserve > budget:
+        reserve = size([_part_heading(part.title, part.total, part.total, part.suffix)])
+        if reserve > budget or slots == 0:
             cuts.append((part.label, len(part.lines)))
             continue
         budget -= reserve
+        slots -= 1
         kept: list[str] = []
         for line in part.lines:
-            size = _size([line])
-            if size > budget:
+            cost = size([line])
+            if cost > budget or slots == 0:
                 break
-            budget -= size
+            budget -= cost
+            slots -= 1
             kept.append(line)
         heading = _part_heading(part.title, len(kept), part.total, part.suffix)
-        budget += reserve - _size([heading])
+        budget += reserve - size([heading])
         body.append(heading)
         body.extend(kept)
         cuts.append((part.label, len(part.lines) - len(kept)))
@@ -493,7 +566,7 @@ def _map(repo: str, facts: _Facts) -> tuple[list[str], int]:
         _Part("entry points", "Entry points and routes", entries[:MAX_ENTRY_LINES],
               len(entries)),
         _Part("house rules", "House rules", rules, len(rules)),
-    ])
+    ], limit=MAP_BYTES, row=MAP_PRINT_ROW_BYTES, max_lines=MAP_MAX_LINES)
 
 
 def _directories(files: list[str]) -> list[tuple[str, int]]:

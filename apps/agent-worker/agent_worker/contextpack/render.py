@@ -68,7 +68,7 @@ PAGED_BY_LAYER = {"doc": "swarm-lookup docs-for"}
 #: take a tenth of the budget on every step.
 OVERVIEW_LINE = "Overview: `swarm-lookup overview` (map, about 1,500 tokens)"
 #: The page's name and its command are each one code span safe to copy: the
-#: name shell-quoted (`src/pkg (2)` holds a space and parentheses), and the
+#: name shell-quoted (`src/pkg (x)` holds a space and parentheses), and the
 #: span fenced longer than any backtick run inside it (`_code`).
 OVERVIEW_PAGE = "; your files are in {name} ({command})"
 #: Characters of the community name in the overview line.
