@@ -74,6 +74,15 @@ snapshot's `blobs/`, bytes that do not decode -- makes THAT layer absent
 before. The code layers keep their stricter rule (a bad blob is refused and
 the question errors): they are the graph, and this layer is advisory.
 
+A SPLIT KEY IS ONE KEY. The writer holds a markdown shard to 1 MiB raw by
+splitting a key's rows into parts, `<key>`, `<key>#2`, `<key>#3`, ... in
+document path order, never by dropping rows. `keys`, `entry`, `shard` and
+`markdown` present a key's parts as its one shard (`shard_parts`), so a
+caller reads every row of a directory by its key, as it did before parts.
+A part that cannot be read makes the layer absent, as one shard would; a
+store fault on a part propagates and drops nothing. A manifest from before
+parts has none, and reads exactly as it did.
+
 A LAYER WHOSE BLOBS WERE NOT STAGED reads as absent, never as an error: a
 staged directory that lacks any blob of a context or document layer (a
 stager that stages only `shards` and `index_shards`) leaves that layer out of
@@ -123,7 +132,7 @@ import re
 import zlib
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Iterable, Protocol
+from typing import Any, Iterable, Mapping, Protocol
 
 MANIFEST_SCHEMA = "swarm.repo-graph-manifest/v1"
 MANIFEST_NAME = "manifest.json"
@@ -164,6 +173,10 @@ TERM_BUCKET_CHARS = 2
 CACHE_RAW_BYTES = 48 * 1024 * 1024
 
 _HEX = re.compile(r"^sha256:([0-9a-f]{64})$")
+#: A markdown shard key's later part, `<key>#<n>` with n from 2
+#: (`repo_graph_shards._PART_KEY`, held equal by a test). `module_of` never
+#: answers a key with a `#` in it, so a part is never taken for a key.
+_PART_KEY = re.compile(r"^(.*)#([1-9][0-9]*)$")
 
 
 class SnapshotError(Exception):
@@ -264,6 +277,23 @@ def module_of(symbol_id: str) -> str:
 
 def name_of(symbol_id: str) -> str:
     return symbol_id.split("#", 1)[1] if "#" in symbol_id else ""
+
+
+def shard_parts(entries: Mapping[str, Any]) -> dict[str, list[str]]:
+    """{shard key: its manifest keys, in part order}: `repo_graph_shards.shard_parts`.
+
+    The writer splits a markdown key over its 1 MiB cap into `<key>`,
+    `<key>#2`, ... ; a key that is not a later part is its own first part, and
+    a manifest from before parts is every key alone.
+    """
+    found: dict[str, list[tuple[int, str]]] = {}
+    for name in entries:
+        match = _PART_KEY.match(name)
+        if match is not None and int(match.group(2)) >= 2:
+            found.setdefault(match.group(1), []).append((int(match.group(2)), name))
+        else:
+            found.setdefault(name, []).append((1, name))
+    return {key: [name for _n, name in sorted(parts)] for key, parts in sorted(found.items())}
 
 
 # --- the snapshot -------------------------------------------------------------
@@ -546,17 +576,57 @@ class Snapshot:
                     self._tables[layer] = {}
                     self.unstaged.append(layer)
         self._communities: dict[str, dict] | None = None
+        #: Each markdown layer's keys and their parts, built on first use.
+        self._parts: dict[str, dict[str, list[str]]] = {}
 
     # -- blobs and shards ----------------------------------------------------
 
+    def _markdown_parts(self, layer: str) -> dict[str, list[str]]:
+        """A markdown layer's {key: manifest keys of its parts}: a key the
+        writer split (`<key>`, `<key>#2`, ...) is ONE key here."""
+        cache = self.__dict__.setdefault("_parts", {})
+        parts = cache.get(layer)
+        if parts is None:
+            parts = cache[layer] = shard_parts(self._tables.get(layer) or {})
+        return parts
+
     def keys(self, layer: str) -> list[str]:
-        """The modules (or buckets) a layer has a shard for."""
+        """The modules (or buckets) a layer has a shard for. A markdown key the
+        writer split into parts is listed once."""
+        if layer in MARKDOWN_LAYERS:
+            return list(self._markdown_parts(layer))
         return sorted(self._tables.get(layer) or {})
 
     def entry(self, layer: str, key: str) -> dict | None:
-        """The manifest's entry for one shard (`blob`, `records`, ...), if any."""
-        entry = (self._tables.get(layer) or {}).get(key)
-        return entry if isinstance(entry, dict) else None
+        """The manifest's entry for one shard (`blob`, `records`, ...), if any.
+
+        A markdown key split into parts answers one entry: the first part's
+        `blob`, `records`, `bytes` and `raw_bytes` summed over the parts, and
+        `parts`, every part's own entry in order. An unsplit key answers its
+        manifest entry unchanged.
+        """
+        table = self._tables.get(layer) or {}
+        if layer not in MARKDOWN_LAYERS:
+            entry = table.get(key)
+            return entry if isinstance(entry, dict) else None
+        names = self._markdown_parts(layer).get(key)
+        if not names:
+            return None
+        entries = [table.get(name) for name in names]
+        if len(entries) == 1:
+            return entries[0] if isinstance(entries[0], dict) else None
+        if not all(isinstance(entry, dict) for entry in entries):
+            return None
+        parts = [dict(entry) for entry in entries if isinstance(entry, dict)]
+        merged = dict(parts[0])
+        for field in ("records", "bytes", "raw_bytes"):
+            values = [part.get(field) for part in parts]
+            if all(isinstance(v, int) and not isinstance(v, bool) for v in values):
+                merged[field] = sum(v for v in values if isinstance(v, int))
+            else:
+                merged.pop(field, None)
+        merged["parts"] = parts
+        return merged
 
     def shard(self, layer: str, key: str) -> _Shard:
         """The decoded shard of `layer` for `key`; an empty one if there is none.
@@ -566,25 +636,39 @@ class Snapshot:
         `CorruptBlob`) propagates and changes nothing: the snapshot is cached
         and the next read may succeed.
         """
-        entry = self.entry(layer, key)
-        if entry is None:
-            return _Shard([], 0)
         if layer not in MARKDOWN_LAYERS:
-            return self._decode(entry)
+            entry = self.entry(layer, key)
+            return _Shard([], 0) if entry is None else self._decode(entry)
+        # A key the writer split is its parts' rows, in part order, read as one
+        # shard; any part refused refuses the layer, as one shard would.
+        table = self._tables.get(layer) or {}
+        names = self._markdown_parts(layer).get(key) or []
+        shards: list[_Shard] = []
         try:
-            hexdigest = blob_hexdigest(entry)
-            inside = getattr(self.source, "inside", None)
-            if callable(inside) and not inside(hexdigest):
-                raise CorruptBlob(f"blob {hexdigest[:12]} is not a file inside the staged "
-                                    "snapshot; refused")
-            return self.source.decoded(hexdigest)
+            for name in names:
+                entry = table.get(name)
+                if not isinstance(entry, dict):
+                    raise CorruptBlob(f"the manifest's {layer} entry {name!r} is not an object")
+                hexdigest = blob_hexdigest(entry)
+                inside = getattr(self.source, "inside", None)
+                if callable(inside) and not inside(hexdigest):
+                    raise CorruptBlob(f"blob {hexdigest[:12]} is not a file inside the staged "
+                                      "snapshot; refused")
+                shards.append(self.source.decoded(hexdigest))
         except _UNREADABLE as exc:
             self._drop(layer, str(exc) or type(exc).__name__)
             return _Shard([], 0)
+        if not shards:
+            return _Shard([], 0)
+        if len(shards) == 1:
+            return shards[0]
+        return _Shard([row for shard in shards for row in shard.rows],
+                      sum(shard.raw_bytes for shard in shards))
 
     def _drop(self, layer: str, why: str) -> None:
         """`layer` reads as absent from now on, and `unreadable` says why."""
         self._tables[layer] = {}
+        self.__dict__.setdefault("_parts", {}).pop(layer, None)
         self.unreadable[layer] = why
 
     def _decode(self, entry: dict) -> _Shard:

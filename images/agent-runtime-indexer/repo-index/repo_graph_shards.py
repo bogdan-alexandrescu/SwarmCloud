@@ -116,9 +116,13 @@ section ids that survived. A FIFTH key, not `document_shards`, whose checker
 refuses any layer but `document`: an older image would refuse every new
 manifest in `referenced_blobs`, and its sweep would stop. Rows are pointers
 and the author's own lead of at most 200 characters, never a copy of the text
-and never a summary (owner, 2026-12-06). One shard is held to 1 MiB raw and the
-layer to 32 MiB (heuristic edges, then all edges, then sections go); every cut
-is named in `markdown.truncated`. Without a clone, or when the pass fails, the
+and never a summary (owner, 2026-12-06). One shard is held to 1 MiB raw by
+SPLITTING it, never by dropping rows: an oversize key is stored as the parts
+`<key>`, `<key>#2`, ... in document path order (`_split_shard`), which every
+reader that knows parts reads as the key's one shard (`shard_parts`), and a
+reader from before them still reads the first. The layer is held to 32 MiB
+(heuristic edges, then all edges, then sections go); every cut is named in
+`markdown.truncated`. Without a clone, or when the pass fails, the
 graph is written exactly as before, with `markdown.available` false and why.
 
 THE OVERVIEW (the same design, lane "Overview"). With the layer there, `build`
@@ -352,7 +356,7 @@ OVERVIEW_MODULE = "repo_index_overview"
 OVERVIEW_KEY = re.compile(r"^(?:\*|c[0-9]{1,9})$")
 #: The design's "Size bounds": the layer's raw bytes, and one shard's. The
 #: layer cap is enforced heuristic edges first, then all edges, then sections;
-#: a shard over its cap keeps its first rows in stored order and drops the rest.
+#: a shard over its cap is split into parts and loses no row (`_split_shard`).
 MAX_MARKDOWN_BYTES = 32 * 1024 * 1024
 MAX_MARKDOWN_SHARD_BYTES = 1024 * 1024
 #: An edge under this confidence is heuristic: the first group to go.
@@ -1079,7 +1083,7 @@ def _shard_all(document: dict, edges: list[dict], context: dict[str, list[dict]]
                ) -> tuple[dict, dict, dict, dict, dict, dict[str, bytes], int, int]:
     """(manifest shards, index shards, context shards, document shards, markdown
     shards, blobs by hex digest, stored bytes, raw bytes). `markdown` is
-    `_markdown_layers`' answer, already within its caps."""
+    `_markdown_layers`' answer, already within its caps and split into parts."""
     blobs: dict[str, bytes] = {}
     table = _encode_layers(_layers(document, edges), blobs)
     index_table = _encode_layers(_index_layers(document), blobs)
@@ -1182,16 +1186,88 @@ def _row_bytes(row: dict) -> int:
     return len(canonical(row)) + 1
 
 
-def _markdown_layers(rows: dict[str, list[dict]], level: int, cuts: dict[str, int]
+#: The field whose file part (before any `#`) names the document a row
+#: belongs to, per layer the shard cap splits: a section's doc, an edge's
+#: target (`doc_edges`) or source (`doc_out`).
+_MARKDOWN_DOCUMENT = {"sections": "path", "doc_edges": "to", "doc_out": "from"}
+#: A part key: `<key>#<n>`, n from 2. `module_of` never answers a key with a
+#: `#` in it (it cuts the id there), so a part can never be taken for a key.
+_PART_KEY = re.compile(r"^(.*)#([1-9][0-9]*)$")
+
+
+def part_key(key: str, part: int) -> str:
+    """The manifest key of a shard key's `part`th shard (1-based): the first is
+    the key itself, so a reader that knows no parts still finds it; the rest
+    are `<key>#<n>`."""
+    return key if part == 1 else f"{key}#{part}"
+
+
+def shard_parts(entries: Mapping[str, Any]) -> dict[str, list[str]]:
+    """{shard key: its manifest keys, in part order} over one layer's entries.
+
+    A key that is not `<key>#<n>` (n >= 2) is its own first part. A part whose
+    first is missing is still read, after the parts before it: the rows are
+    the layer's whichever shard holds them.
+    """
+    found: dict[str, list[tuple[int, str]]] = {}
+    for name in entries:
+        match = _PART_KEY.match(name)
+        if match is not None and int(match.group(2)) >= 2:
+            found.setdefault(match.group(1), []).append((int(match.group(2)), name))
+        else:
+            found.setdefault(name, []).append((1, name))
+    return {key: [name for _n, name in sorted(parts)] for key, parts in sorted(found.items())}
+
+
+def _split_shard(layer: str, rows: list[dict]) -> list[list[dict]]:
+    """One shard key's rows as consecutive parts of at most
+    `MAX_MARKDOWN_SHARD_BYTES` raw each, in document path order.
+
+    Every row is kept. A document's rows go into one part: a part is closed
+    when the next document would take it over the cap. A document over the
+    cap on its own starts a part of its own and runs over as many as it needs,
+    its rows in stored order, cut at a row; the next document starts a new
+    part. Deterministic: the same rows give the same parts on every build.
+    """
+    field = _MARKDOWN_DOCUMENT[layer]
+    documents: dict[str, list[dict]] = {}
+    for row in rows:
+        documents.setdefault(str(row.get(field)).split("#", 1)[0], []).append(row)
+    parts: list[list[dict]] = [[]]
+    size = 0
+    for path in sorted(documents):
+        ordered = sorted(documents[path], key=lambda r: (_ORDER[layer](r), canonical(r)))
+        weight = sum(_row_bytes(row) for row in ordered)
+        if parts[-1] and size + weight > MAX_MARKDOWN_SHARD_BYTES:
+            parts.append([])
+            size = 0
+        if weight <= MAX_MARKDOWN_SHARD_BYTES:
+            parts[-1].extend(ordered)
+            size += weight
+            continue
+        for row in ordered:
+            row_bytes = _row_bytes(row)
+            if parts[-1] and size + row_bytes > MAX_MARKDOWN_SHARD_BYTES:
+                parts.append([])
+                size = 0
+            parts[-1].append(row)
+            size += row_bytes
+        # The next document starts clean: a split document shares no part.
+        parts.append([])
+        size = 0
+    return [part for part in parts if part]
+
+
+def _markdown_layers(rows: dict[str, list[dict]], level: int
                      ) -> dict[str, dict[str, list[dict]]]:
     """The layer's shards with the first `level` groups of `MARKDOWN_DROP` dropped.
 
-    Each shard is held to `MAX_MARKDOWN_SHARD_BYTES` raw: it keeps its rows in
-    stored order (sections by path then line; edges by confidence, highest
-    first, then stored order) up to the cap, and each cut is added to `cuts`
-    as `markdown:shard:<layer>/<key>` with the rows it lost. A shard is never
-    split: a reader finds it by its key, and a second blob would be a second
-    lookup. A layer with no rows names no shard.
+    Each shard is held to `MAX_MARKDOWN_SHARD_BYTES` raw by SPLITTING, never by
+    dropping: a key whose rows are over the cap is stored as consecutive
+    parts, `<key>`, `<key>#2`, `<key>#3`... (`_split_shard`, `shard_parts`).
+    The first part keeps the key, so a reader from before parts still reads
+    it; every reader that knows parts reads the key's parts as one shard. A
+    layer with no rows names no shard.
     """
     edges = [] if level >= 2 else rows.get("edges") or []
     if level == 1:
@@ -1206,21 +1282,13 @@ def _markdown_layers(rows: dict[str, list[dict]], level: int, cuts: dict[str, in
                                                        []).append(edge)
         grouped.setdefault("doc_out", {}).setdefault(module_of(str(edge.get("from"))),
                                                      []).append(edge)
+    split: dict[str, dict[str, list[dict]]] = {}
     for layer, shards in grouped.items():
+        split[layer] = {}
         for key, shard in shards.items():
-            ordered = sorted(shard, key=lambda r, layer=layer: (
-                0.0 if layer == "sections" else -_confidence(r), _ORDER[layer](r),
-                canonical(r)))
-            kept, size = [], 0
-            for row in ordered:
-                size += _row_bytes(row)
-                if size > MAX_MARKDOWN_SHARD_BYTES:
-                    break
-                kept.append(row)
-            if len(kept) < len(ordered):
-                cuts[f"markdown:shard:{layer}/{key}"] = len(ordered) - len(kept)
-            shards[key] = kept
-    return grouped
+            for number, part in enumerate(_split_shard(layer, shard), start=1):
+                split[layer][part_key(key, number)] = part
+    return split
 
 
 def _markdown_group_rows(rows: dict[str, list[dict]], level: int) -> int:
@@ -1309,15 +1377,15 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
     md_rows, markdown_meta = _markdown_meta(markdown)
     markdown_truncated = set(str(t) for t in markdown_meta.get("truncated") or [])
     markdown_dropped = {str(k): v for k, v in dict(markdown_meta.get("dropped") or {}).items()}
-    # The layer's own 32 MiB cap, after each shard's 1 MiB cap: heuristic
-    # edges, then all edges, then the sections.
-    level, cuts = 0, {}
-    grouped = _markdown_layers(md_rows, level, cuts)
+    # The layer's own 32 MiB cap: heuristic edges, then all edges, then the
+    # sections. Each shard's 1 MiB cap splits a shard and drops nothing.
+    level = 0
+    grouped = _markdown_layers(md_rows, level)
     while level < len(MARKDOWN_DROP) and _markdown_raw(grouped) > MAX_MARKDOWN_BYTES:
         if _markdown_group_rows(md_rows, level):
             markdown_truncated.add(MARKDOWN_DROP[level][0])
-        level, cuts = level + 1, {}
-        grouped = _markdown_layers(md_rows, level, cuts)
+        level += 1
+        grouped = _markdown_layers(md_rows, level)
     # The overview: rendered once, from the rows before any cap or drop, and
     # kept under all of them (document-layer.md, "Where it lives": "The
     # overview is kept"). Bounded by its own module, so it is not in the
@@ -1345,8 +1413,8 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
         if _markdown_group_rows(md_rows, level):
             truncated.add(MARKDOWN_DROP[level][0])
             markdown_truncated.add(MARKDOWN_DROP[level][0])
-        level, cuts = level + 1, {}
-        grouped = _markdown_layers(md_rows, level, cuts)
+        level += 1
+        grouped = _markdown_layers(md_rows, level)
         table, index_table, context_table, document_table, markdown_table, blobs, stored, \
             raw = shard()
     for name, dropped in CONTEXT_DROP:
@@ -1368,8 +1436,6 @@ def build(document: dict, *, tenant_id: str, repo_id: str,
         truncated.add("call_edges:symbol")
         table, index_table, context_table, document_table, markdown_table, blobs, stored, \
             raw = shard()
-    markdown_truncated.update(cuts)
-    markdown_dropped.update(cuts)
     if stored > max_commit_bytes:
         raise ValueError(
             f"the graph of {document['commit_sha']} is {stored} bytes stored with only "
@@ -1817,7 +1883,10 @@ def _markdown_rows(store: Store, manifest: dict, *, tenant_id: str, repo_id: str
         # A version newer than this reader knows is the layer being absent.
         raise _Absent("the manifest holds no markdown layer this reader knows")
     entries = _markdown_shards(manifest).get(layer) or {}
-    keys = sorted(entries) if path is None else [k for k in [module_of(path)] if k in entries]
+    # A key's parts (`<key>`, `<key>#2`, ...) are read as its one shard.
+    parts = shard_parts(entries)
+    keys = [name for key in (parts if path is None else [module_of(path)])
+            for name in parts.get(key, [])]
     digests = [entries[k]["blob"].split(":", 1)[1] for k in keys]
     try:
         fetched = _get_many(store, [blob_key(tenant_id, repo_id, h) for h in digests])
@@ -1846,7 +1915,8 @@ def read_markdown(store: Store, *, tenant_id: str, repo_id: str, commit_sha: str
                   manifest_digest: str | None = None) -> list[dict]:
     """A document layer's rows (docs/design/document-layer.md): every row, or a path's.
 
-    For a path, the shard of its directory (`module_of`) is read, and keeps
+    For a path, the shard of its directory (`module_of`), every part of it,
+    is read, and keeps
     the sections of that doc (`sections`), the edges into the path or a
     section or symbol of it (`doc_edges`), or the edges out of it (`doc_out`).
     Every blob is checked against its name before it is decompressed, as
