@@ -119,6 +119,12 @@ export const ROUTE_PARAMS = {
       scope: oneOf<'mine' | 'all'>(['mine', 'all'], 'mine', 'replace'),
       type: text('push'),
       proposes: flag('replace'),
+      // The list's state-word filter, the Firings view and page, and the
+      // history timeline's page (issue 524): written in place.
+      state: text('replace', { sharesReservedName: true }),
+      firings: oneOf<'table' | 'timeline'>(['table', 'timeline'], 'table', 'replace'),
+      page: text('replace'),
+      hpage: text('replace'),
     },
   },
   // One inbox item, the kind filter, and the Pipeline board it was opened from with that board's filters.
