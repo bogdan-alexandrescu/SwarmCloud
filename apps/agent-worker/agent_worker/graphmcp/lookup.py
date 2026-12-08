@@ -1428,51 +1428,63 @@ DOC_FIRST_PER_DOCUMENT = 2
 DOC_DIVERSE_ROWS = 10
 
 
-def _doc_fields(row: Mapping[str, Any], title: str) -> tuple[list[str], ...]:
-    heading = row.get("heading")
-    parts = [str(p) for p in heading if isinstance(p, str)] if isinstance(heading, list) else []
-    leaf = tokenize(parts[-1]) if parts else []
-    above = tokenize(" ".join(parts[:-1]))
-    lead = tokenize(str(row.get("lead") or ""))
-    document = tokenize(" ".join([str(row.get("path") or "").replace("/", " "), title]))
-    return leaf, above, lead, document
-
-
 def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
     """(score, section) for every section any query term matches, in the order
-    doc-search prints them."""
-    wanted = sorted(set(tokenize(words)))
-    titles: dict[str, str] = {}
-    for row in sorted(sections, key=lambda r: _span(r)[0]):
+    doc-search prints them. Every row is tokenized once (a document's path and
+    title and a run of ancestor headings once for all the rows sharing them);
+    only a row holding a query term is scored."""
+    wanted = set(tokenize(words))
+    titles: dict[str, tuple[int, str]] = {}
+    for row in sections:
         heading = row.get("heading")
         if isinstance(heading, list) and heading and isinstance(heading[0], str):
-            titles.setdefault(str(row.get("path")), heading[0])
-    fields = [_doc_fields(row, titles.get(str(row.get("path")), "")) for row in sections]
-    count = max(len(sections), 1)
-    average = [max(sum(len(f[i]) for f in fields) / count, 1.0) for i in range(4)]
+            path, start = str(row.get("path")), _span(row)[0]
+            if path not in titles or start < titles[path][0]:
+                titles[path] = (start, heading[0])
+    documents: dict[str, list[str]] = {}
+    ancestors: dict[tuple[str, ...], list[str]] = {}
+    lengths = [0, 0, 0, 0]
+    found: list[tuple[dict, tuple[list[str], ...], set[str]]] = []
     frequency: dict[str, int] = {}
-    for found in fields:
-        present = set(found[0]) | set(found[1]) | set(found[2]) | set(found[3])
-        for term in present.intersection(wanted):
-            frequency[term] = frequency.get(term, 0) + 1
+    for row in sections:
+        heading = row.get("heading")
+        parts = tuple(str(p) for p in heading if isinstance(p, str)) \
+            if isinstance(heading, list) else ()
+        path = str(row.get("path"))
+        document = documents.get(path)
+        if document is None:
+            document = documents[path] = tokenize(
+                path.replace("/", " ") + " " + titles.get(path, (0, ""))[1])
+        above = ancestors.get(parts[:-1])
+        if above is None:
+            above = ancestors[parts[:-1]] = tokenize(" ".join(parts[:-1]))
+        fields = (tokenize(parts[-1]) if parts else [], above,
+                  tokenize(str(row.get("lead") or "")), document)
+        for i, field in enumerate(fields):
+            lengths[i] += len(field)
+        present = wanted.intersection(fields[0]).union(
+            wanted.intersection(fields[1]), wanted.intersection(fields[2]),
+            wanted.intersection(fields[3]))
+        if present:
+            found.append((row, fields, present))
+            for term in present:
+                frequency[term] = frequency.get(term, 0) + 1
+    count = max(len(sections), 1)
+    average = [max(length / count, 1.0) for length in lengths]
     idf = {term: math.log(1.0 + (count - df + 0.5) / (df + 0.5))
            for term, df in frequency.items()}
     total = sum(idf.values()) or 1.0
     scored: list[tuple[float, dict]] = []
-    for row, found in zip(sections, fields):
+    for row, fields, present in found:
+        norms = [1.0 - DOC_FIELD_B[i] + DOC_FIELD_B[i] * len(fields[i]) / average[i]
+                 for i in range(4)]
         score = 0.0
-        matched = 0.0
-        for term in idf:
-            weighted = sum(DOC_FIELD_WEIGHT[i] * found[i].count(term)
-                           / (1.0 - DOC_FIELD_B[i] + DOC_FIELD_B[i] * len(found[i]) / average[i])
-                           for i in range(4) if found[i])
-            if not weighted:
-                continue
-            matched += idf[term]
+        for term in present:
+            weighted = sum(DOC_FIELD_WEIGHT[i] * fields[i].count(term) / norms[i]
+                           for i in range(4))
             score += idf[term] * weighted * (BM25_K1 + 1.0) / (weighted + BM25_K1)
-        if score > 0:
-            score *= (matched / total) ** DOC_COVERAGE
-            scored.append((round(score, 3), row))
+        score *= (sum(idf[term] for term in present) / total) ** DOC_COVERAGE
+        scored.append((round(score, 3), row))
     scored.sort(key=lambda pair: (-pair[0], str(pair[1].get("path")), _span(pair[1])[0]))
     first: list[tuple[float, dict]] = []
     later: list[tuple[float, dict]] = []
