@@ -482,3 +482,155 @@ def test_an_odd_path_and_heading_are_shown_escaped_not_dropped(built):
 
 def test_tools_version_moved_with_the_document_layer():
     assert tools.TOOLS_VERSION == "5"
+
+
+# --- a key the writer split over its shard cap reads as one key -------------------
+
+#: docs/'s sections, and the edges into src/pkg/users.py and out of docs/, each
+#: over the writer's real 1 MiB shard cap: 40 docs of 100 sections each.
+SPLIT_DOCS = {
+    f"docs/big_{number:03d}.md": f"# Big {number}\n\n" + "".join(
+        f"## Part {part}\n\nPart {part} of big {number} explains `{USERS}` and "
+        "`load_user` in some detail.\n\n" for part in range(100))
+    for number in range(40)}
+
+
+@pytest.fixture(scope="module")
+def split(tmp_path_factory) -> dict:
+    """The committed tree plus `SPLIT_DOCS`, through the real writer: a snapshot
+    whose `sections`, `doc_edges` and `doc_out` each hold a split key."""
+    root = tmp_path_factory.mktemp("markdown-split")
+    repo = fx.build_repo(root / "repo", FILES)
+    writer = gf.load_tool("repo_graph_shards")
+    graph = gf.graph_of(repo)
+    tracked = {path: text.encode() for path, text in {**FILES, **SPLIT_DOCS}.items()}
+    markdown = writer.markdown_rows(tracked.get, list(tracked),
+                                    symbols=[s["id"] for s in graph["symbols"]],
+                                    withhold=_no_credentials)
+    given = copy.deepcopy(markdown)
+    _key, manifest, blobs = writer.build(graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID,
+                                         markdown=markdown)
+    return {"writer": writer, "given": given, "manifest": json.loads(manifest),
+            "staged": write(manifest, blobs, root / "staged")}
+
+
+def _split_keys(manifest: dict, layer: str) -> list[str]:
+    return sorted(key for key in manifest["markdown_shards"][layer] if "#" in key)
+
+
+def test_the_reader_splits_keys_as_the_writer_does(split):
+    writer = split["writer"]
+    assert snapshot_module._PART_KEY.pattern == writer._PART_KEY.pattern
+    for layer in ("sections", "doc_edges", "doc_out"):
+        table = split["manifest"]["markdown_shards"][layer]
+        assert snapshot_module.shard_parts(table) == writer.shard_parts(table)
+
+
+def test_every_row_of_a_split_key_reads_through_the_snapshot(split):
+    manifest, given = split["manifest"], split["given"]["rows"]
+    assert manifest["markdown"]["truncated"] == []
+    for layer in ("sections", "doc_edges", "doc_out"):
+        assert _split_keys(manifest, layer), f"the fixture splits no {layer} key"
+    snap = Snapshot(split["staged"])
+    # One key per directory, whatever the parts: no part is listed as a key.
+    for layer in ("sections", "doc_edges", "doc_out"):
+        keys = snap.keys(layer)
+        assert keys == sorted({key.split("#", 1)[0]
+                               for key in manifest["markdown_shards"][layer]})
+        assert not [key for key in keys if "#" in key]
+    assert _canon(snap.markdown("sections")) == _canon(given["sections"])
+    assert _canon(snap.markdown("doc_edges")) == _canon(given["edges"])
+    assert _canon(snap.markdown("doc_out")) == _canon(given["edges"])
+    # By path: a doc in the last part, the edges into one file, out of one doc.
+    last = sorted(SPLIT_DOCS)[-1]
+    assert _canon(snap.markdown("sections", path=last)) == _canon(
+        [r for r in given["sections"] if r["path"] == last])
+    assert _canon(snap.markdown("doc_edges", path=USERS)) == _canon(
+        [e for e in given["edges"] if e["to"].split("#", 1)[0] == USERS])
+    assert _canon(snap.markdown("doc_out", path=last)) == _canon(
+        [e for e in given["edges"] if e["from"].split("#", 1)[0] == last])
+    assert snap.unreadable == {} and snap.unstaged == []
+
+
+def test_a_split_keys_entry_and_index_page_count_every_part(split):
+    manifest = split["manifest"]
+    snap = Snapshot(split["staged"])
+    table = manifest["markdown_shards"]["sections"]
+    parts = [name for name in table if name.split("#", 1)[0] == "docs"]
+    assert len(parts) >= 2
+    entry = snap.entry("sections", "docs")
+    assert entry is not None
+    assert entry["records"] == sum(table[name]["records"] for name in parts)
+    assert entry["records"] == len(snap.shard("sections", "docs").rows)
+    assert entry["parts"] == [table[name] for name in
+                              snapshot_module.shard_parts(table)["docs"]]
+    assert snap.entry("sections", "docs#2") is None
+    answer, failed = call(snap, "index", {"layer": "sections", "key": "docs"})
+    assert not failed and answer["total"] == entry["records"]
+    listed, failed = call(snap, "index", {"layer": "sections"})
+    assert not failed and listed["keys"] == len(snap.keys("sections"))
+
+
+def test_a_later_part_whose_bytes_are_not_its_name_refuses_the_layer(split, tmp_path):
+    staged = tmp_path / "s"
+    shutil.copytree(split["staged"], staged)
+    later = split["manifest"]["markdown_shards"]["sections"][
+        _split_keys(split["manifest"], "sections")[-1]]
+    _blob(staged, later).write_bytes(gzip.compress(b'{"path":"docs/x.md"}\n', mtime=0))
+    snap = Snapshot(staged)
+    assert snap.markdown("sections", path=sorted(SPLIT_DOCS)[-1]) == []
+    assert "sections" in snap.unreadable and not snap.has_layer("sections")
+    assert snap.keys("sections") == [] and snap.entry("sections", "docs") is None
+    assert snap.markdown("doc_edges"), "the other layers still read"
+
+
+def test_a_later_part_that_links_outside_the_snapshot_is_refused(split, tmp_path):
+    staged = tmp_path / "s"
+    shutil.copytree(split["staged"], staged)
+    blob = _blob(staged, split["manifest"]["markdown_shards"]["doc_out"][
+        _split_keys(split["manifest"], "doc_out")[-1]])
+    elsewhere = tmp_path / "elsewhere" / blob.name
+    elsewhere.parent.mkdir()
+    shutil.move(blob, elsewhere)
+    blob.symlink_to(elsewhere)
+    snap = Snapshot(staged)
+    assert snap.markdown("doc_out") == [] and "doc_out" in snap.unreadable
+
+
+class _FailsOn:
+    """A source whose read of one blob fails once as a store fault, then recovers."""
+
+    def __init__(self, inner: snapshot_module.DirectorySource, hexdigest: str) -> None:
+        self.inner, self.hexdigest, self.failures = inner, hexdigest, 1
+
+    def decoded(self, hexdigest: str):
+        if hexdigest == self.hexdigest and self.failures:
+            self.failures -= 1
+            raise _StoreUnavailable("storage answered HTTP 503")
+        return self.inner.decoded(hexdigest)
+
+
+def test_a_store_fault_on_a_later_part_drops_nothing(split):
+    later = split["manifest"]["markdown_shards"]["sections"][
+        _split_keys(split["manifest"], "sections")[-1]]
+    source = _FailsOn(snapshot_module.DirectorySource(split["staged"]),
+                      later["blob"].split(":", 1)[1])
+    snap = Snapshot.from_manifest((split["staged"] / "manifest.json").read_bytes(),
+                                  manifest_digest=None, source=source)
+    with pytest.raises(_StoreUnavailable):
+        snap.markdown("sections")
+    assert snap.unreadable == {} and snap.has_layer("sections")
+    assert _canon(snap.markdown("sections")) == _canon(split["given"]["rows"]["sections"])
+
+
+def test_a_snapshot_written_without_split_keys_reads_as_before(built):
+    """The shape every snapshot before parts has: no key holds a `#`, and each
+    key reads its one shard exactly as its manifest entry names it."""
+    manifest = built["manifest"]
+    snap = Snapshot(built["with"])
+    for layer in MARKDOWN_LAYERS:
+        table = manifest["markdown_shards"].get(layer) or {}
+        assert not [key for key in table if "#" in key]
+        assert snap.keys(layer) == sorted(table)
+        for key, entry in table.items():
+            assert snap.entry(layer, key) == entry
