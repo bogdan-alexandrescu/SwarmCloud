@@ -2900,7 +2900,8 @@ function SectionBody({
   // One QA dispatch's run page (`/qa-runs/<group_id>`, QAENV-UI-RUNPAGE), under
   // Config › Repositories › QA targets: its address is that tab's `qarun=<id>`.
   const qarun = `${sectionId}/${tab}` === 'config/repositories' && view !== null ? readParam('config/repositories', view, 'qarun') : null
-  if (qarun !== null && qarun !== '') return <QaRunGroupScreen groupId={qarun} go={go} />
+  // Keyed on the group, so Back or Forward between two groups never shows the other's legs (issue 523).
+  if (qarun !== null && qarun !== '') return <QaRunGroupScreen key={qarun} groupId={qarun} go={go} />
   // A plugin step's interview (`/runs?interview=<task>`) and a planner run's
   // proposal (`/runs?proposal=<run>`), full pages on the Runs tab's query.
   const interview = `${sectionId}/${tab}` === 'work/runs' ? interviewPageOf(view) : null

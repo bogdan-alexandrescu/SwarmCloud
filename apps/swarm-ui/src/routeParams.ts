@@ -151,6 +151,13 @@ export const ROUTE_PARAMS = {
   // API reads' failures-only filter.
   'capacity/api-reads': { params: { failed: flag('replace') } },
 
+  // WORK › SUBMIT's forms (issue 523), closed: the issue a link hands Submit
+  // from a GitHub issue (`owner/repo#N`, read on mount: the preview loads,
+  // nothing is submitted), and the runner profile and repository handed to
+  // Start an agent. The prompt never rides in the address.
+  'work/new-issue': { params: { issue: text('push') } },
+  'work/new': { params: { profile: text('replace'), repo: text('replace') } },
+
   // OPEN ROUTES: the whole query rides in `view` today. Declared are the keys
   // their screens read (lanes.ts, outcomes.ts, workflowlist.ts, Runs.tsx,
   // Repositories.tsx, paths.ts' secretsLinkView, workspacePaths.ts, App's
@@ -168,6 +175,19 @@ export const ROUTE_PARAMS = {
       kind: text('replace'),
       profile: text('replace'),
       state: text('replace', { sharesReservedName: true }),
+      // TIMELINE › OUTCOMES (outcomes.ts parseView, issue 523): a figure's or a
+      // Reliability cell's rows are an opened list, so Back closes it; the
+      // rest are the ledger's filters, replaced in place.
+      rows: text('push'),
+      at: text('push'),
+      rows_key: text('push'),
+      bucket: text('replace'),
+      group: text('replace'),
+      scope: text('replace'),
+      tenant: text('replace'),
+      exclude_tenant: text('replace'),
+      submitted_by: text('replace'),
+      table: text('replace'),
     },
   },
   'work/workflows': {
@@ -185,6 +205,12 @@ export const ROUTE_PARAMS = {
       // The Changes tab's step filter and opened file (WorkflowChanges.tsx).
       step: text('replace'),
       file: text('push'),
+      // The step picked on a workflow's grid or table, and the workflow a list
+      // row opened in the inspector: opened items (issue 523).
+      pick: text('push'),
+      open: text('push'),
+      // 'Load 100 older' pages read again on a reload: paging replaces.
+      older: text('replace'),
     },
   },
   'work/runs': {
@@ -200,6 +226,8 @@ export const ROUTE_PARAMS = {
       // The plugin interview's two full pages (interviewPaths.ts).
       interview: text('push'),
       proposal: text('push'),
+      // 'Show older runs' pages read again on a reload: paging replaces.
+      older: text('replace'),
     },
   },
   'config/repositories': {
@@ -214,6 +242,8 @@ export const ROUTE_PARAMS = {
       page: text('replace'),
       // One QA dispatch's run page (`/qa-runs/<group_id>`).
       qarun: text('push'),
+      // The environment picked on that run page (issue 523).
+      env: text('push'),
     },
   },
   'config/secrets': {
@@ -546,6 +576,33 @@ export function scoped(prefix: string): {
     readAs: (view, name, parse, fallback) => parseWith(rawOf(view, prefixedKey(prefix, name)), parse, fallback),
     write: (view, name, value, fallback) => writeRaw(view, prefixedKey(prefix, name), value, fallback),
   }
+}
+
+/**
+ * The pairs of `view` a screen will not take, for its 'Ignored x=y' notice
+ * (`{kind: 'ignored', pairs}`). `checks` maps a key to a predicate over its raw
+ * value; each present, non-empty value of a checked key that its predicate
+ * refuses is returned, in view order. An unchecked key is never refused (an
+ * open route passes it through), and an empty value reads as absent. A
+ * reserved sign-in or one-time key is never returned, so a token is never
+ * echoed; the one exception is `state` when the screen checks it as its own
+ * filter -- and, given `routeKey`, only on a route that registers it so.
+ */
+export function refusedPairs(
+  view: string | null | undefined,
+  checks: Readonly<Record<string, (raw: string) => boolean>>,
+  routeKey?: string,
+): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  for (const [k, v] of new URLSearchParams((view ?? '').replace(/^\?/, ''))) {
+    if (v === '' || !Object.prototype.hasOwnProperty.call(checks, k)) continue
+    if (isReserved(k)) {
+      if (k !== SHAREABLE_RESERVED) continue
+      if (routeKey !== undefined && REGISTRY.spec(routeKey, k)?.sharesReservedName !== true) continue
+    }
+    if (!checks[k]!(v)) out.push([k, v])
+  }
+  return out
 }
 
 // ---------------------------------------------------------------- id segments

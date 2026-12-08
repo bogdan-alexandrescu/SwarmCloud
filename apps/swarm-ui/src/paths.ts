@@ -244,8 +244,11 @@ const QA_LINK_PATH = /^\/qa-targets\/[^/]+\/(credential|challenge-bypass)$/
  * targets, as Config proposal E's S9b draws its breadcrumb, so its address
  * rides on that tab's query as `qarun=<id>`, the way a repository does.
  */
-export function qaRunAddress(groupId: string): string {
-  return `config/repositories?${new URLSearchParams({ qarun: groupId }).toString()}`
+export function qaRunAddress(groupId: string, env: string | null = null): string {
+  // The environment picked on the page rides beside it (`?env=`, issue 523).
+  const q = new URLSearchParams({ qarun: groupId })
+  if (env !== null && env !== '') q.set('env', env)
+  return `config/repositories?${q.toString()}`
 }
 
 /** The scopes a key link may name; anything else is dropped, not guessed at. */
@@ -864,7 +867,11 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
   if (bare === 'config/repositories' && query !== '') {
     const q = new URLSearchParams(query)
     const qarun = q.get('qarun')
-    if (qarun !== null && qarun !== '') return `/qa-runs/${encodeURIComponent(qarun)}`
+    if (qarun !== null && qarun !== '') {
+      const env = q.get('env')
+      const base = `/qa-runs/${encodeURIComponent(qarun)}`
+      return env === null || env === '' ? base : `${base}?${new URLSearchParams({ env }).toString()}`
+    }
     const page = q.get('page')
     const repo = q.get('repo')
     // Register keeps the repository a dashed card picked (REPOS-FOLLOWUPS), so
@@ -1001,13 +1008,20 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     // `addressToPath` took them off: the two stay exact inverses.
     const last = seg[seg.length - 1] ?? ''
     const pane = seg.length >= 3 && WORKFLOW_PANES.includes(last) ? last : null
-    const idSegs = pane === null ? seg.slice(1) : seg.slice(1, -1)
+    // A LAST SEGMENT THAT IS NO PANE (`/workflows/wf_1/bogus`, issue 523) is a
+    // bad pane, not part of the id: the address writes an id's slash as %2F,
+    // one segment, so a raw extra segment never named a workflow. It opens the
+    // workflow's Graph, saying which pane was ignored, rather than 'no such
+    // workflow' for `wf_1/bogus`.
+    const badPane = pane === null && seg.length >= 3 ? last : null
+    const idSegs = pane === null && badPane === null ? seg.slice(1) : seg.slice(1, -1)
     const wf = decodeSegment(idSegs.join('/'))
     if (wf === null) return notFound('work/workflows', 'Workflow')
     const params = new URLSearchParams({ wf })
     if (pane !== null) params.append('tab', pane)
     for (const [k, v] of new URLSearchParams(query)) if (k !== 'wf' && (pane === null || k !== 'tab')) params.append(k, v)
-    return plain(`work/workflows?${params.toString()}`)
+    const address = `work/workflows?${params.toString()}`
+    return badPane === null ? plain(address) : { address, agentTab: null, notice: { kind: 'ignored', pairs: [['tab', badPane]] } }
   }
 
   if (seg[0] === 'runs' && seg.length >= 2) {
@@ -1059,7 +1073,7 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
 
   if (seg[0] === 'qa-runs' && seg.length === 2 && seg[1] !== '') {
     const group = decodeSegment(seg[1]!)
-    return group === null ? notFound(QA_LINK_ADDRESS, 'QA run') : plain(qaRunAddress(group))
+    return group === null ? notFound(QA_LINK_ADDRESS, 'QA run') : plain(qaRunAddress(group, new URLSearchParams(query).get('env')))
   }
 
   // A repository's pages: `/config/repositories/<id>/...`, and the same tail
