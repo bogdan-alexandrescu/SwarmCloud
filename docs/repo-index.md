@@ -1329,6 +1329,106 @@ line by line:
     swarm-lookup doc-search WORDS...
     swarm-lookup overview [PAGE NAME] [--all]
 
+**The edges a document answer shows, by evidence kind.** The Markdown pass
+(`images/agent-runtime-indexer/repo-index/repo_index_markdown.py`, its
+`CONFIDENCE` table) emits these evidence kinds, each with one declared
+confidence:
+
+| edge | evidence | confidence |
+|---|---|---|
+| section links to a file or directory | `link` | 1.0 |
+| section links to a section | `link-anchor` | 1.0 |
+| section names a file (inline code that is a tracked path) | `code-path` | 0.95; 0.8 for a directory |
+| section names a file (a path relative to the doc) | `code-relative` | 0.85 |
+| section names a file (a bare path with a `/` in prose) | `bare-path` | 0.8 |
+| section names a file (a unique path suffix, two segments or more) | `code-path-suffix` | 0.75 |
+| section names a file (a unique basename) | `code-basename` | 0.5 |
+| section names a symbol (`path::qualname` that is a symbol id) | `code-symbol-id` | 0.95 |
+| section names a symbol (a unique qualified name) | `code-qualname` | 0.75 |
+| section names a symbol (`path::name` reached through a suffix, a basename or the end of a qualname) | `code-path-symbol` | 0.75 |
+| section names a symbol (the unique tail of a qualified name) | `code-qualname-tail` | 0.6 |
+| section names a symbol (a bare identifier) | `code-name` | 0.5 |
+| source file names a doc | `code-text` | 0.9 |
+| source file names a section | `code-text-section` | 0.8 |
+
+**`docs-for`** lists the edges the context pack would show: confidence at
+least `DOC_MIN_CONFIDENCE` (0.8, imported from `contextpack.retrieve`, never
+restated in the lookup). The weaker ones are counted on one line per answer,
+by evidence kind, for example `not shown: 4 weaker mentions under confidence
+0.8: 3 code-qualname, 1 code-path-symbol`. Since the extractor added the path
+suffix and qualified-name shapes, a hidden edge is not always a guess from a
+bare word, so the line names what each one is. A subject that is a file
+counts every symbol of the file. A subject that is a class (a `def` kind in
+`MEMBER_KINDS`) also counts the edges to its members, `path#Class.member`:
+a section that names two methods of a class names the class. Each row
+prints the member it links to, and the same confidence gate applies. A
+function or method subject counts only itself. `def` is asked for the kind
+only when the edge shard holds an edge to such a dotted name, so an answer
+with nothing to count costs no extra question. A row prints its section's
+place and heading, which live in the `sections` shard of the document's
+directory: one shard holds every document of `docs/`, about 2,400 rows here.
+docs-for does not page all of it for the few sections its edges name. The
+writer stores a shard's rows grouped by document in path order, and `index`'s
+cursor is an offset into that order, so a few one-page probes find where the
+document's rows start, and only its own pages are read, with just the fields
+the row prints (`DOCS_FOR_FIELDS`). If any named section is not found that
+way, the whole shard is read as before, so no section is missed. Measured on
+a real index of this repository, whole command, median of seven: a class
+subject (`apps/agent-worker/agent_worker/graphmcp/snapshot.py#Snapshot`)
+takes 1.41 s, against 1.36 s on origin/main, which answered UNKNOWN for a class
+and read no section at all (1.04 times). A file subject
+(`apps/agent-worker/agent_worker/graphmcp/snapshot.py`) takes 1.43 s, against
+2.12 s on origin/main.
+
+**`doc-search`** ranks a section by BM25F over what its row already stores,
+with no body text: its own heading (weight 1), the headings above it,
+including the document's title (1), its 200-character lead (1.5), and its
+document's path and title (1). Every field has BM25's usual length
+normalisation (`b` 0.75). A score is also scaled by the square root of the
+share of the question's idf the row matches, so a row that repeats one common
+word ranks under one that matches several. The first ten rows hold at most
+three sections of one document (`DOC_FIRST_PER_DOCUMENT`,
+`DOC_DIVERSE_ROWS`); the document's other sections follow in score order on
+later rows and pages, so every match is still reachable.
+
+The constants were judged on a development set of 38 questions over this
+repository's docs (`tests/unit/worker/graph_lookup_doc_devset.jsonl`). Its
+first version shared nine target sections with the benchmark's questions, and
+a later review named a tenth. Those rows were replaced, and the lookup tests
+keep the ten targets as a stored list that no development row may use. The
+list holds only the targets those reviews named, so it is a guard against
+those ten, not a proof that no other benchmark target is in the set. The
+result was checked on 22 held-out questions written before the judging and
+kept out of the repository. On a real index of this repository (the tree
+without `benchmarks/document-layer`), first-three hits are:
+
+| ranking | development set (38), before the tenth row was replaced | held out (22) | development set (38) as it stands |
+|---|---|---|---|
+| origin/main's BM25 over heading path and lead | 10 | 8 | 14 |
+| this ranking's first constants (heading weight 3, `b` 0.3 for the short fields, the full idf share, two sections per document) | 8 | 7 | 17 with the heading weight on the leaf heading, 15 on both heading fields |
+| this ranking as it ships | 14 | 8 | 16 |
+
+The first constants were under origin/main on both sets at first, so they
+were dropped. A wide range of settings scored 14 and 8; none of the settings
+best on the development set scored more than 8 held out, so the held-out
+result is "no worse than origin/main", not a gain. After the tenth row was
+replaced the constants were judged again on the development set (the held-out
+questions were not re-run): no single change of one constant scores above 16
+(heading weight 3, every weight 1, a lead weight of 2, `b` 0.3 and four
+sections per document score 16; the full share, no share and two sections per
+document 15). The first constants together score one question more under one
+reading, which does not outweigh their held-out loss, so the constants stay.
+A document-level lift, from the headings of the whole document, was tried and
+left out: it put a document's every section above the right one. The
+remaining misses mostly ask in words that only a section's body holds, and
+the index stores no body text.
+
+**`overview --all`** prints a community's name in the command column only
+when the redaction rules find nothing in that printed command. Otherwise, and
+for namesakes, the row opens the page by its id. An ambiguous page name is
+answered through the same page helper as every other list, with the 4 KiB cap
+and the `cut` trailer.
+
 Every answer comes from the graph tool server's own handler,
 `tools.HANDLERS["lookup"]`, over the same delivery as the MCP tools: the
 staged snapshot, or the shared graph service with the step's own ticket
