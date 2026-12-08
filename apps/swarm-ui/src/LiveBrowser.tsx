@@ -796,6 +796,7 @@ export function LiveBrowserPane({
   theater: openTheater = false,
   onHandoffReady,
   onPicture,
+  go,
 }: {
   task: Task
   live: LiveState
@@ -810,6 +811,8 @@ export function LiveBrowserPane({
   theater?: boolean
   /** "I'm ready to sign in" was accepted: the agent's view reads the task again. */
   onHandoffReady?: () => void
+  /** App's router, for the theater's prev, next and OTHER LIVE links. */
+  go?: (to: string) => void
 }) {
   const [logs, setLogs] = useState(false)
   // The element noVNC draws into, for the theater to borrow; null until LiveScreen has mounted it.
@@ -843,13 +846,14 @@ export function LiveBrowserPane({
   const unused = useAgentUnused(open, task.state)
 
   // THE THEATER ASKED FOR IS HELD THROUGH START-UP (part of archived issue 1346, comment
-  // 3). The router reads `?theater=1` on arrival only and writes the bar back
-  // without it (App.tsx `Route.theater`), and <TheaterHost> is drawn only
-  // once a session exists: a tab opened while the browser was starting read
-  // `openTheater` after the route had dropped it, and opened without the
-  // theater. The request is kept here from arrival (or a later ask) and
-  // spent on the first host drawn, so a browser that restarts does not
-  // reopen a theater the person closed.
+  // 3). <TheaterHost> is drawn only once a session exists. `theater=1` now
+  // stays in the route's view (issue 522: the route is the one writer, and
+  // the host opens from it), so a tab opened while the browser was starting
+  // still finds it; the request is also kept here from arrival (or a later
+  // ask) and spent on the first host drawn, which writes it back into the
+  // view should a route write have dropped it in between. Closing takes it
+  // off the view, so a browser that restarts does not reopen a theater the
+  // person closed.
   const theaterAsked = useRef(openTheater)
   const theaterWas = useRef(openTheater)
   if (openTheater && !theaterWas.current) theaterAsked.current = true
@@ -1007,6 +1011,7 @@ export function LiveBrowserPane({
     <TheaterHost
       session={theater}
       initiallyOpen={theaterAsked.current}
+      go={go}
       strip={strip}
       handoff={handoff}
       logs={<AgentLogs task={task} />}

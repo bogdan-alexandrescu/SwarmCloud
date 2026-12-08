@@ -2604,7 +2604,7 @@ table.pools .was { margin-left: 5px; font-size: var(--t-micro); color: var(--tex
 .ag-wall-card.is-tablet.is-portrait { --frame-ratio: 3 / 4; --frame-w: calc(var(--wall-frame-h, 180px) * 3 / 4); }
 .ag-wall-card.is-tablet.is-landscape { --frame-ratio: 4 / 3; --frame-w: calc(var(--wall-frame-h, 180px) * 4 / 3); }
 .ag-wall-card.is-your-turn { border-color: var(--warn); }
-.ag-wall-open { display: flex; align-items: center; gap: var(--ctl-s1); min-width: 0; border: 0; background: none; padding: 0; font: inherit; color: var(--text); cursor: pointer; text-align: left; }
+.ag-wall-open { display: flex; align-items: center; gap: var(--ctl-s1); min-width: 0; border: 0; background: none; padding: 0; font: inherit; color: var(--text); cursor: pointer; text-align: left; text-decoration: none; }
 .ag-wall-open:hover .ag-wall-name { text-decoration: underline; }
 .ag-wall-open:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
 .ag-wall-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--t-meta); }

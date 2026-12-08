@@ -2300,6 +2300,23 @@ Theater", linked from archived issue 1030. In summary:
   Esc returns to the tab at the same scroll. Theater is a view, not a second
   session: it reuses the tab's tunnel and ticket. On a phone, ⤢ goes native
   full screen, landscape preferred.
+
+  **The theater is route state (issue 522).** `?theater=1` is not read on
+  arrival only and then dropped, and it is not written with replace. It is a
+  key of the Agents route (`work/running` in `src/routeParams.ts`), read on
+  every render, and the route is its one writer: the theater reads it from the
+  route and writes through it, and no other code writes the bar for it.
+  Opening the theater **pushes** `?theater=1`, so Back closes the theater
+  (owner's call); Esc or the close control replaces, removing `theater`, `wf`,
+  `side`, `replay` and `at`. Every other route write (the list following the
+  agent's group, a list change) keeps it, and a reload opens the theater
+  again. `?wf=<id>` (push) names the workflow it was opened from, and prev,
+  next and the other-live chips follow that workflow's live steps
+  (`workflowLiveAgents`); the chips are links, `theaterPath(id, wf)`. The side
+  column's tab is `?side=handoff|timeline|logs` (push), and replay's segment
+  and position are `?replay=<attempt>.<seq>&at=<seconds>` (replace): `at`,
+  because `t` is a reserved one-time-link key. Every key, with its history
+  kind and why: docs/web-ui/03-agents-and-workflows.md §2.7.
 * **The hand-off** when `human_wait` is set:
   - a yellow banner across the Browser tab, with the reason, the expected site,
     the time left, Take control, and Open in theater;
@@ -2357,7 +2374,8 @@ and a bullet above disagree, this list wins.
 16. The theater's bottom bar holds replay over the recording, and the control
     button.
 17. The theater opens from ⤢, the key T, the graph card, the hand-off banner
-    and the URL `?theater=1`.
+    and the URL `?theater=1`, which stays in the address while it is open
+    (pushed on open, so Back closes it; issue 522).
 18. A hand-off draws ONE yellow banner across the Browser tab. It shows the
     reason, the expected site and the time left, with [Take control] and
     [Open in theater]. Other tabs keep the strip, with the same two buttons.

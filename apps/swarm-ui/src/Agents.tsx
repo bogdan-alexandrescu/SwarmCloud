@@ -26,7 +26,11 @@ import { tabStep } from './agent-split/tabs'
 import './styles/agents.css'
 import { HostedAgent } from './work/hostedAgent'
 import { Inspector, startsFolded, useIsPhone, type WidthClass } from './work/Inspector'
-import { NeedsYou, heldName, type NeedItem } from './work/NeedsYou'
+import { HeldView, NeedsYou, heldName, type NeedItem } from './work/NeedsYou'
+import { splitView } from './agentRoute'
+import { routedClick } from './components/Tabs'
+import { addressToPath, agentListSearch, linkPath, withQuery } from './paths'
+import { RouteParamsContext, useRouteParam } from './routeParam'
 import { PARK_WORD, Segmented, StateMark, ToneMark } from './components'
 import { Id, Screen } from './Shell'
 import { publishListCounts } from './Spine'
@@ -666,11 +670,14 @@ export function LiveWall({
   onOpen,
   title,
   devices = null,
+  hrefOf = (taskId: string) => agentHref(taskId, agentList('live', null), ''),
 }: {
   tasks: readonly Task[]
   onOpen: (taskId: string) => void
   title: (t: Task) => string
   devices?: ReadonlyMap<string, RowDevice> | null
+  /** A tile's link: the agent's address (issue 522); a plain click still calls `onOpen`. */
+  hrefOf?: (taskId: string) => string
 }) {
   const live = liveBrowserRows(tasks)
   const starting = tasks.filter((t) => t.state === 'STARTING' && isLiveBrowser(t)).length
@@ -694,10 +701,22 @@ export function LiveWall({
                 className={`ag-wall-card is-${frame.device} is-${frame.orientation}${yours ? ' is-your-turn' : ''}`}
                 data-task-id={t.id}
               >
-                <button type="button" className="ag-wall-open" onClick={() => onOpen(t.id)} title={`${title(t)} · ${t.id}`}>
+                {/* A LINK TO ITS AGENT (issue 522): cmd-click, middle-click and
+                    copy-link open the agent's address; a plain left click opens
+                    it in place, as it always did. */}
+                <a
+                  className="ag-wall-open"
+                  href={hrefOf(t.id)}
+                  onClick={(e) => {
+                    if (!routedClick(e)) return
+                    e.preventDefault()
+                    onOpen(t.id)
+                  }}
+                  title={`${title(t)} · ${t.id}`}
+                >
                   <span className="ag-wall-name">{title(t)}</span>
                   {yours && <ToneMark tone="wait">your turn</ToneMark>}
-                </button>
+                </a>
                 <LiveThumb taskId={t.id} workflowId={t.workflow_id ?? null} frame={frame} />
               </li>
             )
@@ -708,7 +727,39 @@ export function LiveWall({
   )
 }
 
-export function AgentsScreen({
+/**
+ * AN AGENT'S ADDRESS AS A ROW OR A TILE LINKS IT (issue 522): the agent under
+ * the list's tab, with the list's state and toggles (`agentListSearch`) and
+ * the list's own keys of the route's view (`LIST_KEYS`: its filters and
+ * sort), never a pane's keys, which describe another agent's pane.
+ */
+export function agentHref(taskId: string, list: AgentList, view: string): string {
+  const path = addressToPath(`work/task/${encodeURIComponent(taskId)}`, list.tab)
+  return withQuery(withQuery(path, agentListSearch(list)), splitView(view).list)
+}
+
+/** The list's sort, as `?sort=` holds it (issue 522): one of the Started sort's two directions or Most spent first. */
+type ListSort = 'started-desc' | 'started-asc' | 'spent'
+
+/** The Started sort's direction for each of its `?sort=` values. */
+const STARTED_OF = { 'started-desc': 'desc', 'started-asc': 'asc' } as const satisfies Record<Exclude<ListSort, 'spent'>, StartedSort>
+
+export function AgentsScreen(props: Readonly<Parameters<typeof AgentsList>[0]>) {
+  // The route's query holds the list's filters and sort; mounted alone, a
+  // held view stands in for it. The tab's view is the last return, one
+  // element, so a reader of the source finds the screen's heading by
+  // following it into the list, which draws it.
+  if (useContext(RouteParamsContext) === null) {
+    return (
+      <HeldView routeKey="work/running">
+        <AgentsScreen {...props} />
+      </HeldView>
+    )
+  }
+  return <AgentsList {...props} />
+}
+
+function AgentsList({
   onOpen,
   taskId = null,
   list = null,
@@ -724,7 +775,11 @@ export function AgentsScreen({
   const [tab, setTab] = useState<Tab | null>(list?.tab ?? null)
   // The Recent tab's state filter. null is "all".
   const [recentState, setRecentState] = useState<RecentState | null>(list?.state ?? null)
-  const [profile, setProfile] = useState<string>('')
+  // THE PROFILE FILTER AND THE SEARCH ARE THE ROUTE'S (issue 522): `?profile=`
+  // and `?q=`, written in place (a filter adds no Back step), so a filtered
+  // list survives a reload and a pasted link. A view key re-reads nothing
+  // (App's `readsKey`): typing narrows the rows already held.
+  const [profile, setProfile] = useRouteParam<string>('profile', { fallback: '' })
   // GROUP BY WORKFLOW AND FAILED FIRST ARE IN THE ADDRESS (G2-22, dev QA
   // 2026-10-07): `?group=wf`, `?first=failed`. They lived only here, so a
   // filtered view could not be shared or reloaded. Seeded from the address
@@ -752,9 +807,8 @@ export function AgentsScreen({
     setFailedFirst(listFirst)
     setBrowserUnused(listBrowserUnused)
   }, [listTab, listState, listGrouped, listFirst, listBrowserUnused])
-  // RECENT'S SEARCH (archived issue 99). Held here beside `profile`, not in the address: a
-  // query is a reader's scratch.
-  const [query, setQuery] = useState('')
+  // RECENT'S SEARCH (archived issue 99), now every tab's: `?q=` beside `profile`.
+  const [query, setQuery] = useRouteParam<string>('q', { fallback: '' })
   // "LOAD MORE" (WA-2): the pages read past the first, kept across the first
   // page's re-reads, and the state of the read in flight.
   const [more, setMore] = useState<MorePages | null>(null)
@@ -839,8 +893,16 @@ export function AgentsScreen({
   const wallTasks = useMemo(() => browserRows(rows), [rows])
   // The browsers' devices, from the list's one read (`AgentsBody`'s `onDevices`).
   const [devices, setDevices] = useState<ReadonlyMap<string, RowDevice> | null>(null)
+  // THE LIST AN OPENED ROW OR TILE NAMES IN ITS LINK: the tab shown (Live
+  // until the list has landed), its state and toggles, and the view's list keys.
+  const routeView = useContext(RouteParamsContext)?.view ?? ''
+  const hrefOf = useCallback(
+    (id: string) =>
+      agentHref(id, agentList(tab ?? 'live', recentState, { grouped, failedFirst, browserUnused }), routeView),
+    [tab, recentState, grouped, failedFirst, browserUnused, routeView],
+  )
   const wall =
-    taskId === null && wallTasks.length > 0 ? <LiveWall tasks={rows} onOpen={onOpen} title={nameOf} devices={devices} /> : null
+    taskId === null && wallTasks.length > 0 ? <LiveWall tasks={rows} onOpen={onOpen} title={nameOf} devices={devices} hrefOf={hrefOf} /> : null
   const [foldAtRest] = useState(() => typeof window !== 'undefined' && startsFolded(window.innerWidth))
   const openRowTask = agent === null ? undefined : rows.find((t) => t.id === agent.taskId)
 
@@ -924,6 +986,7 @@ export function AgentsScreen({
             onRows={onRows}
             onDevices={setDevices}
             watchWall={phone && wall !== null ? () => setWallOpen(true) : null}
+            hrefOf={hrefOf}
           />
         )}
       </Screen>
@@ -979,6 +1042,7 @@ function AgentsBody({
   onRows,
   onDevices,
   watchWall,
+  hrefOf,
 }: {
   onOpen: (taskId: string) => void
   openTaskId: string | null
@@ -1000,7 +1064,7 @@ function AgentsBody({
   setProfile: (p: string) => void
   grouped: boolean
   setGrouped: (g: boolean) => void
-  /** Recent's text search (archived issue 99), over the loaded rows; never in the address. */
+  /** The text search (archived issue 99), over the loaded rows; the route's `?q=` (issue 522). */
   query: string
   setQuery: (q: string) => void
   /** Recent's "failed first" sort (archived issue 99). */
@@ -1017,6 +1081,8 @@ function AgentsBody({
   onDevices: (devices: ReadonlyMap<string, RowDevice> | null) => void
   /** Open the wall's phone sheet; null where there is no sheet to open. */
   watchWall: (() => void) | null
+  /** A row's link: the agent's address under the list (issue 522). */
+  hrefOf: (taskId: string) => string
 }) {
   // One clock for every ticking duration on the screen, so a hundred rows do
   // not each hold their own interval. The SHARED 1s clock (useNow.ts), the
@@ -1101,8 +1167,13 @@ function AgentsBody({
   const failFirstOffered = shown === 'recent' && stateFilter === null
   const failFirst = failFirstOffered && failedFirst
   // THE STARTED SORT (archived issue 376), on every tab: newest start, oldest start, then
-  // back to the list's own order. A reader's scratch, so not in the address.
-  const [startedSort, setStartedSort] = useState<StartedSort>(null)
+  // back to the list's own order. AND MOST SPENT FIRST (the Work redesign's
+  // tools row). One key, the route's `?sort=started-desc|started-asc|spent`
+  // (issue 522), written in place: the list is in one order at a time, so
+  // choosing one clears the other. A value outside the three reads as none.
+  const [listSort, setListSort] = useRouteParam<ListSort | null>('sort', { fallback: null })
+  const startedSort: StartedSort = listSort === null || listSort === 'spent' ? null : STARTED_OF[listSort]
+  const spentFirst = listSort === 'spent'
   // THE "ALL | BROWSERS N" SWITCH (docs/design/live-browser.md §6, "All live
   // browsers"; lanes LB-L12, LB-UX3): on the Live tab, Browsers lists only
   // the browser agents, the ones waiting for a person first, then the rest
@@ -1112,11 +1183,12 @@ function AgentsBody({
   //
   // `BROWSERS`, NOT `LIVE` (live-browser QA p12, QA12-20): the option read
   // `Live` inside the Live tab, one word for two different sets on one line.
-  const [browsersOnly, setBrowsersOnly] = useState(false)
-  // THE OWNER FILTER AND "MOST SPENT FIRST" (the Work redesign's tools row):
-  // a reader's scratch over the loaded rows, held here as the started sort is.
-  const [owner, setOwner] = useState('')
-  const [spentFirst, setSpentFirst] = useState(false)
+  // The route's `?only=browsers` (issue 522), written in place.
+  const [only, setOnly] = useRouteParam<string>('only', { fallback: '' })
+  const browsersOnly = only === 'browsers'
+  // THE OWNER FILTER (the Work redesign's tools row), over the loaded rows:
+  // the route's `?owner=` (issue 522), written in place.
+  const [owner, setOwner] = useRouteParam<string>('owner', { fallback: '' })
   const owners = useMemo(
     () => Array.from(new Set(page.tasks.map(ownerOf).filter((o): o is string => o !== null))).sort(),
     [page.tasks],
@@ -1125,7 +1197,7 @@ function AgentsBody({
   const liveBrowsers = useMemo(() => browserRows(page.tasks).length, [page.tasks])
   const sort: SortControl = {
     started: startedSort,
-    onStarted: () => setStartedSort((s) => (s === null ? 'desc' : s === 'desc' ? 'asc' : null)),
+    onStarted: () => setListSort(startedSort === null ? 'started-desc' : startedSort === 'desc' ? 'started-asc' : null),
   }
   const rows = useMemo(
     () =>
@@ -1361,6 +1433,7 @@ function AgentsBody({
   const hosting = useContext(HostedAgent) !== null
 
   return (
+    <RowHref.Provider value={hrefOf}>
     <RowDevices.Provider value={devices}>
     <RowTitleOf.Provider value={titleOf}>
       <NeedsYou items={needs} approvals={null} />
@@ -1393,19 +1466,26 @@ function AgentsBody({
           if (TABS[to]!.id !== shown) chooseTab(TABS[to]!.id)
         }}
       >
+        {/* EACH TAB IS A LINK TO ITS LIST (issue 522), `/agents/<tab>`, so it
+            can be cmd-clicked, middle-clicked and copied; a plain left click
+            is the app's, as components/Tabs.tsx does it. */}
         {TABS.map((t) => (
-          <button
+          <a
             key={t.id}
-            type="button"
+            href={linkPath(`/agents/${t.id}`)}
             role="tab"
             aria-selected={shown === t.id}
             tabIndex={shown === t.id ? 0 : -1}
             aria-label={`${t.label} ${countText(counts[t.id], tabBounded(t.id))}: ${t.say}${tabBounded(t.id) ? ` — ${countSay(counts[t.id])}` : ''}`}
-            onClick={() => chooseTab(t.id)}
+            onClick={(e) => {
+              if (!routedClick(e)) return
+              e.preventDefault()
+              chooseTab(t.id)
+            }}
           >
             {t.label}{' '}
             <span className={`badge${tabBounded(t.id) ? ' is-bound' : ''}`}>{countText(counts[t.id], tabBounded(t.id))}</span>
-          </button>
+          </a>
         ))}
       </div>
 
@@ -1467,6 +1547,9 @@ function AgentsBody({
                 its title. */}
             <select value={profile} title={profile === '' ? 'all' : profile} onChange={(e) => setProfile(e.target.value)}>
               <option value="">all</option>
+              {/* A PROFILE THE ROWS NO LONGER HOLD, named by the link, stays
+                  the one chosen (issue 522): never silently reset to all. */}
+              {profile !== '' && !profiles.includes(profile) && <option value={profile}>{profile}</option>}
               {profiles.map((p) => (
                 <option key={p} value={p}>
                   {p}
@@ -1478,6 +1561,7 @@ function AgentsBody({
             <span className="ag-filter-k">owner:</span>
             <select value={owner} title={owner === '' ? 'anyone' : owner} aria-label="Owner" onChange={(e) => setOwner(e.target.value)}>
               <option value="">anyone</option>
+              {owner !== '' && !owners.includes(owner) && <option value={owner}>{owner}</option>}
               {owners.map((o) => (
                 <option key={o} value={o}>
                   {o}
@@ -1547,7 +1631,7 @@ function AgentsBody({
                       title: 'Browser agents only: the ones waiting for you first, then running, then starting',
                     },
               ]}
-              onChange={(k) => setBrowsersOnly(k === 'browsers')}
+              onChange={(k) => setOnly(k === 'browsers' ? 'browsers' : null)}
             />
           )}
 
@@ -1586,7 +1670,7 @@ function AgentsBody({
 
           <div className="ag-tools-tail">
             <label className="ag-filter check">
-              <input type="checkbox" checked={spentFirst} onChange={(e) => setSpentFirst(e.target.checked)} />
+              <input type="checkbox" checked={spentFirst} onChange={(e) => setListSort(e.target.checked ? 'spent' : null)} />
               Most spent first
             </label>
             {failFirstOffered && (
@@ -1749,6 +1833,7 @@ function AgentsBody({
       )}
     </RowTitleOf.Provider>
     </RowDevices.Provider>
+    </RowHref.Provider>
   )
 }
 
@@ -2573,6 +2658,12 @@ type CardAt = { top: number; left: number }
  * but the mark; it is `role="tooltip"` and the row's `aria-describedby` while
  * it is up.
  */
+/**
+ * A ROW'S LINK (issue 522): the agent's address under the list the row is in,
+ * handed down by the list; alone, under Live with no query.
+ */
+const RowHref = createContext<(taskId: string) => string>((taskId) => agentHref(taskId, agentList('live', null), ''))
+
 function CompactRow({
   task,
   now,
@@ -2589,6 +2680,7 @@ function CompactRow({
   whyHidden: boolean
 }) {
   const [card, setCard] = useState<CardAt | null>(null)
+  const hrefOf = useContext(RowHref)
   const el = elapsed(task, now)
   // The same qualifier as the full row's (archived issue 163). Line one of the compact row
   // has room for the figure only, so here it is the cell's `title`: the figure
@@ -2761,9 +2853,14 @@ function CompactRow({
       aria-current={open ? 'true' : undefined}
       data-task-id={task.id}
       onClick={(e) => {
+        // A CLICK WITH A MODIFIER OR ANOTHER BUTTON IS THE BROWSER'S (issue
+        // 522): the opener is a link, so cmd-click and middle-click open the
+        // agent's address elsewhere and this page opens nothing.
+        if (!routedClick(e)) return
         // OPENED BY A KEY, FOCUS GOES INTO THE AGENT (a11y-keyboard-002):
         // Enter on the opener is a click with `detail` 0; a pointer's is 1+.
         const from = e.currentTarget.querySelector<HTMLElement>(':scope > .cr-open')
+        if (from !== null && e.target === from) e.preventDefault()
         if (e.detail === 0 && from !== null && e.target === from) focusSplitOnOpen(task.id, from)
         onOpen(task.id)
       }}
@@ -2777,8 +2874,11 @@ function CompactRow({
       onMouseEnter={(e) => show(e.currentTarget)}
       onMouseLeave={hide}
     >
-      <button
-        type="button"
+      {/* THE OPENER IS A LINK (issue 522): the agent's address under the
+          list, so it can be cmd-clicked, middle-clicked and copied. A plain
+          left click is the row's (above), which opens it in place. */}
+      <a
+        href={hrefOf(task.id)}
         className="cr-open"
         aria-label={say}
         aria-current={open ? 'true' : undefined}

@@ -93,6 +93,11 @@ export function oneOf<T extends string>(values: readonly T[], fallback: T, histo
   return { parse: (raw) => ((values as readonly string[]).includes(raw) ? (raw as T) : null), fallback, history }
 }
 
+/** One of `values`; anything else, or absent, reads as null (none named). */
+export function oneOfOrNone<T extends string>(values: readonly T[], history: HistoryKind): ParamSpec<T | null> {
+  return { parse: (raw) => ((values as readonly string[]).includes(raw) ? (raw as T) : null), fallback: null, history }
+}
+
 /** `1` is on; anything else, or absent, off. */
 export function flag(history: HistoryKind): ParamSpec<boolean> {
   return { parse: (raw) => (raw === '1' ? true : null), fallback: false, history }
@@ -231,15 +236,47 @@ export const ROUTE_PARAMS = {
   'admin/workspaces': { open: true, params: { workspace: text('push'), tab: text('push') } },
   'admin/plugins': { open: true, params: { part: text('push'), plugin: text('push') } },
   'config/plugins': { open: true, params: { plugin: text('push') } },
-  // An agent's Browser pane opened in the theater (`?theater=1`, read on arrival only).
-  'work/running': { open: true, params: { theater: flag('push') } },
+  // WORK › AGENTS (issue 522): the list's and an open agent's query, one view
+  // on both. The Browser pane's theater and the workflow it follows; the
+  // theater's side tab, replay segment and position (`at`, in seconds: `t` is
+  // the one-time link's key); the list's filters and sort (agentRoute.tsx
+  // LIST_KEYS, carried into an opened agent); the artifact viewer's mode and
+  // a pane's window offset. The list's tab, Recent state and toggles are the
+  // path and `list` (agentlist.ts), not these.
+  'work/running': {
+    open: true,
+    params: {
+      theater: flag('push'),
+      wf: text('push'),
+      // Absent: the theater's own default (Hand-off while one is asked for, else Timeline).
+      side: oneOfOrNone<'handoff' | 'timeline' | 'logs'>(['handoff', 'timeline', 'logs'], 'push'),
+      replay: text('replace'),
+      at: text('replace'),
+      profile: text('replace'),
+      q: text('replace'),
+      owner: text('replace'),
+      sort: oneOfOrNone<'started-desc' | 'started-asc' | 'spent'>(['started-desc', 'started-asc', 'spent'], 'replace'),
+      only: text('replace'),
+      needs: text('replace'),
+      mode: text('replace'),
+      offset: text('replace'),
+    },
+  },
 } as const satisfies Record<string, RouteSpec>
 
 /** The shared components' keys, by prefix; registered as each area issue moves its state here. */
 export const SHARED_PARAMS: { readonly [P in SharedPrefix]: Readonly<Record<string, ParamSpec<unknown>>> } = {
-  agent: {},
-  diff: {},
-  ckpt: {},
+  // The inspector's Logs pane (issue 522): the stream and attempt shown (a
+  // link opens one attempt's logs), its search text and from-start window.
+  agent: { stream: text('push'), attempt: text('push'), q: text('replace'), from: text('replace') },
+  // The diff viewer: unified or split (absent: the reader's stored choice), its file filter and Find.
+  diff: {
+    view: oneOfOrNone<'unified' | 'split'>(['unified', 'split'], 'replace'),
+    filter: text('replace'),
+    find: text('replace'),
+  },
+  // The checkpoint browser: the checkpoint open, and the file open in it (Back closes the file).
+  ckpt: { open: text('push'), file: text('push') },
 }
 
 type Routes = typeof ROUTE_PARAMS
