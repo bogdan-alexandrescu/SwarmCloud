@@ -1,17 +1,17 @@
 {"q": "why did merge step pages need more detail than one stalled-on-CI line", "path": "docs/waiting.md", "heading": "Why it exists", "line": 8}
 {"q": "why is the window before an unreached execution is reclaimed 480 seconds not 300", "path": "docs/concurrency.md", "heading": "7. Timeouts that keep accounting honest", "line": 242}
-{"q": "what does a reservation attempt return when there is no room, and is it a fault", "path": "docs/concurrency.md", "heading": "AdmissionDenied is not an error", "line": 113}
-{"q": "does a rate limit from a shared subscription account cut the tenant's concurrency target", "path": "docs/quota-management.md", "heading": "A pool account's 429 is the account's, not the tenant's", "line": 99}
+{"q": "why can't a stale needs-you item linger after the thing it asked about is resolved", "path": "docs/notifications.md", "heading": "Why derived, not stored", "line": 32}
+{"q": "what stops two scheduler ticks from firing the same scheduled run twice", "path": "docs/schedules.md", "heading": "2.2 Exactly once per slot", "line": 555}
 {"q": "what upper bound can the self-adjusting concurrency target never exceed", "path": "docs/quota-management.md", "heading": "The invariant that must never break", "line": 201}
-{"q": "why can't we use cheaper preemptible compute for long-running agents", "path": "docs/cost-control.md", "heading": "3. Spot is off, and why that is not a missed saving", "line": 237}
-{"q": "what bounds lease heartbeating while a snapshot upload is wedged", "path": "docs/checkpointing.md", "heading": "The lease while a checkpoint is written", "line": 353}
+{"q": "which files count as a lane's territory for locking", "path": "docs/lane-queue.md", "heading": "4.1 Where the territory comes from", "line": 211}
+{"q": "how does a browser agent keep the same outbound IP address through a login", "path": "docs/browser-egress.md", "heading": "2.4 Sticky sessions: one IP for an attempt, and for a sign-in", "line": 283}
 {"q": "is raising pool limits enough to grow the fleet, or do services need more instances", "path": "docs/scaling.md", "heading": "1. Scale the pools, not the services", "line": 8}
-{"q": "what happens automatically if a worker container vanishes mid-task", "path": "docs/disaster-recovery.md", "heading": "2. A worker died", "line": 81}
+{"q": "how do I enable a new API refusal code in a deployment", "path": "docs/api-refusals.md", "heading": "Turning a refusal on", "line": 56}
 {"q": "can a request header make me act in a workspace I do not belong to", "path": "docs/multi-tenancy.md", "heading": "The tenant switcher: `X-Swarm-Tenant` selects, it never grants", "line": 228}
-{"q": "what happens to an agent already running when a forge credential is replaced", "path": "docs/git-tokens.md", "heading": "3.4 Rotation and expiry", "line": 359}
-{"q": "why was the prebuilt repository snapshot startup feature dropped", "path": "docs/clone-bundles.md", "heading": "1. Why it was retired", "line": 16}
+{"q": "how many shards should the suite gate use given what each costs", "path": "docs/suite-gate.md", "heading": "4. What it costs, and how to pick N", "line": 113}
+{"q": "are cancelled runs counted in the success rate", "path": "docs/outcomes.md", "heading": "The rate excludes cancels (owner decision)", "line": 32}
 {"q": "why doesn't a live heartbeat show that a stuck Chromium agent is healthy", "path": "docs/runbooks/browser-eviction.md", "heading": "What \"no progress\" means, and what it does not", "line": 74}
-{"q": "why does a tenant's concurrency target drop quickly and recover slowly", "path": "docs/runbooks/quota-throttled-tenant.md", "heading": "Why the target is low, and why it stays low", "line": 37}
+{"q": "how long does the merge queue wait to collect pull requests before it starts a run", "path": "docs/runbooks/merge-train.md", "heading": "Gathering a train: six ready or twenty minutes", "line": 310}
 {"q": "why can't tenant removal steps be reshuffled, like deleting the service account before draining", "path": "docs/runbooks/tenant-offboarding.md", "heading": "The order, and why it is this order", "line": 209}
 {"q": "why does a laptop not publish releases itself", "path": "docs/runbooks/release.md", "heading": "Why it is split this way", "line": 11}
 {"q": "why did pull requests merge unlabelled after a push when the label was removed", "path": "docs/runbooks/merge-app.md", "heading": "The App also turns auto-merge off", "line": 70}
@@ -22,7 +22,7 @@
 {"q": "how do I interpret a failing probe run that says the grant was allowed", "path": "docs/runbooks/iam-refusal-probe.md", "heading": "What each outcome means", "line": 101}
 {"q": "how do I preview rendered manifests without changing the cluster", "path": "docs/runbooks/gke-dispatch-redispatch.md", "heading": "1. Look before you apply", "line": 61}
 {"q": "why can an agent in one tenant's pod reach another tenant's documents today", "path": "docs/runbooks/isolation-cutover.md", "heading": "1. What changes and why", "line": 44}
-{"q": "does resetting a throttled tenant's target stick if the provider keeps rejecting", "path": "docs/runbooks/quota-throttled-tenant.md", "heading": "AIMD will halve it again on the next 429", "line": 139}
+{"q": "how do I roll the step spec signing key to a new version", "path": "docs/runbooks/spec-signing-rollout.md", "heading": "Rotation", "line": 215}
 {"q": "why is a step timeout not enough to limit an agent's spend", "path": "docs/design/agent-budget.md", "heading": "1. Why", "line": 6}
 {"q": "why can't a parent agent poll for its sub-task progress", "path": "docs/design/child-tasks.md", "heading": "Why not let the agent poll", "line": 52}
 {"q": "how does holding refused agents avoid creating infrastructure demand", "path": "docs/design/dispatch-refusals.md", "heading": "Why parking keeps invariant 1", "line": 105}

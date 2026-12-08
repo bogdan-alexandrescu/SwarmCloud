@@ -1364,28 +1364,58 @@ a section that names two methods of a class names the class. Each row
 prints the member it links to, and the same confidence gate applies. A
 function or method subject counts only itself. `def` is asked for the kind
 only when the edge shard holds an edge to such a dotted name, so an answer
-with nothing to count costs no extra question.
+with nothing to count costs no extra question. A row prints its section's
+place and heading, which live in the `sections` shard of the document's
+directory: one shard holds every document of `docs/`, about 2,400 rows here.
+docs-for does not page all of it for the few sections its edges name. The
+writer stores a shard's rows grouped by document in path order, and `index`'s
+cursor is an offset into that order, so a few one-page probes find where the
+document's rows start, and only its own pages are read, with just the fields
+the row prints (`DOCS_FOR_FIELDS`). If any named section is not found that
+way, the whole shard is read as before, so no section is missed. Measured on
+a real index of this repository, whole command, median of seven: a class
+subject (`apps/agent-worker/agent_worker/graphmcp/snapshot.py#Snapshot`)
+takes 1.41 s, against 1.36 s on origin/main, which answered UNKNOWN for a class
+and read no section at all (1.04 times). A file subject
+(`apps/agent-worker/agent_worker/graphmcp/snapshot.py`) takes 1.43 s, against
+2.12 s on origin/main.
 
 **`doc-search`** ranks a section by BM25F over what its row already stores,
-with no body text: its own heading (weight 3), the headings above it,
+with no body text: its own heading (weight 1), the headings above it,
 including the document's title (1), its 200-character lead (1.5), and its
-document's path and title (1). A heading is a few words, so the length
-normalisation of the heading and path fields is mild (`b` 0.3; 0.75 for the
-lead). Otherwise a two-word heading that repeats one word of the question
-would outrank the section that names the behaviour. A score is also scaled by
-the share of the question's idf the row matches, so a row that repeats one
-common word ranks under one that matches several. The first ten rows hold at
-most two sections of one document (`DOC_FIRST_PER_DOCUMENT`,
-`DOC_DIVERSE_ROWS`). The measurement found one document taking every first
-row while the right section sat at rank 5. The document's other sections
-follow in score order on later rows and pages, so every match is still
-reachable. A document-level lift, from the headings of the whole document,
-was tried and left out: on a development set of 38 questions over this
-repository's docs (`tests/unit/worker/graph_lookup_doc_devset.jsonl`), it
-lowered the first-three hits from 15 to 11. The weighted fields, the share
-scaling and the diversity took them from 12 to 15. The remaining misses
-mostly ask in words that only a section's body holds, and the index stores
-no body text.
+document's path and title (1). Every field has BM25's usual length
+normalisation (`b` 0.75). A score is also scaled by the square root of the
+share of the question's idf the row matches, so a row that repeats one common
+word ranks under one that matches several. The first ten rows hold at most
+three sections of one document (`DOC_FIRST_PER_DOCUMENT`,
+`DOC_DIVERSE_ROWS`); the document's other sections follow in score order on
+later rows and pages, so every match is still reachable.
+
+The constants were judged on a development set of 38 questions over this
+repository's docs (`tests/unit/worker/graph_lookup_doc_devset.jsonl`). Its
+first version shared nine target sections with the benchmark's questions.
+Those rows were replaced, and the lookup tests keep the nine targets as a
+stored list that no development row may use. The list holds only the targets
+that review named, so it is a guard against those nine, not a proof that no
+other benchmark target is in the set. The result was then checked on 22
+held-out questions written before the judging and kept out of the
+repository. On a real index of this repository (the tree without
+`benchmarks/document-layer`), first-three hits are:
+
+| ranking | development set (38) | held out (22) |
+|---|---|---|
+| origin/main's BM25 over heading path and lead | 10 | 8 |
+| this ranking's first constants (heading weight 3, `b` 0.3 for the short fields, the full idf share, two sections per document) | 8 | 7 |
+| this ranking as it ships | 14 | 8 |
+
+The first constants were under origin/main on both sets, so they were
+dropped. A wide range of settings scores 14 and 8; none of the settings best
+on the development set scored more than 8 held out, so the held-out result is
+"no worse than origin/main", not a gain.
+A document-level lift, from the headings of the whole document, was tried and
+left out: it put a document's every section above the right one. The
+remaining misses mostly ask in words that only a section's body holds, and
+the index stores no body text.
 
 **`overview --all`** prints a community's name in the command column only
 when the redaction rules find nothing in that printed command. Otherwise, and

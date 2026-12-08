@@ -167,6 +167,14 @@ DOC_INDEX_PAGES = 4000
 #: What doc-search reads of a section row (`path` also marks it stale): asked
 #: alone, the whole `sections` layer is about 2.4 times fewer pages.
 SEARCH_FIELDS = ("path", "heading", "lead", "lines")
+#: What docs-for prints of a section an edge comes from: its id (the edge's
+#: `from`), place and heading; `path` also marks it stale. Asked alone, a
+#: documents directory's shard is fewer pages than its whole rows.
+DOCS_FOR_FIELDS = ("id", "path", "heading", "lines")
+#: One-page probes docs-for spends finding where a document's rows start in
+#: its directory's `sections` shard (a bisection: 2^40 rows); past them it
+#: reads the whole shard.
+DOC_SEEK_PROBES = 40
 #: An edge under this confidence is labelled heuristic in the terse output.
 DOC_HEURISTIC_BELOW = 0.9
 #: The frame under the header of every answer carrying document text
@@ -876,10 +884,96 @@ def _escaped(path: str) -> str:
     return tools._escaped(path, None)
 
 
-def _sections_of(graph: Graph, doc: str) -> list[dict]:
-    _head, rows, _ = _index(graph, "sections", path=doc)
+def _sections_of(graph: Graph, doc: str, fields: tuple[str, ...] = ()) -> list[dict]:
+    """The section rows of `doc`; with `fields`, only those fields of each row
+    (`_index`), from a shard that holds a whole directory's documents."""
+    _head, rows, _ = _index(graph, "sections", path=doc, fields=fields)
     want = _escaped(doc)
     return [row for row in rows if row.get("path") in (doc, want)]
+
+
+def _sections_named(graph: Graph, doc: str, ids: set[str]) -> list[dict]:
+    """The rows (`DOCS_FOR_FIELDS` only) of `doc`'s sections, holding every id
+    in `ids`, without paging the whole shard when it can be helped.
+
+    The writer stores a `sections` shard's rows grouped by document, the
+    documents in path order (`repo_graph_shards._split_shard`), and `index`'s
+    cursor is an offset into that fixed order. So a few one-page probes find
+    where `doc`'s rows start, and only its own pages are read in full: a shard
+    holds a whole directory's documents, and paging all of it for the two
+    sections an edge names was most of a docs-for answer's time. When the
+    probes cannot answer (a server that takes no `fields`, rows in another
+    order) or any id in `ids` is not among the rows found, the whole shard is
+    read as `_sections_of` reads it, so no section is ever missed."""
+    key = module_of(_relative(doc))
+    cached = graph.shards.get(("sections", key)) or graph.shards.get(
+        ("sections", key, DOCS_FOR_FIELDS))
+    found: list[dict] = []
+    if cached is None:
+        try:
+            found = _seek_document(graph, key, doc)
+        except Unavailable:
+            found = []
+    if cached is not None or not ids <= {str(row.get("id")) for row in found}:
+        found = _sections_of(graph, doc, DOCS_FOR_FIELDS)
+    return found
+
+
+def _seek_document(graph: Graph, key: str, doc: str) -> list[dict]:
+    """`doc`'s rows of the `sections` shard `key`, read from where they start
+    (`_sections_named`); [] when the probes do not find them."""
+    want = (doc, _escaped(doc))
+    arguments = {"layer": "sections", "key": key, "fields": list(DOCS_FOR_FIELDS)}
+
+    def page(offset: int) -> tuple[list[dict], Any, int]:
+        answer = graph.ask({**arguments, **({"cursor": str(offset)} if offset else {})},
+                           tool="index")
+        rows = [row for row in answer.get("rows") or [] if isinstance(row, dict)]
+        total = answer.get("total")
+        if not isinstance(total, int) or isinstance(total, bool):
+            raise Unavailable("an index page without its total")
+        return rows, answer.get("next_cursor"), total
+
+    def path(row: Mapping[str, Any]) -> str:
+        return str(row.get("path"))
+
+    rows, cursor, total = page(0)
+    # Bisect for the first row whose path is not before `doc`: it lies in
+    # [low, high]; `rows` is the page that starts at `offset`.
+    offset, low, high = 0, 0, total
+    for _ in range(DOC_SEEK_PROBES):
+        if not rows or path(rows[0]) >= doc:
+            high = offset
+        elif path(rows[-1]) < doc:
+            low = offset + len(rows)
+        else:
+            break
+        if low >= high or offset == low:
+            if offset != low:
+                rows, cursor, _ = page(low) if low < total else ([], None, total)
+            break
+        offset = (low + high) // 2
+        rows, cursor, _ = page(offset)
+    else:
+        return []
+    found: list[dict] = []
+    rows = [row for row in rows if path(row) >= doc]
+    for _ in range(DOC_INDEX_PAGES):
+        for row in rows:
+            if path(row) not in want:
+                return found
+            found.append(row)
+        if cursor is None:
+            return found
+        rows, cursor, _ = page(_offset(cursor))
+    return []
+
+
+def _offset(cursor: Any) -> int:
+    try:
+        return int(str(cursor))
+    except ValueError:
+        raise Unavailable("a cursor that is not an offset") from None
 
 
 def _span(row: Mapping[str, Any]) -> tuple[int, int]:
@@ -1005,7 +1099,8 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
         by_source.setdefault(str(edge.get("from")), []).append(edge)
     sections: dict[str, dict] = {}
     for doc in sorted({path_of(source) for source in by_source if "#" in source}):
-        for row in _sections_of(graph, doc):
+        named = {source for source in by_source if path_of(source) == doc}
+        for row in _sections_named(graph, doc, named):
             sections[str(row.get("id"))] = row
     ranked: list[tuple[tuple, tuple[str, str]]] = []
     for source, into in by_source.items():
@@ -1405,32 +1500,44 @@ def _doc_links(graph: Graph, args: argparse.Namespace, argv: list[str], write: E
 #   lead        the first 200 characters of its body: the words it opens with
 #   document    the document's path and title, shared by all of its sections
 #
-# A heading is a handful of words, so the length normalisation of each short
-# field is mild (`DOC_FIELD_B`); without it a two-word heading that repeats one
-# word of the question outranks a longer one that names the behaviour (the
-# lead keeps BM25's usual `b`). A section's score is then scaled by the share
-# of the question's weight (idf) it matches across its fields, so a row that
-# repeats one common word ranks under one that matches several. A lift for
-# the document whose headings, taken together, match more of the question was
-# measured and left out: on the development set beside the lookup tests it
-# put a document's every section above the right one (first-three hits 15 to
-# 11).
+# Each field is length-normalised with BM25's usual `b` (`DOC_FIELD_B`), and
+# the lead, the only field of the section's own words past its heading, weighs
+# most. A section's score is then scaled by the square root of the share of
+# the question's weight (idf) it matches across its fields (`DOC_COVERAGE`), so
+# a row that repeats one common word ranks under one that matches several.
+#
+# The constants were judged on the development set beside the lookup tests
+# (`graph_lookup_doc_devset.jsonl`, 38 questions with no benchmark target
+# among them) and checked on 22 held-out questions written before the
+# judging, on a real index of this repository: first-three hits 14 of 38
+# (origin/main's BM25: 10) and 8 of 22 (origin/main: 8). The earlier constants,
+# a heading weight of 3, a mild `b` of 0.3 for the short fields, the full share
+# and two sections per document, scored 8 of 38 and 7 of 22 there: under
+# origin/main on both, so they were dropped. A lift for the document whose
+# headings, taken together, match more of the question was measured and left
+# out: it put a document's every section above the right one.
 #
 # The first rows are diverse: at most `DOC_FIRST_PER_DOCUMENT` sections of one
 # document among the first `DOC_DIVERSE_ROWS`; the document's other sections
 # follow in score order on the later rows, so all of them stay reachable by
 # paging.
 
-#: Field weights of the section score (leaf, ancestors, lead, document).
-DOC_FIELD_WEIGHT = (3.0, 1.0, 1.5, 1.0)
-#: Length normalisation per field: mild for headings and the path (a few words
-#: each), BM25's usual for the lead.
-DOC_FIELD_B = (0.3, 0.3, 0.75, 0.3)
-#: The power of the matched share of the question's idf a score is scaled by.
-DOC_COVERAGE = 1.0
-#: Sections of one document among the first `DOC_DIVERSE_ROWS` rows; after
-#: those rows every remaining section follows in score order.
-DOC_FIRST_PER_DOCUMENT = 2
+#: Field weights of the section score (leaf, ancestors, lead, document): the
+#: lead weighs most, the three heading and path fields alike. A heading weight
+#: of 3 put a short heading that repeats one word of the question first:
+#: first-three hits 10 of 38 on the development set, none gained held out.
+DOC_FIELD_WEIGHT = (1.0, 1.0, 1.5, 1.0)
+#: Length normalisation per field: BM25's usual 0.75 for every field. A mild
+#: 0.3 for the headings and the path scored 11 of 38, none gained held out.
+DOC_FIELD_B = (0.75, 0.75, 0.75, 0.75)
+#: The power of the matched share of the question's idf a score is scaled by:
+#: 0.5 (its square root). The full share (1.0) scored 11 of 38 on the
+#: development set; none (0.0) scored the same there and no better held out.
+DOC_COVERAGE = 0.5
+#: Sections of one document among the first `DOC_DIVERSE_ROWS` rows (3: with 2
+#: the development set scored 12 of 38, its right sections pushed down by the
+#: cap); after those rows every remaining section follows in score order.
+DOC_FIRST_PER_DOCUMENT = 3
 DOC_DIVERSE_ROWS = 10
 
 

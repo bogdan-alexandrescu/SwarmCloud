@@ -13,10 +13,14 @@ it needs are ones the writer never produces.
 
 `graph_lookup_doc_devset.jsonl` beside this file is the development set the
 ranking was judged on (a question an engineer would ask, the section judged to
-answer it), written for this change and independent of the benchmark's
-questions; its first-three hits on a real index of this repository are
-reported in the change, not asserted here (an index of the whole repository
-is not a unit test's fixture). It is held well-formed below.
+answer it). Its first version shared nine target sections with the benchmark's
+questions; those rows were replaced, and `BENCHMARK_TARGETS` below keeps the
+nine (path, heading line) pairs so that none comes back. The list is stored
+here, never read from the benchmark, and holds only the targets the overlap
+review named: it guards against those, not against every benchmark target. The
+set's first-three hits on a real index of this repository are reported in the
+change, not asserted here (an index of the whole repository is not a unit
+test's fixture). It is held well-formed below.
 """
 
 from __future__ import annotations
@@ -36,6 +40,19 @@ from agent_worker.graphmcp import lookup, tools
 from agent_worker.graphmcp.snapshot import Snapshot, tokenize
 
 DEVSET = Path(__file__).with_name("graph_lookup_doc_devset.jsonl")
+#: Benchmark target sections (path, heading line) the development set once
+#: shared, as the overlap review named them; no development row may target one.
+BENCHMARK_TARGETS = frozenset({
+    ("docs/concurrency.md", 113),
+    ("docs/quota-management.md", 99),
+    ("docs/cost-control.md", 237),
+    ("docs/checkpointing.md", 353),
+    ("docs/disaster-recovery.md", 81),
+    ("docs/git-tokens.md", 359),
+    ("docs/clone-bundles.md", 16),
+    ("docs/runbooks/quota-throttled-tenant.md", 37),
+    ("docs/runbooks/quota-throttled-tenant.md", 139),
+})
 
 SHOP = "src/shop/cart.py"
 #: Four sections of one document that all repeat the question's words, and one
@@ -147,8 +164,9 @@ def _search(delivery: Path, *words: str) -> list[tuple[str, int]]:
 def test_one_document_does_not_take_every_first_row(staged):
     found = _search(staged, "lease", "renewal")
     crowd = [row for row in found if row[0] == CROWD]
-    assert (OTHER, 3) in found[:3], found
-    assert sum(1 for path, _line in found[:3] if path == CROWD) <= lookup.DOC_FIRST_PER_DOCUMENT
+    first = found[:lookup.DOC_FIRST_PER_DOCUMENT + 1]
+    assert (OTHER, 3) in first, found
+    assert sum(1 for path, _line in first if path == CROWD) <= lookup.DOC_FIRST_PER_DOCUMENT
     # The document's other sections are still answered, on the later rows.
     assert len(crowd) == 5, found
 
@@ -185,7 +203,9 @@ def test_the_development_set_is_well_formed():
         # holds every word of a heading of two words or more.
         heading = set(tokenize(re.sub(r"^[0-9.]+\s+", "", row["heading"])))
         assert len(heading) < 2 or not heading <= set(tokenize(row["q"])), row
+        assert (row["path"], row["line"]) not in BENCHMARK_TARGETS, row
     assert all(count >= 10 for count in places.values()), places
+    assert len({(row["path"], row["line"]) for row in rows}) == len(rows)
 
 
 # --- docs-for on a class ------------------------------------------------------------------
@@ -213,6 +233,90 @@ def test_docs_for_a_method_counts_only_that_method(staged):
     rows = head[2:]
     assert len(rows) == 1 and "names it (code-symbol-id 0.95)" in rows[0], rows
     assert "; 2 edges" not in rows[0], rows
+
+
+# --- docs-for reads only the named document's sections -----------------------------------
+#: Documents in one directory, so one `sections` shard holds them all over many
+#: 4 KiB pages; the class is named in the first, a middle and the last.
+MANY = [f"docs/d{n:03d}.md" for n in range(100)]
+NAMING = (MANY[0], MANY[57], MANY[-1])
+
+
+@pytest.fixture(scope="module")
+def many(tmp_path_factory) -> dict:
+    files = {SHOP: FILES[SHOP]}
+    for doc in MANY:
+        mention = "Use `src/shop/cart.py::Cart.add`.\n\n" if doc in NAMING else ""
+        files[doc] = (f"# Document {doc}\n\n"
+                      + "".join(f"## Part {n} of {doc}\n\nThe part {n} lead of {doc}, long "
+                                f"enough to fill a page sooner.\n\n" for n in range(6))
+                      + f"## Members\n\n{mention}The end.\n")
+    return _build(tmp_path_factory.mktemp("lookup-many-docs"), files)
+
+
+def _asked(delivery: Path, monkeypatch) -> list[dict]:
+    """Every `sections` question an answer asks, recorded."""
+    asked: list[dict] = []
+    real = lookup.Graph.ask
+
+    def ask(self, arguments, *, tool="lookup"):
+        if arguments.get("layer") == "sections":
+            asked.append(dict(arguments))
+        return real(self, arguments, tool=tool)
+
+    monkeypatch.setattr(lookup.Graph, "ask", ask)
+    return asked
+
+
+def test_docs_for_reads_the_named_documents_rows_not_their_whole_shard(tmp_path, many,
+                                                                       monkeypatch):
+    staged = _deliver(tmp_path, many)
+    whole_pages = len(_asked_pages(staged))
+    asked = _asked(staged, monkeypatch)
+    head, _notes, code = _apart(staged, "docs-for", f"{SHOP}#Cart")
+    assert code == lookup.EXIT_OK, head
+    for doc in NAMING:
+        assert any(r.startswith(f"{doc}:") and "Members" in r for r in head[2:]), head
+    # The whole shard is many pages; the answer read a few probes and each
+    # naming document's own pages, never the shard end to end.
+    assert whole_pages > 10, whole_pages
+    assert all(a.get("fields") == list(lookup.DOCS_FOR_FIELDS) for a in asked), asked
+    assert len(asked) < whole_pages / 2, (len(asked), whole_pages)
+
+
+def _asked_pages(delivery: Path) -> list[dict]:
+    """The pages a whole read of the `docs` sections shard takes, asking
+    only the fields docs-for prints, as the read without the seek does."""
+    graph = lookup.Graph(delivery)
+    answers: list[dict] = []
+    cursor = None
+    while True:
+        answer = graph.ask({"layer": "sections", "key": "docs",
+                            "fields": list(lookup.DOCS_FOR_FIELDS),
+                            **({"cursor": cursor} if cursor else {})}, tool="index")
+        answers.append(answer)
+        cursor = answer.get("next_cursor")
+        if cursor is None:
+            return answers
+
+
+def test_the_seek_finds_every_documents_rows_as_the_whole_read_does(tmp_path, many):
+    staged = _deliver(tmp_path, many)
+    for doc in MANY:
+        expected = lookup._sections_of(lookup.Graph(staged), doc, lookup.DOCS_FOR_FIELDS)
+        found = lookup._seek_document(lookup.Graph(staged), "docs", doc)
+        assert found == expected and len(found) == 8, doc
+    # A document the shard does not hold is found nowhere, and answered [].
+    assert lookup._seek_document(lookup.Graph(staged), "docs", "docs/zz.md") == []
+    assert lookup._seek_document(lookup.Graph(staged), "docs", "docs/a.md") == []
+
+
+def test_a_section_the_seek_misses_is_read_from_the_whole_shard(tmp_path, many,
+                                                                 monkeypatch):
+    staged = _deliver(tmp_path, many)
+    expected = _apart(staged, "docs-for", f"{SHOP}#Cart")
+    monkeypatch.setattr(lookup, "_seek_document", lambda *_args: [])
+    assert _apart(staged, "docs-for", f"{SHOP}#Cart") == expected
 
 
 # --- overview -----------------------------------------------------------------------------
