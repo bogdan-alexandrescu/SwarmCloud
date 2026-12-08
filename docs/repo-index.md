@@ -554,6 +554,63 @@ matches it (§2.3, revised 2026-10-06, lane IX3). The longer retention first
 sketched here, for every commit an open pull request's impact plan names,
 for 30 days, is not built: such a manifest goes with its version.
 
+**The Markdown shards are split, never cut (2026-12-08).** The document
+layer ([design/document-layer.md](design/document-layer.md)) sits in the same
+manifest under its own key, `markdown_shards`, with a `markdown` block beside
+it: `sections` keyed by the doc's directory, `doc_edges` by the edge target's
+directory, `doc_out` by the source's, and the `overview` by page. One shard
+is held to 1 MiB raw (`MAX_MARKDOWN_SHARD_BYTES`). The cap used to keep a
+shard's first rows and drop the rest. Measured on this repository, that cut
+1,044 sections from `sections/docs` and 402 from `sections/docs/design`, and
+9,722 edge rows from `doc_out/docs` and `doc_out/docs/design`. Only the first
+20 of the 61 docs directly in `docs/` had any section in the index, and no
+reader warned. The cut caused 12 of 15 missed "which doc explains this"
+questions in the benchmark under `benchmarks/document-layer`.
+
+Now a key over the cap is stored as consecutive parts: `<key>`, `<key>#2`,
+`<key>#3`, and so on (`repo_graph_shards._split_shard`). Every row is kept.
+The rules:
+
+* The rows go in by document, in path order. A document is the doc for
+  `sections`, the target file for `doc_edges`, and the source file for
+  `doc_out`.
+* A document's rows go into one part. A part closes when the next document
+  would take it over the cap.
+* A document over the cap on its own starts a part of its own. Its rows run
+  over as many parts as they need, cut between rows in stored order. The next
+  document starts a new part.
+* The same rows give the same parts and the same blobs on every build.
+
+**Why `#` marks a part.** `module_of` cuts an id at its first `#`, so no
+directory key can hold one, and a part can never be taken for a key.
+
+**Older readers.** The first part keeps the bare key. An older reader that
+looks up `module_of(path)` still reads that part, which is at least what it
+read before the change. An older reader that reads every key reads every
+part. An older sweep finds every part's blob, because it walks every entry of
+the table.
+
+**Current readers.** Both `repo_graph_shards.read_markdown` and the worker's
+`graphmcp/snapshot.py` read a key's parts as one shard (`shard_parts`):
+
+* `keys` lists the key once.
+* `entry` sums `records`, `bytes` and `raw_bytes` over the parts, and lists
+  each part's own entry under `parts`.
+* `shard` returns the parts' rows in part order.
+
+A part that cannot be read, or that links outside the staged snapshot, makes
+the whole layer absent, as one bad shard does. A store fault on a part
+propagates and drops nothing. A manifest from before parts has no `#` key,
+and it reads exactly as before.
+
+**The two remaining drop rules.** The layer's 32 MiB cap and the 256 MiB
+commit ceiling still drop whole groups, in the design's order: heuristic edges,
+then all edges, then sections. Each dropped group is named in
+`markdown.truncated`, and the ceiling's drops also go in the top-level
+`truncated`. A `markdown:shard:<layer>/<key>` entry now appears only in a
+manifest written before this change. Such a base makes the next run rebuild
+the layer in full, because a base with `truncated` is never built on.
+
 **The write is resumable (revised 2026-10-06, lane IX1).** Blobs go up
 first, the manifest last. A blob already at its content-addressed path is
 *written* when its bytes are ours -- checked against the listing's MD5, or
