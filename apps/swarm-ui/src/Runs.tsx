@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { editPlan, loadRun, loadRuns, loadSchedules, rejectPlan } from './api'
 import type { AdvisedIssueRun, PlanAdvisory } from './api'
 import type { ApiError, Result } from './fetch'
@@ -18,7 +18,6 @@ import { useNow } from './useNow'
 import { proseWords, stateWord } from './words'
 import { RunContextCard, SelectedTestsGate, useRunIndex, type RunIndexRead } from './RunIndex'
 import { addressToPath, linkPath } from './paths'
-import { withWorkspace, workspaceIn } from './workspaceAddress'
 import { interviewAddress, proposalAddress } from './interviewPaths'
 import { Absent } from './primitives'
 import { RunChangesTab, changesAtOf, withChangesAt } from './WorkflowChanges'
@@ -26,7 +25,8 @@ import { Markdown } from './ArtifactViewer'
 import { InfoTip } from './InfoTip'
 import { EMPTY_PLAN, PlanEditor } from './PlanEditor'
 import { approvalAddress } from './approvalPaths'
-import { readParam } from './routeParams'
+import { readParam, refusedPairs, writeRouteParam } from './routeParams'
+import { LinkNotice, RouteParamsContext } from './routeParam'
 import './styles/intake.css'
 import './styles/runs.css'
 
@@ -397,6 +397,7 @@ function InApp({ to, href, go, children, cut = false, words = false }: {
 }
 
 export function RunsScreen({ view, go }: { view: string | null; go: (to: string) => void }) {
+  const route = useContext(RouteParamsContext)
   const runId = runOf(view)
   const tab = runTabOf(view)
   const [reloads, setReloads] = useState(0)
@@ -468,7 +469,14 @@ export function RunsScreen({ view, go }: { view: string | null; go: (to: string)
                     ) : <RunChangesTab
                       run={d.run}
                       at={changesAtOf(view)}
-                      onAt={(at) => go(`${runAddress(runId)}&${withChangesAt('tab=changes', at)}`)}
+                      onAt={(at) => {
+                        // A step chip replaces, opening a file pushes (issue 523
+                        // row 9), as on the workflow's Changes tab; run= and
+                        // tab=changes stay.
+                        const next = withChangesAt(view ?? '', at)
+                        if (route === null) go(`work/runs?${next}`)
+                        else route.onView(next, { push: at.file !== changesAtOf(view).file })
+                      }}
                     />}
                   </>
                 ) : (
@@ -609,9 +617,23 @@ export function runMatches(r: IssueRunSummary, text: string): boolean {
  * restore them, as the Workflows list's `?state=` does.
  */
 export function runListQuery(view: string | null): { which: RunFilter; text: string } {
-  const state = (readParam('work/runs', view, 'state') ?? '').replace(/[-_]/g, ' ').toLowerCase()
-  const which = (RUN_FILTERS as readonly string[]).includes(state) ? (state as RunFilter) : 'all'
+  const which = runFilterOf(readParam('work/runs', view, 'state') ?? '') ?? 'all'
   return { which, text: readParam('work/runs', view, 'q') ?? '' }
+}
+
+/** A `state=` value as the chip it names (`not-ready`, any case), or null for one it does not. */
+function runFilterOf(raw: string): RunFilter | null {
+  const state = raw.replace(/[-_]/g, ' ').toLowerCase()
+  return (RUN_FILTERS as readonly string[]).includes(state) ? (state as RunFilter) : null
+}
+
+/** At most this many older pages are read for a link's `?older=` (issue 523 row 12). */
+export const OLDER_PAGES_CAP = 10
+
+/** `?older=<n>`: how many older pages the list shows; 0 for absent or not a whole number. */
+function olderPagesOf(view: string | null): number {
+  const raw = readParam('work/runs', view, 'older') ?? ''
+  return /^\d{1,3}$/.test(raw) ? Number(raw) : 0
 }
 
 export function runListQueryString(which: RunFilter, text: string): string {
@@ -621,6 +643,28 @@ export function runListQueryString(which: RunFilter, text: string): string {
   return p.toString()
 }
 
+/** The older pages the list has read past its first: their runs, the way on, and how many. */
+interface OlderRuns {
+  runs: IssueRunSummary[]
+  next: string | null
+  error: ApiError | null
+  reading: boolean
+  pages: number
+}
+
+/** Read the older page `token` names onto the list's older runs. */
+async function readOlder(token: string, setOlder: (f: (o: OlderRuns) => OlderRuns) => void): Promise<void> {
+  setOlder((o) => ({ ...o, reading: true, error: null }))
+  const r = await loadRuns(token)
+  if (r.status === 'ok' || r.status === 'stale') {
+    setOlder((o) => ({ runs: [...o.runs, ...r.data.runs], next: r.data.next_page_token, error: null, reading: false, pages: o.pages + 1 }))
+  } else if (r.status === 'empty') {
+    setOlder((o) => ({ ...o, next: null, reading: false, pages: o.pages + 1 }))
+  } else if (r.status === 'error') {
+    setOlder((o) => ({ ...o, error: r.error, reading: false }))
+  }
+}
+
 function RunList({ first, go, view = null, names = null, want }: {
   first: IssueRunSummaryPage; go: (to: string) => void; view?: string | null
   names?: ScheduleNames; want?: () => void
@@ -628,41 +672,52 @@ function RunList({ first, go, view = null, names = null, want }: {
   const now = useNow()
   const scheduled = first.runs.some((r) => scheduleOf(r.created_by) !== null)
   useEffect(() => { if (scheduled) want?.() }, [scheduled])
-  const [which, setWhich] = useState<RunFilter>(() => runListQuery(view).which)
-  const [text, setText] = useState(() => runListQuery(view).text)
-  // Written in place, never pushed: a chip or a keystroke is not a page.
-  useEffect(() => {
-    if (window.location.pathname !== '/runs') return
-    const q = runListQueryString(which, text)
-    // The workspace the address names stays on it, its last pair (issue 521):
-    // App named it, and this write is the list's filters, not a switch.
-    const want = withWorkspace(`/runs${q === '' ? '' : `?${q}`}`, workspaceIn(window.location.search))
-    if (window.location.pathname + window.location.search !== want) window.history.replaceState(window.history.state, '', want)
-  }, [which, text])
-  const [older, setOlder] = useState<{ runs: IssueRunSummary[]; next: string | null; error: ApiError | null; reading: boolean }>(
-    { runs: [], next: first.next_page_token, error: null, reading: false },
+  // THE FILTER AND SEARCH ARE THE ROUTE'S (issue 523 row 10): derived from the
+  // view on every render and written through the router in place (a chip or a
+  // keystroke is not a page), so a nav click to /runs is the unfiltered list
+  // and Back and a reload restore them. The router is App's, through the
+  // context; the screen never writes the browser's history itself.
+  const route = useContext(RouteParamsContext)
+  const here = route === null ? view : route.view
+  const { which, text } = runListQuery(here)
+  const write = (name: 'state' | 'q' | 'older', value: string | null) => {
+    if (route === null) return
+    const next = writeRouteParam('work/runs', here, name, value)
+    if (next !== (here ?? '').replace(/^\?/, '')) route.onView(next, { push: false })
+  }
+  const setWhich = (f: RunFilter) => write('state', f === 'all' ? null : f.replace(/ /g, '-'))
+  const setText = (t: string) => write('q', t)
+  // An unknown `state=` is said once, and the list shows all (row 11).
+  const refused = refusedPairs(here, { state: (raw) => runFilterOf(raw) !== null }, 'work/runs')
+  // HOW MANY OLDER PAGES ARE SHOWN IS THE ROUTE'S (`?older=<n>`, row 12): a
+  // reload reads the same pages again, in turn, up to OLDER_PAGES_CAP.
+  const wantPages = Math.min(OLDER_PAGES_CAP, olderPagesOf(here))
+  const [older, setOlder] = useState<OlderRuns>(
+    { runs: [], next: first.next_page_token, error: null, reading: false, pages: 0 },
   )
   // A poll or refresh replaced the first page. With nothing appended, the
   // new page's token is the way on; with older runs shown, they stay (the
   // minute's poll must not take back what "Show older runs" read, RT-11),
   // less any the new first page now holds.
   useEffect(() => setOlder((o) => {
-    if (o.runs.length === 0) return { runs: [], next: first.next_page_token, error: null, reading: false }
+    if (o.pages === 0 && !o.reading) return { runs: [], next: first.next_page_token, error: null, reading: false, pages: 0 }
     const onFirst = new Set(first.runs.map((r) => r.id))
     return { ...o, runs: o.runs.filter((r) => !onFirst.has(r.id)) }
   }), [first])
 
-  async function more() {
-    if (older.next === null) return
-    setOlder((o) => ({ ...o, reading: true, error: null }))
-    const r = await loadRuns(older.next)
-    if (r.status === 'ok' || r.status === 'stale') {
-      setOlder((o) => ({ runs: [...o.runs, ...r.data.runs], next: r.data.next_page_token, error: null, reading: false }))
-    } else if (r.status === 'empty') {
-      setOlder((o) => ({ ...o, next: null, reading: false }))
-    } else if (r.status === 'error') {
-      setOlder((o) => ({ ...o, error: r.error, reading: false }))
-    }
+  const more = () => {
+    if (older.next !== null) void readOlder(older.next, setOlder)
+  }
+  // The pages a link or a reload names, read in turn: one at a time, each
+  // from the token the last one served, until there are as many as named or
+  // no page is left. A failed read stops here; its panel's Retry goes on.
+  useEffect(() => {
+    if (older.pages < wantPages && older.next !== null && !older.reading && older.error === null) void readOlder(older.next, setOlder)
+  }, [wantPages, older.pages, older.next, older.reading, older.error])
+  // 'Show older runs' writes one page more than shown, in place, and reads it.
+  const showOlder = () => {
+    write('older', String(older.pages + 1))
+    more()
   }
 
   // In the order served: the API orders newest first, and this does not re-sort.
@@ -673,6 +728,7 @@ function RunList({ first, go, view = null, names = null, want }: {
   const filtering = which !== 'all' || text.trim() !== ''
   return (
     <div className="rn-list">
+      {refused.length > 0 && <LinkNotice notice={{ kind: 'ignored', pairs: refused }} />}
       {rows.length === 0 ? (
         // AN EMPTY STATE, NOT "NO RUN OF THE 0 READ MATCHES" (visual QA V040):
         // a first page that holds no run but says older ones exist reaches the
@@ -794,10 +850,10 @@ function RunList({ first, go, view = null, names = null, want }: {
           </div>}
         </>
       )}
-      {older.error !== null && <FailedPanel error={older.error} onRetry={() => void more()} />}
+      {older.error !== null && <FailedPanel error={older.error} onRetry={more} />}
       {older.next !== null && (
         <p className="rn-more">
-          <Button disabled={older.reading} onClick={() => void more()}>
+          <Button disabled={older.reading} onClick={showOlder}>
             {older.reading ? 'Reading older runs…' : 'Show older runs'}
           </Button>
         </p>

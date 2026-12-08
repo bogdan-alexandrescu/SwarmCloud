@@ -242,7 +242,7 @@ describe('Lanes: a selected lane', () => {
     render(<TimelineLanesScreen view={null} onView={onView} />)
     await waitFor(() => expect(lane('task_plan')).not.toBeNull())
     fireEvent.click(lane('task_plan').querySelector('.tl-name')!)
-    expect(onView).toHaveBeenCalledWith('lane=task_plan')
+    expect(onView).toHaveBeenCalledWith('lane=task_plan', { push: true })
   })
 })
 

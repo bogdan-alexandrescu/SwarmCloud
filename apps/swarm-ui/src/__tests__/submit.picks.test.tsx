@@ -111,11 +111,11 @@ describe('the chooser draws the three picked cards', () => {
     // No route printed as monospace text.
     expect(visible(container)).not.toMatch(/\/submit\/(task|workflow|issue)/)
 
-    fireEvent.click(within(task).getByRole('button', { name: 'Start an agent' }))
+    fireEvent.click(within(task).getByRole('link', { name: 'Start an agent' }))
     expect(go).toHaveBeenLastCalledWith('work/new')
-    fireEvent.click(within(wf).getByRole('button', { name: 'Start a workflow' }))
+    fireEvent.click(within(wf).getByRole('link', { name: 'Start a workflow' }))
     expect(go).toHaveBeenLastCalledWith('work/new-workflow')
-    fireEvent.click(within(issue).getByRole('button', { name: 'Start from an issue' }))
+    fireEvent.click(within(issue).getByRole('link', { name: 'Start from an issue' }))
     expect(go).toHaveBeenLastCalledWith('work/new-issue')
   })
 

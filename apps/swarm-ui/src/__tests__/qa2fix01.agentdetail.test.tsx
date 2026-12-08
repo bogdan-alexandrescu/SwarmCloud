@@ -266,8 +266,9 @@ describe('overview-agents-52: a failed agent can be run again', () => {
     })
     expect(again.textContent).toBe('Run again')
     expect(again.closest('.dt-fail')).not.toBeNull()
-    // Submit's own path (`addressToPath('work/new')`).
-    expect(again.getAttribute('href')).toBe('/submit/task')
+    // Submit's own path (`addressToPath(taskPrefillAddress(...))`).
+    // With the runner and the repository on the address, never the prompt (issue 523).
+    expect(again.getAttribute('href')).toBe('/submit/task?profile=claude-code&repo=' + encodeURIComponent('https://github.com/acme/widgets.git'))
     // jsdom navigates no paths; the app's own click handler does that.
     again.addEventListener('click', (e) => e.preventDefault())
     fireEvent.click(again)

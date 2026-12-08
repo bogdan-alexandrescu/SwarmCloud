@@ -525,7 +525,8 @@ describe('#111: the workflows list sorts, and shows start and duration', () => {
     expect((await summaryFact('wf_new', 'Duration')).textContent).toBe('10m 0s so far')
 
     fireEvent.change(screen.getByRole('combobox', { name: /sort/ }), { target: { value: 'failed' } })
-    expect(onView).toHaveBeenLastCalledWith('sort=failed')
+    // The row open in the inspector is the address's `open=` now (issue 523), and a sort keeps it.
+    expect(onView).toHaveBeenLastCalledWith(expect.stringMatching(/^sort=failed(&open=wf_\w+)?$/))
     await waitFor(() => expect(rowIds()).toEqual(['wf_two', 'wf_one', 'wf_new', 'wf_done']))
     expect(document.querySelector('.wfl-foot')!.textContent).toMatch(/most failed steps first/)
   })

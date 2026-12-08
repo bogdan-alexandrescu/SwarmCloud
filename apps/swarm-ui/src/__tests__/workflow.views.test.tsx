@@ -306,8 +306,10 @@ function Routed({ initial }: { initial: string }) {
     <WorkflowsScreen
       view={view}
       onView={(v) => {
+        // A move to another workflow's page is a visit; a step picked on the
+        // same page (`pick=`, issue 523) is not.
         const wf = parseWorkflowQuery(v).wf
-        if (wf !== null) visited.push(wf)
+        if (wf !== null && wf !== parseWorkflowQuery(view).wf) visited.push(wf)
         setView(v)
       }}
     />
