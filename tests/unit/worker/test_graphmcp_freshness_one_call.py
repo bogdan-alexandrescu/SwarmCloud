@@ -232,3 +232,35 @@ def test_parse_status_reads_every_record_kind():
     files, dirs = parse_status(output)
     assert files == {"src/a b.py", "src/gone.py", "src/conflict.py", "loose.txt"}
     assert dirs == {"new dir/"}
+
+
+def test_answers_inside_held_share_one_git_call_and_the_next_reads_again(repo, tmp_path,
+                                                                        monkeypatch):
+    fresh, _base, _old = start(repo, tmp_path)
+    calls: list[list[str]] = []
+    real = subprocess.run
+
+    def counting(argv, *args, **kwargs):
+        if "status" in argv:
+            calls.append(list(argv))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(freshness_mod.subprocess, "run", counting)
+    with fresh.held():
+        first = fresh.observe()
+        staged(repo)
+        with fresh.held():
+            again = fresh.observe()
+        later = fresh.observe()
+        assert len(calls) == 1
+        # One command's pages share what its first page read; a page may not
+        # change the block another page carries.
+        assert first.block == again.block == later.block and first.block["dirty"] == 0
+        later.block["dirty"] = "changed by a reader"
+        assert fresh.observe().block["dirty"] == 0
+    # The next command reads the tree again: the edit is seen and marked.
+    after = fresh.observe()
+    assert len(calls) == 2
+    assert after.dirty == frozenset({"src/app.py"}) and after.stale("src/app.py") == DIRTY
+    assert fresh.observe().dirty == frozenset({"src/app.py"})
+    assert len(calls) == 3

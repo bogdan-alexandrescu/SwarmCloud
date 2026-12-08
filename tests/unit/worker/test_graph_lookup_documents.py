@@ -46,6 +46,11 @@ USERS = "src/pkg/users.py"
 GUIDE = "docs/guide.md"
 HOSTILE = "docs/hostile.md"
 LONG = "docs/long.md"
+#: A file named once by its path and once by a bare word (a weak guess).
+WORDS = "docs/words.md"
+#: Headings that start with a number: `4. `, `4.2 `, `IV. `, `2) `.
+NUMBERED = "docs/numbered.md"
+ALPHA = "src/pkg/alpha.py"
 #: A community directory whose name holds a space, parentheses and a backtick.
 ODD_DIR = "src/we`ird (x)"
 #: A doc path holding a newline: tracked for the Markdown pass only.
@@ -83,6 +88,11 @@ FILES = {
     LONG: "# Long\n\nThe long section names `src/pkg/store.py`.\n\n"
           + "".join(f"Line {n} of the long body, padded to be wide enough to fill the cap.\n"
                     for n in range(1, 121)),
+    WORDS: ("# Words\n\n## Strong\n\nAlpha lives in `src/pkg/alpha.py`.\n\n"
+            "## Weak\n\nCall `alpha_one` to get two.\n"),
+    NUMBERED: ("# Plan\n\n## 4. What is left behind\n\nLeft.\n\n## 4.2 Next steps\n\n"
+               "Next.\n\n## IV. Roman part\n\nRoman.\n\n## 1. Twice\n\nOne.\n\n"
+               "## 2) Twice\n\nTwo.\n\n## 2026 plans\n\nYear.\n"),
     "docs/many/README.md": "# Many\n\nAn index of many docs.\n",
     **{f"docs/many/d{n:02}.md": (f"# Area {n}\n\n## Part {n}\n\nSee [the store]"
                                  f"(../../src/pkg/store.py) and `src/pkg/store.py::save`.\n")
@@ -204,7 +214,11 @@ def _all_pages(delivery: Path, *argv: str) -> tuple[list[str], list[str]]:
         text, _code = _run(delivery, *words)
         texts.append(text)
         assert code == lookup.EXIT_OK, text
-        rows += head[2:]
+        # A continuation page of the overview may leave out the snapshot line
+        # (`_overview`); every page is framed.
+        body = head[1:] if head and head[0].startswith("snapshot ") else head
+        assert body and body[0].startswith("Repository text from "), head
+        rows += body[1:]
         cut = [n for n in notes if n.startswith("cut ")]
         assert len(cut) == 1, notes
         if cut[0].startswith("cut 0 of "):
@@ -297,7 +311,10 @@ def test_docs_for_a_symbol_resolves_it_and_lists_its_sections(staged, built):
 
 def test_docs_for_with_no_argument_pages_every_section_that_names_anything(staged, built):
     rows, texts = _all_pages(staged, "docs-for")
-    sources = {e["from"] for e in _snap(built).markdown("doc_edges")}
+    # Every section with an edge the context pack would show (a weaker guess
+    # is counted, not listed).
+    sources = {e["from"] for e in _snap(built).markdown("doc_edges")
+               if e["confidence"] >= retrieve.DOC_MIN_CONFIDENCE}
     assert len(rows) == len(sources) > 60
     assert len(texts) > 1, "the fixture must be over one 4 KiB page"
     assert all(len(t.encode()) <= tools.ANSWER_CAP for t in texts)
@@ -698,3 +715,223 @@ def test_the_launcher_runs_a_document_subcommand(tmp_path, built):
                           text=True, timeout=120, env={"PATH": os.environ.get("PATH", "")})
     assert done.returncode == lookup.EXIT_OK, done.stderr
     assert f"{GUIDE}:13  Rows are written by `src/pkg/store.py::save`." in done.stdout
+
+
+# --- docs-for shows what the context pack shows ----------------------------------------------
+
+def test_docs_for_keeps_a_weak_guess_out_and_counts_it(staged, built):
+    stored = _snap(built).markdown("doc_edges", path=ALPHA)
+    weak = [e for e in stored if e["confidence"] < retrieve.DOC_MIN_CONFIDENCE]
+    strong = [e for e in stored if e["confidence"] >= retrieve.DOC_MIN_CONFIDENCE]
+    assert any(e["from"] == f"{WORDS}#words/weak" for e in weak), stored
+    assert any(e["from"] == f"{WORDS}#words/strong" for e in strong), stored
+    head, notes, code = _apart(staged, "docs-for", ALPHA)
+    assert code == lookup.EXIT_OK, (head, notes)
+    rows = head[2:]
+    assert any(r.startswith(f"{WORDS}:3-6  Words > Strong  names it ") for r in rows), rows
+    assert not any(r.startswith(f"{WORDS}:7-") for r in rows), rows
+    assert all("(code-name " not in r for r in rows), rows
+    hidden = [n for n in notes if n.startswith("not shown: ")]
+    assert hidden == [f"not shown: {len(weak)} weaker mention{'' if len(weak) == 1 else 's'} "
+                      f"(confidence under {retrieve.DOC_MIN_CONFIDENCE}, a guess from a "
+                      "bare word)"]
+    assert notes[-1].startswith("cut ")
+
+
+def test_docs_for_with_only_weak_guesses_is_unknown_and_says_why(staged, built):
+    stored = _snap(built).markdown("doc_edges", path=f"{ALPHA}#alpha_one")
+    target = [e for e in stored if e["to"] == f"{ALPHA}#alpha_one"]
+    assert target and all(e["confidence"] < retrieve.DOC_MIN_CONFIDENCE for e in target)
+    _head, notes, code = _apart(staged, "docs-for", f"{ALPHA}#alpha_one")
+    assert code == lookup.EXIT_UNKNOWN
+    assert notes[0].startswith("UNKNOWN: no section names ")
+    assert notes[1].startswith(f"not shown: {len(target)} weaker mention")
+
+
+def test_docs_for_a_file_with_no_weak_guess_prints_no_count(staged):
+    _head, notes, code = _apart(staged, "docs-for", "src/pkg/users.py")
+    assert code == lookup.EXIT_OK
+    assert not any(n.startswith("not shown: ") for n in notes)
+
+
+# --- numbered headings -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("what,heading", [("What is left behind", "## 4. What is left behind"),
+                                          ("what is left BEHIND", "## 4. What is left behind"),
+                                          ("Next steps", "## 4.2 Next steps"),
+                                          ("Roman part", "## IV. Roman part"),
+                                          ("Plan > What is left behind",
+                                           "## 4. What is left behind")])
+def test_section_finds_a_heading_without_its_number(staged, built, what, heading):
+    head, notes, code = _apart(staged, "section", NUMBERED, what)
+    assert code == lookup.EXIT_OK, (head, notes)
+    number = built["files"][NUMBERED].splitlines().index(heading) + 1
+    assert head[2] == f"{NUMBERED}:{number}  {heading}"
+
+
+def test_a_number_matches_only_when_one_section_has_it(staged):
+    # `1. Twice` and `2) Twice`: two sections match without their numbers.
+    _head, notes, code = _apart(staged, "section", NUMBERED, "Twice")
+    assert code == lookup.EXIT_UNKNOWN
+    assert notes == [lookup.NO_SECTION.format(path=NUMBERED, what="Twice")]
+    # A year is a word of the heading, not its number.
+    _head, notes, code = _apart(staged, "section", NUMBERED, "plans")
+    assert code == lookup.EXIT_UNKNOWN
+
+
+def test_an_exact_or_prefix_match_still_wins_over_a_number(staged, built):
+    head, _notes, code = _apart(staged, "section", NUMBERED, "4. What")
+    assert code == lookup.EXIT_OK
+    assert head[2].endswith("## 4. What is left behind")
+
+
+# --- the overview's continuation pages ---------------------------------------------------------
+
+def test_an_overview_continuation_page_is_framed_without_the_snapshot_line(staged, built):
+    first, _notes, code = _apart(staged, "overview", "--limit", "3")
+    assert code == lookup.EXIT_OK
+    assert first[0].startswith(f"snapshot {_sha(built)}; not behind the checkout; ")
+    assert first[1].startswith("Repository text from ")
+    later, notes, code = _apart(staged, "overview", "--limit", "3", "--offset", "3")
+    assert code == lookup.EXIT_OK
+    assert later[0] == first[1]
+    assert not any(line.startswith("snapshot ") for line in later)
+    assert later[1].startswith("overview/*:")
+    assert notes[-1].startswith("cut ")
+
+
+def test_an_overview_continuation_page_says_when_the_tree_moved(tmp_path, built):
+    work = Path(shutil.copytree(built["repo"], tmp_path / "moved", symlinks=True))
+    (work / STORE).write_text("def edited():\n    return 0\n", encoding="utf-8")
+    delivery = _deliver(tmp_path, built["snapshot"], work)
+    later, _notes, code = _apart(delivery, "overview", "--limit", "3", "--offset", "3")
+    assert code == lookup.EXIT_OK
+    assert later[0].startswith(f"snapshot {_sha(built)}; ") and "; dirty 1" in later[0]
+    assert later[1].startswith("Repository text from ")
+
+
+# --- one freshness observation per command -----------------------------------------------------
+
+def _count_status(monkeypatch) -> list[int]:
+    from agent_worker.graphmcp import freshness
+
+    seen = [0]
+    real = freshness._git
+
+    def counted(workdir, *args, **kwargs):
+        if args[:1] == ("status",):
+            seen[0] += 1
+        return real(workdir, *args, **kwargs)
+
+    monkeypatch.setattr(freshness, "_git", counted)
+    return seen
+
+
+def test_one_command_reads_the_tree_once_however_many_pages(tmp_path, built, monkeypatch):
+    work = Path(shutil.copytree(built["repo"], tmp_path / "work", symlinks=True))
+    delivery = _deliver(tmp_path, built["snapshot"], work)
+    graph = lookup.Graph(delivery)
+    seen = _count_status(monkeypatch)
+    asked = [0]
+    real_ask = graph.ask
+
+    def ask(*args, **kwargs):
+        asked[0] += 1
+        return real_ask(*args, **kwargs)
+
+    monkeypatch.setattr(graph, "ask", ask)
+    out: list[str] = []
+    assert lookup.answer(graph, ["doc-search", "many", "area"], out.append) == lookup.EXIT_OK
+    assert asked[0] > 3
+    assert seen[0] == 1
+    assert out[0].startswith(f"snapshot {_sha(built)}; ") and "; dirty 0" in out[0]
+    # The next command reads the tree again: an edit in between is seen, and
+    # the rows on the edited path are marked.
+    (work / GUIDE).write_text(built["files"][GUIDE] + "\nMore.\n", encoding="utf-8")
+    out = []
+    assert lookup.answer(graph, ["doc-search", "saving"], out.append) == lookup.EXIT_OK
+    assert seen[0] == 2
+    assert "; dirty 1" in out[0]
+    assert any(line.startswith(f"{GUIDE}:") and "STALE (dirtied in this step)" in line
+               for line in out), out
+
+
+# --- a community larger than one answer --------------------------------------------------------
+
+#: Two communities labelled `src/huge`, so the second is named `src/huge (2)`
+#: from the first: a star of leaves with long names around `hub_one`, whose
+#: stored row (its file list) is over the 4 KiB cap, and a small star.
+LEAF = "src/huge/a_module_name_long_enough_to_make_one_community_row_over_the_cap_{:02}.py"
+HUGE = {
+    "src/huge/hub_one.py": "def hub_one():\n    return 1\n",
+    "src/huge/hub_two.py": "def hub_two():\n    return 2\n",
+    **{LEAF.format(n): f"from .hub_one import hub_one\n\n\ndef leaf_{n}():\n"
+                       "    return hub_one()\n" for n in range(60)},
+    **{f"src/huge/small_{n}.py": f"from .hub_two import hub_two\n\n\ndef small_{n}():\n"
+                                 "    return hub_two()\n" for n in range(3)},
+    "docs/huge.md": "# Huge\n\nThe hub is `src/huge/hub_one.py`.\n",
+}
+
+
+@pytest.fixture(scope="module")
+def huge(tmp_path_factory) -> dict:
+    root = tmp_path_factory.mktemp("lookup-huge")
+    repo = fx.build_repo(root / "repo", HUGE)
+    manifest, blobs = _index(repo, HUGE)
+    return {"repo": repo, "snapshot": _write(root / "snapshot", manifest, blobs)}
+
+
+def test_overview_all_lists_a_community_over_the_cap_by_the_maps_names(tmp_path, huge):
+    snap = Snapshot(huge["snapshot"])
+    stored = snap.shard("communities", "*").rows
+    over = [r for r in stored if len(tools.dumps(r)) > tools.ANSWER_CAP]
+    assert over, "the fixture must hold a community row over the 4 KiB cap"
+    names = retrieve.community_names(stored)
+    assert sorted(names.values()) == ["src/huge", "src/huge (2)"], names
+    delivery = _deliver(tmp_path, huge["snapshot"], huge["repo"])
+    rows, texts = _all_pages(delivery, "overview", "--all")
+    assert all(len(t.encode()) <= tools.ANSWER_CAP for t in texts)
+    assert not any("not listed:" in t for t in texts)
+    assert len(rows) == len(stored)
+    for row in stored:
+        listed = f"{lookup.COMMAND} overview {shlex.quote(names[row['id']])}  {row['id']}  " \
+                 f"{len(row['files'])} files"
+        assert listed in rows, rows
+    # Each name the map prints opens that community's own page.
+    for ident, name in names.items():
+        page, _texts = _all_pages(delivery, "overview", name)
+        assert page and all(line.startswith(f"overview/{ident}:") for line in page), (name, page)
+
+
+def test_the_index_tool_pages_inside_a_row_over_the_cap(huge):
+    from agent_worker.graphmcp.freshness import Observation
+
+    snap = Snapshot(huge["snapshot"])
+    obs = Observation.empty(snap.commit_sha)
+    stored = snap.shard("communities", "*").rows
+    position = next(i for i, r in enumerate(stored) if len(tools.dumps(r)) > tools.ANSWER_CAP)
+    whole, failed = tools.call(snap, obs, "index", {"layer": "communities", "key": "*"})
+    assert not failed and tools.ONE_ROW_OVER in json.loads(whole)["rows"]
+    files: list = []
+    heads: list = []
+    cursor = None
+    for _ in range(50):
+        text, failed = tools.call(snap, obs, "index", {
+            "layer": "communities", "key": "*", "row": position, "field": "files",
+            **({"cursor": cursor} if cursor else {})})
+        assert not failed, text
+        assert len(text) <= tools.ANSWER_CAP
+        answer = json.loads(text)
+        heads.append(answer["fields"])
+        files += [part["value"] for part in answer["rows"]]
+        cursor = answer["next_cursor"]
+        if cursor is None:
+            break
+    assert len(heads) > 1
+    assert files == stored[position]["files"]
+    assert heads[0] == {k: v for k, v in stored[position].items() if k != "files"}
+    for wrong in ({"row": len(stored), "field": "files"}, {"row": position, "field": "label"},
+                  {"row": -1, "field": "files"}, {"row": position}):
+        text, failed = tools.call(snap, obs, "index",
+                                  {"layer": "communities", "key": "*", **wrong})
+        assert failed and "error" in json.loads(text), wrong
