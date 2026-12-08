@@ -328,8 +328,8 @@ def test_the_overview_pointer_names_the_page_the_way_the_overview_names_it(tmp_p
     page = snap.markdown("overview", path=community["id"])
     assert page[0]["text"].startswith(f"# Community `{name}` `{community['id']}`: ")
     text, pack = pack_of(repo, manifest, blobs, tmp_path / "work")
-    # The command is shell-quoted so it can be copied verbatim: the name
-    # holds a space and parentheses.
+    # The command is shell-quoted so it can be copied verbatim, whatever the
+    # path the name is.
     assert (f"; your files are in `{name}` "
             f"(`swarm-lookup overview {shlex.quote(name)}`)\n") in text
     assert [(r["community"], r["page"]) for r in _overview_rows(pack)] == \
@@ -350,11 +350,72 @@ def test_the_pack_names_communities_as_the_overview_writer_does():
         {"id": "c7", "label": "solo", "files": "not a list"},
         {"id": "", "label": "lib", "files": ["lib/three.py"]},
         {"label": "lib", "files": ["lib/four.py"]},
+        # Three namesakes on one directory, one mostly under a deeper one.
+        {"id": "c11", "label": "app", "files": ["app/one.py", "app/two.py"]},
+        {"id": "c12", "label": "app", "files": ["app/three.py", "app/four.py"]},
+        {"id": "c13", "label": "app", "files": ["app/main.py", "app/sub/x/a.py",
+                                                "app/sub/y/b.py"]},
+        # A namesake's deeper directory is another community's label: a file.
+        {"id": "c14", "label": "web", "files": ["web/ui/a.ts", "web/ui/b.ts", "web/c.ts"]},
+        {"id": "c15", "label": "web", "files": ["web/d.ts", "web/e.ts"]},
+        {"id": "c16", "label": "web/ui", "files": ["web/ui/f.ts", "web/ui/g.ts"]},
     ]
     # The names the writer's pages are rendered with: its rows as `render` reads them.
     writer = gf.load_tool("repo_index_overview")._Facts({"communities": rows}, {}, {}, {}).names
     assert retrieve.community_names(rows) == writer
+    assert retrieve.community_names(rows[::-1]) == writer
     assert writer["c2"] != writer["c10"] and writer["c3"] != writer["c4"]
+    assert {k: writer[k] for k in ("c1", "c2", "c10", "c3", "c4", "c5", "c6", "c7")} == {
+        "c1": "src/a", "c2": "src/b/x.py", "c10": "src/b/q.py", "c3": "lib/one.py",
+        "c4": "lib/two.py", "c5": "pkg", "c6": "other.py", "c7": "solo"}
+    assert {k: writer[k] for k in ("c11", "c12", "c13", "c14", "c15", "c16")} == {
+        "c11": "app/one.py", "c12": "app/four.py", "c13": "app/sub",
+        "c14": "web/ui/a.ts", "c15": "web/d.ts", "c16": "web/ui"}
+    assert not [name for name in writer.values() if "(" in name]
+
+
+def test_the_pack_and_the_writer_name_real_namesakes_alike_by_tracked_paths(tmp_path):
+    """Rows from the real extractor and writer, read through the real
+    `Snapshot`: three communities on `app`, two on `lib`. The worker's and
+    the indexer's functions give the same names, each a tracked path, the
+    same from a second build."""
+    def pair(first: str, second: str, caller: str, callee: str) -> dict[str, str]:
+        stem = second.rsplit("/", 1)[1][:-3]
+        return {first: (f"from .{stem} import {callee}\n\n\n"
+                        f"def {caller}():\n    return {callee}()\n"),
+                second: f"def {callee}():\n    return 1\n"}
+
+    files = {**pair("app/a_one.py", "app/a_two.py", "a_one", "a_two"),
+             **pair("app/b_one.py", "app/b_two.py", "b_one", "b_two"),
+             "app/c_main.py": ("from .sub.x.c_x import cx\nfrom .sub.y.c_y import cy\n\n\n"
+                               "def c_main():\n    return cx() + cy()\n"),
+             "app/sub/x/c_x.py": "def cx():\n    return 1\n",
+             "app/sub/y/c_y.py": "def cy():\n    return 2\n",
+             **pair("lib/p_one.py", "lib/p_two.py", "p_one", "p_two"),
+             **pair("lib/q_one.py", "lib/q_two.py", "q_one", "q_two")}
+    names = []
+    for build in ("first", "second"):
+        repo = fx.build_repo(tmp_path / build / "repo", files)
+        manifest, blobs = index(repo, files, {})
+        snap = Snapshot(_write(tmp_path / build / "probe", manifest, blobs))
+        rows = snap.shard("communities", "*").rows
+        assert sorted(r["label"] for r in rows) == ["app", "app", "app", "lib", "lib"], rows
+        worker = retrieve.community_names(rows)
+        assert worker == gf.load_tool("repo_index_overview").community_names(rows)
+        by_member = {f: worker[r["id"]] for r in rows for f in r["files"]}
+        assert {by_member[f] for f in ("app/a_one.py", "app/b_one.py", "app/c_main.py",
+                                       "lib/p_one.py", "lib/q_one.py")} == {
+            "app/a_one.py", "app/b_one.py", "app/sub", "lib/p_one.py", "lib/q_one.py"}
+        tracked = set(files) | {f.rsplit("/", n)[0] for f in files
+                                for n in range(1, f.count("/") + 1)}
+        assert len(set(worker.values())) == len(worker)
+        for name in worker.values():
+            assert name in tracked and (repo / name).exists(), name
+        for ident, name in worker.items():
+            page = snap.markdown("overview", path=ident)
+            assert page[0]["text"].startswith(f"# Community `{name}` `{ident}`: ")
+        names.append(worker)
+    assert names[0] == names[1]
 
 
 # --- PAGED_BY --------------------------------------------------------------------------------
