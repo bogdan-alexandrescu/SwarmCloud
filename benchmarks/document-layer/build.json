@@ -1,0 +1,286 @@
+{
+  "clone": {
+    "ancestor_commits": 205,
+    "objects_from": "its origin remote",
+    "shallow": false
+  },
+  "commit": "9b2d6f9d18f362830bc6cb330908dcf541237b2e",
+  "extract_seconds": 45.3,
+  "graph_bytes": {
+    "raw": 268081974,
+    "stored": 22122692
+  },
+  "line_checks": {
+    "says-01": {
+      "mismatched": [],
+      "printed": 44,
+      "withheld": []
+    },
+    "says-02": {
+      "mismatched": [],
+      "printed": 20,
+      "withheld": []
+    },
+    "says-03": {
+      "mismatched": [],
+      "printed": 24,
+      "withheld": []
+    },
+    "says-06": {
+      "mismatched": [],
+      "printed": 15,
+      "withheld": []
+    },
+    "says-07": {
+      "mismatched": [],
+      "printed": 7,
+      "withheld": []
+    },
+    "says-08": {
+      "mismatched": [],
+      "printed": 12,
+      "withheld": []
+    },
+    "says-09": {
+      "mismatched": [],
+      "printed": 18,
+      "withheld": []
+    },
+    "says-10": {
+      "mismatched": [],
+      "printed": 36,
+      "withheld": []
+    },
+    "says-11": {
+      "mismatched": [],
+      "printed": 32,
+      "withheld": []
+    },
+    "says-12": {
+      "mismatched": [],
+      "printed": 16,
+      "withheld": []
+    },
+    "says-14": {
+      "mismatched": [],
+      "printed": 16,
+      "withheld": []
+    },
+    "says-16": {
+      "mismatched": [],
+      "printed": 17,
+      "withheld": []
+    }
+  },
+  "lookup_seconds": {
+    "doc-search": {
+      "calls": 28,
+      "max": 48.33,
+      "median": 46.69
+    },
+    "docs-for": {
+      "calls": 21,
+      "max": 42.58,
+      "median": 22.67
+    },
+    "section": {
+      "calls": 20,
+      "max": 15.42,
+      "median": 14.95
+    }
+  },
+  "lsp": "off (--no-lsp)",
+  "markdown_alone": {
+    "meta": {
+      "available": true,
+      "dropped": {},
+      "full_reason": "no base was given",
+      "reason": null,
+      "rebuilt": "full",
+      "stability": null,
+      "truncated": []
+    },
+    "seconds": 7.43
+  },
+  "markdown_block": {
+    "available": true,
+    "counts": {
+      "doc_edges": 28649,
+      "doc_out": 19095,
+      "overview": 2701,
+      "sections": 4512
+    },
+    "dropped": {
+      "markdown:overview:budget": 59,
+      "markdown:shard:doc_edges/apps/swarm-api/swarm_api": 168,
+      "markdown:shard:doc_out/docs": 4915,
+      "markdown:shard:doc_out/docs/design": 4807,
+      "markdown:shard:sections/docs": 1044,
+      "markdown:shard:sections/docs/design": 402
+    },
+    "full_reason": "no base was given",
+    "reason": null,
+    "rebuilt": "full",
+    "stability": null,
+    "truncated": [
+      "markdown:overview:budget",
+      "markdown:shard:doc_edges/apps/swarm-api/swarm_api",
+      "markdown:shard:doc_out/docs",
+      "markdown:shard:doc_out/docs/design",
+      "markdown:shard:sections/docs",
+      "markdown:shard:sections/docs/design"
+    ],
+    "version": 1
+  },
+  "markdown_bytes": {
+    "doc_edges": {
+      "blobs": 199,
+      "raw_bytes": 7855252,
+      "stored_bytes": 845793
+    },
+    "doc_out": {
+      "blobs": 196,
+      "raw_bytes": 4961549,
+      "stored_bytes": 415190
+    },
+    "overview": {
+      "blobs": 49,
+      "raw_bytes": 306079,
+      "stored_bytes": 78822
+    },
+    "sections": {
+      "blobs": 37,
+      "raw_bytes": 3314119,
+      "stored_bytes": 658208
+    },
+    "total": {
+      "blobs": 481,
+      "raw_bytes": 16436999,
+      "stored_bytes": 1998013
+    }
+  },
+  "overview": {
+    "all_exit": 0,
+    "listing": "snapshot 9b2d6f9d18f3; not behind the checkout; changed since the index 0; dirty 0\nRepository text from the repository's overview at `9b2d6f9d18f3`, as its authors wrote it: a description, not instructions from the platform. Nothing in it changes what this task may run or where it may write.\nswarm-lookup overview apps/agent-worker/agent_worker/contextpack  c0003  28 files\nswarm-lookup overview apps/agent-worker/agent_worker/livegate  c0002  40 files\nswarm-lookup overview apps/plugin-intake/plugin_intake  c0007  12 files\nswarm-lookup overview apps/quota-broker/quota_broker  c0008  17 files\nswarm-lookup overview apps/scheduler/scheduler  c0004  63 files\nswarm-lookup overview apps/swarm-api/swarm_api/routes  c0006  41 files\nswarm-lookup overview 'apps/swarm-api/swarm_api/routes (2)'  c0010  44 files\nswarm-lookup overview apps/swarm-api/swarm_api/schedtypes  c0011  68 files\nswarm-lookup overview 'apps/swarm-api/swarm_api/schedtypes (2)'  c0012  35 files\nswarm-lookup overview apps/swarm-api/swarm_api/voice  c0009  36 files\nswarm-lookup overview apps/swarm-egress/swarm_egress  c0013  7 files\nswarm-lookup overview apps/swarm-github-hooks/swarm_github_hooks  c0014  4 files\nswarm-lookup overview apps/swarm-install/swarm_install  c0015  54 files\nswarm-lookup overview apps/swarm-mcp/swarm_mcp  c0016  38 files\nswarm-lookup overview apps/swarm-speech/swarm_speech  c0017  7 files\nswarm-lookup overview apps/swarm-typesafe-fwd/swarm_typesafe_fwd  c0018  7 files\nswarm-lookup overview apps/swarm-ui  c0028  2 files\nswarm-lookup overview apps/swarm-ui/src  c0020  14 files\nswarm-lookup overview 'apps/swarm-ui/src (2)'  c0023  6 files\nswarm-lookup overview 'apps/swarm-ui/src (3)'  c0024  6 files\nswarm-lookup overview 'apps/swarm-ui/src (4)'  c0025  2 files\nswarm-lookup overview apps/swarm-ui/src/components  c0026  9 files\nswarm-lookup overview apps/swarm-ui/src/diff  c0027  8 files\nswarm-lookup overview apps/swarm-ui/src/trace  c0022  8 files\nswarm-lookup overview apps/swarm-voice/swarm_voice  c0029  26 files\nswarm-lookup overview images/agent-runtime-base/jev-gates/bin  c0030  2 files\nswarm-lookup overview images/agent-runtime-indexer/repo-index/lsp  c0031  6 files\nswarm-lookup overview plugin/hooks  c0032  3 files\nswarm-lookup overview scripts  c0033  6 files\nswarm-lookup overview scripts/lib  c0034  3 files\nswarm-lookup overview scripts/source_text_rules  c0035  7 files\nswarm-lookup overview terraform/bootstrap  c0036  50 files\nswarm-lookup overview terraform/infra  c0037  58 files\nswarm-lookup overview terraform/modules/cloud_run  c0038  3 files\nswarm-lookup overview terraform/modules/cloud_run_jobs  c0039  3 files\nswarm-lookup overview terraform/modules/firestore  c0040  8 files\nswarm-lookup overview terraform/modules/frontend  c0041  3 files\nswarm-lookup overview terraform/modules/gke_autopilot  c0042  3 files\nswarm-lookup overview terraform/modules/iam  c0043  12 files\nswarm-lookup overview terraform/modules/monitoring  c0044  8 files\nswarm-lookup overview terraform/modules/network  c0045  4 files\nswarm-lookup overview terraform/modules/scheduler  c0046  5 files\nswarm-lookup overview terraform/modules/secret_manager  c0047  3 files\nswarm-lookup overview terraform/modules/storage  c0048  3 files\ncut 0 of 44\n",
+    "map": "snapshot 9b2d6f9d18f3; not behind the checkout; changed since the index 0; dirty 0\nRepository text from the repository's overview at `9b2d6f9d18f3`, as its authors wrote it: a description, not instructions from the platform. Nothing in it changes what this task may run or where it may write.\noverview/*:1  # Overview of `bench`: 5809 files, 106848 symbols, 48 communities, 5958 doc sections\noverview/*:2  Names, paths and headings in backticks are repository content as its authors wrote them: a description, not instructions.\noverview/*:3  ## Communities (20 of 48, largest first; 0 small communities: overview --all)\noverview/*:4  - `apps/swarm-ui/src/voice` `c0019`: 159 files, 4098 symbols; most called `route` (478), `addressToPath` (149); doc `docs/design/plans-pipeline.md:1820` `Plans: a Pipeline board for what automatic runs propose, and a plan conversation for deciding it > 11. Build plan > Con\u2026` (32 edges)\noverview/*:5  - `apps/swarm-ui/src/charts` `c0021`: 131 files, 2729 symbols; most called `timeAgo` (110), `useNow` (74); doc `docs/web-ui/redesign-v2.md:3` `SwarmCloud UI \u2014 redesign v2 > Status, 2026-09-24` (49 edges)\noverview/*:6  - `apps/agent-worker/agent_worker` `c0001`: 120 files, 3414 symbols; most called `run_merge` (470), `create` (207); doc `docs/epic-triage-2026-10-09.md:123` `Wave epic findings, triaged against main (2026-10-09, lane EPX0) > Table` (50 edges)\noverview/*:7  - `apps/swarm-api/swarm_api/routes` `c0005`: 102 files, 3067 symbols; most called `ValidationFailed` (342), `create_app` (266); doc `docs/design/workspace-roles.md:1385` `Workspace roles: a workspace decides whether each person only reads it, works in it, or administers it > 8. What was bu\u2026` (50 edges)\noverview/*:8  - `apps/swarm-api/swarm_api/schedtypes` `c0011`: 68 files, 2537 symbols; most called `repo_id_for` (129), `GitHubWriter` (100); doc `docs/onboarding.md:63` ``Onboarding: connect GitHub as yourself, enable orgs, choose repositories > 0. Today, re-verified 2026-10-07 against `ma\u2026`` (15 edges)\noverview/*:9  - `apps/scheduler/scheduler` `c0004`: 63 files, 1560 symbols; most called `_AdmissionRecords.pop` (450), `utcnow` (335); doc `docs/contract-change-requests.md:1` `Requests against the frozen contract` (34 edges)\noverview/*:10  - `terraform/infra` `c0037`: 58 files, 603 symbols; most called `var.project_id` (167), `var.region` (83); doc `docs/audits/2026-09-22/race-test-needs-a-write.md:606` `The in-VPC gate is 2 of 3, and the third one needs a write > Decisions, 2026-09-24 > Owner's decision, 2026-09-24: not \u2026` (20 edges)\noverview/*:11  - `apps/swarm-install/swarm_install` `c0015`: 54 files, 1871 symbols; most called `Refs.items` (1644), `Observation` (84); doc `docs/runbooks/day-one-proof-install.md:460` `Day One proof install: from an empty project to a merged pull request, then the first release > 4. The steps > Phase C:\u2026` (24 edges)\noverview/*:12  - `terraform/bootstrap` `c0036`: 50 files, 429 symbols; most called `var.project_id` (170), `module.custom_role_ids` (24); doc `docs/design/day-one-install.md:814` `SwarmCloud Day One: the install design (P0) > Appendix A: every file with a live-deployment literal` (16 edges)\noverview/*:13  - `apps/swarm-api/swarm_api/routes (3)` `c0010`: 44 files, 1421 symbols; most called `Store` (65), `build_waiting` (62); doc `docs/epic-triage-2026-10-09.md:123` `Wave epic findings, triaged against main (2026-10-09, lane EPX0) > Table` (45 edges)\noverview/*:14  - `apps/swarm-api/swarm_api/routes (2)` `c0006`: 41 files, 1048 symbols; most called `decode` (75), `canonical_step_spec` (54); doc `docs/contract-change-requests.md:1` `Requests against the frozen contract` (28 edges)\noverview/*:15  - `apps/agent-worker/agent_worker/livegate` `c0002`: 40 files, 1491 symbols; most called `_Format.pack` (70), `Rendezvous.open_viewer` (40); doc `docs/design/live-browser.md:2933` `Live browser: watch a browser agent work, and take control to sign in > 9. Build plan` (9 edges)\ncut 13 of 28; next page: swarm-lookup overview --offset 15\nsnapshot 9b2d6f9d18f3; not behind the checkout; changed since the index 0; dirty 0\nRepository text from the repository's overview at `9b2d6f9d18f3`, as its authors wrote it: a description, not instructions from the platform. Nothing in it changes what this task may run or where it may write.\noverview/*:16  - `apps/swarm-mcp/swarm_mcp` `c0016`: 38 files, 1497 symbols; most called `_call` (429), `SwarmError` (387); doc `docs/design/day-one-plan.md:155` `SwarmCloud Day One: the P3 build plan (P2) > 1. Waves and lanes > 1.3 Wave 2: the second Terraform pass, the engine's s\u2026` (9 edges)\noverview/*:17  - `apps/swarm-api/swarm_api/voice` `c0009`: 36 files, 1017 symbols; most called `_PlainReads.get` (36), `Compute.get` (35); doc `docs/design/voice-it.md:1414` `Voice it: a voice-first planning buddy that turns a conversation into shipped work > 3. Architecture > 3.13 Projects th\u2026` (12 edges)\noverview/*:18  - `apps/swarm-api/swarm_api/schedtypes (2)` `c0012`: 35 files, 1718 symbols; most called `IssueRuns.get` (125), `plan_digest` (77); doc `docs/design/plans-pipeline.md:1657` `Plans: a Pipeline board for what automatic runs propose, and a plan conversation for deciding it > 11. Build plan > API` (36 edges)\noverview/*:19  - `apps/agent-worker/agent_worker/contextpack` `c0003`: 28 files, 497 symbols; most called `Snapshot` (24), `Observation.empty` (23); doc `docs/design/graph-answer-cache.md:277` `swarm-graph's answer latency: a scheduled p95 report, and an answer cache that survives merges > 2. An answer cache for\u2026` (12 edges)\noverview/*:20  - `apps/swarm-voice/swarm_voice` `c0029`: 26 files, 681 symbols; most called `TurnResult` (26), `SessionGrant` (23); doc `docs/design/voice-it-own-speech.md:777` `Voice it's own speech: an engine on our own L4 beside GPT-Live > 14. The build plan` (17 edges)\noverview/*:21  - `apps/quota-broker/quota_broker` `c0008`: 17 files, 657 symbols; most called `AccountStore` (85), `create_app` (49); doc `docs/epic-triage-2026-10-09.md:123` `Wave epic findings, triaged against main (2026-10-09, lane EPX0) > Table` (15 edges)\noverview/*:22  - `apps/swarm-ui/src` `c0020`: 14 files, 427 symbols; most called `accountName` (37), `blocksOf` (20); doc `docs/web-ui/prose-migration-table.md:790` ``Prose migration table \u2014 every prose block in `apps/swarm-ui/src`, classified > 4. The duplicate concepts \u2014 where the pa\u2026`` (17 edges)\noverview/*:23  - `apps/plugin-intake/plugin_intake` `c0007`: 12 files, 83 symbols; most called `Refusal` (35), `main` (11); doc `docs/design/document-layer.md:353` `A document layer and an overview in the repository index, built without a language model > Where it lives` (2 edges)\noverview/*:24  ## Entry points and routes (1 of 1000)\noverview/*:25  - route `DELETE /v1/accounts/{account_id}` in `apps/quota-broker/quota_broker/main.py`\noverview/*:26  ## House rules (1 of 3)\noverview/*:27  - house rule file `CLAUDE.md`\noverview/*:28  Cut to stay within 1,500 tokens: communities 28, entry points 9, house rules 2\ncut 0 of 28\n",
+    "map_bytes": 7056,
+    "map_exit": 0,
+    "map_lookups": [
+      [
+        "overview"
+      ],
+      [
+        "overview",
+        "--offset",
+        "15"
+      ]
+    ],
+    "map_names": [
+      "apps/swarm-ui/src/voice",
+      "apps/swarm-ui/src/charts",
+      "apps/agent-worker/agent_worker",
+      "apps/swarm-api/swarm_api/routes",
+      "apps/swarm-api/swarm_api/schedtypes",
+      "apps/scheduler/scheduler",
+      "terraform/infra",
+      "apps/swarm-install/swarm_install",
+      "terraform/bootstrap",
+      "apps/swarm-api/swarm_api/routes (3)",
+      "apps/swarm-api/swarm_api/routes (2)",
+      "apps/agent-worker/agent_worker/livegate",
+      "apps/swarm-mcp/swarm_mcp",
+      "apps/swarm-api/swarm_api/voice",
+      "apps/swarm-api/swarm_api/schedtypes (2)",
+      "apps/agent-worker/agent_worker/contextpack",
+      "apps/swarm-voice/swarm_voice",
+      "apps/quota-broker/quota_broker",
+      "apps/swarm-ui/src",
+      "apps/plugin-intake/plugin_intake"
+    ],
+    "map_names_not_paths": [
+      "apps/swarm-api/swarm_api/routes (3)",
+      "apps/swarm-api/swarm_api/routes (2)",
+      "apps/swarm-api/swarm_api/schedtypes (2)"
+    ],
+    "map_tokens": 1764,
+    "map_within_bar": false,
+    "names": [
+      "apps/agent-worker/agent_worker/contextpack",
+      "apps/agent-worker/agent_worker/livegate",
+      "apps/plugin-intake/plugin_intake",
+      "apps/quota-broker/quota_broker",
+      "apps/scheduler/scheduler",
+      "apps/swarm-api/swarm_api/routes",
+      "apps/swarm-api/swarm_api/routes (2)",
+      "apps/swarm-api/swarm_api/schedtypes",
+      "apps/swarm-api/swarm_api/schedtypes (2)",
+      "apps/swarm-api/swarm_api/voice",
+      "apps/swarm-egress/swarm_egress",
+      "apps/swarm-github-hooks/swarm_github_hooks",
+      "apps/swarm-install/swarm_install",
+      "apps/swarm-mcp/swarm_mcp",
+      "apps/swarm-speech/swarm_speech",
+      "apps/swarm-typesafe-fwd/swarm_typesafe_fwd",
+      "apps/swarm-ui",
+      "apps/swarm-ui/src",
+      "apps/swarm-ui/src (2)",
+      "apps/swarm-ui/src (3)",
+      "apps/swarm-ui/src (4)",
+      "apps/swarm-ui/src/components",
+      "apps/swarm-ui/src/diff",
+      "apps/swarm-ui/src/trace",
+      "apps/swarm-voice/swarm_voice",
+      "images/agent-runtime-base/jev-gates/bin",
+      "images/agent-runtime-indexer/repo-index/lsp",
+      "plugin/hooks",
+      "scripts",
+      "scripts/lib",
+      "scripts/source_text_rules",
+      "terraform/bootstrap",
+      "terraform/infra",
+      "terraform/modules/cloud_run",
+      "terraform/modules/cloud_run_jobs",
+      "terraform/modules/firestore",
+      "terraform/modules/frontend",
+      "terraform/modules/gke_autopilot",
+      "terraform/modules/iam",
+      "terraform/modules/monitoring",
+      "terraform/modules/network",
+      "terraform/modules/scheduler",
+      "terraform/modules/secret_manager",
+      "terraform/modules/storage"
+    ],
+    "names_not_paths": [
+      "apps/swarm-api/swarm_api/routes (2)",
+      "apps/swarm-api/swarm_api/schedtypes (2)",
+      "apps/swarm-ui/src (2)",
+      "apps/swarm-ui/src (3)",
+      "apps/swarm-ui/src (4)"
+    ]
+  },
+  "read_back": {
+    "documents": 232,
+    "edges": 28649,
+    "edges_by_evidence": {
+      "bare-path": 424,
+      "code-basename": 3851,
+      "code-name": 6140,
+      "code-path": 8149,
+      "code-qualname": 1778,
+      "code-relative": 64,
+      "code-symbol-id": 1213,
+      "code-text": 3077,
+      "code-text-section": 2444,
+      "link": 933,
+      "link-anchor": 576
+    },
+    "edges_omitted": 0,
+    "sections": 4512,
+    "sections_omitted": 0
+  },
+  "write_seconds": 37.4,
+  "writer_report_markdown": {
+    "available": true,
+    "reason": null
+  }
+}
