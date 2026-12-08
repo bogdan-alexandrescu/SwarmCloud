@@ -575,6 +575,163 @@ def test_bare_paths_in_prose_need_a_slash_and_must_exist(md):
     assert got == [("apps/api", "bare-path", 0.8), ("apps/api/main.py", "bare-path", 0.8)]
 
 
+# --- edges: suffixes and tails (the first recall measurement's misses) ----------------
+
+#: Shaped like this repository: the measured mentions name these files by a
+#: suffix, never by the full path.
+WORKER = "apps/agent-worker/agent_worker"
+SUFFIX_FILES = (
+    f"{WORKER}/cf_access.py", f"{WORKER}/livegate/qatarget.py", f"{WORKER}/livegate/tabs.py",
+    f"{WORKER}/mergeslot.py", f"{WORKER}/secretrelease.py", f"{WORKER}/accountpool.py",
+    "apps/swarm-api/swarm_api/publishtopr.py",
+    # Near misses a suffix must not reach: another qatarget*, a test of cf_access.
+    "apps/swarm-api/swarm_api/qatargets.py", "tests/unit/worker/test_cf_access_gate.py",
+)
+SUFFIX_SYMBOLS = [
+    f"{WORKER}/mergeslot.py#MergeSlots.wake",
+    f"{WORKER}/mergeslot.py#FirestoreMergeSlots.wake",
+    f"{WORKER}/mergeslot.py#RemoteMergeSlots.wake",
+    f"{WORKER}/secretrelease.py#GATE_SLOTS",
+    f"{WORKER}/accountpool.py#AccountPoolMixin._lease_account",
+    f"{WORKER}/accountpool.py#AccountPoolMixin._reject_account",
+    f"{WORKER}/livegate/tabs.py#Tabs.Pool.claim",
+    f"{WORKER}/livegate/qatarget.py#QaTarget.Pool.claim",
+    f"{WORKER}/livegate/qatarget.py#QaTarget.Origins.MAX_ORIGINS",
+]
+
+
+def _suffix_tree(line: str, *extra: str) -> dict[str, bytes | None]:
+    files: dict[str, bytes | None] = {"docs/d.md": f"# D\n{line}\n".encode()}
+    files.update({path: b"" for path in SUFFIX_FILES + extra})
+    return files
+
+
+def _got(result: dict[str, Any]) -> list[tuple[str, str, str, float]]:
+    return sorted((e["kind"], e["to"], e["evidence"], e["confidence"]) for e in result["edges"])
+
+
+@pytest.mark.parametrize("code, expected", [
+    ("`agent_worker/cf_access.py`",
+     [("names_file", f"{WORKER}/cf_access.py", "code-path-suffix", 0.75)]),
+    ("`livegate/qatarget.py`",
+     [("names_file", f"{WORKER}/livegate/qatarget.py", "code-path-suffix", 0.75)]),
+    ("`swarm_api/publishtopr.py`",
+     [("names_file", "apps/swarm-api/swarm_api/publishtopr.py", "code-path-suffix", 0.75)]),
+    ("`livegate/tabs.py`",
+     [("names_file", f"{WORKER}/livegate/tabs.py", "code-path-suffix", 0.75)]),
+    ("`livegate/tabs.py:40`",
+     [("names_file", f"{WORKER}/livegate/tabs.py", "code-path-suffix", 0.75)]),
+    # A suffix path with a symbol: the file by its suffix, the symbol by its own kind.
+    ("`agent_worker/accountpool.py::AccountPoolMixin._lease_account`",
+     [("names_file", f"{WORKER}/accountpool.py", "code-path-suffix", 0.75),
+      ("names_symbol", f"{WORKER}/accountpool.py#AccountPoolMixin._lease_account",
+       "code-path-symbol", 0.75)]),
+    # The tail of a qualname inside the named file.
+    ("`agent_worker/accountpool.py::_lease_account`",
+     [("names_file", f"{WORKER}/accountpool.py", "code-path-suffix", 0.75),
+      ("names_symbol", f"{WORKER}/accountpool.py#AccountPoolMixin._lease_account",
+       "code-path-symbol", 0.75)]),
+    # A unique basename as the path, then the member: no basename file edge is
+    # added (code-basename reaches no further than before), only the symbol.
+    ("`accountpool.py::AccountPoolMixin._reject_account`",
+     [("names_symbol", f"{WORKER}/accountpool.py#AccountPoolMixin._reject_account",
+       "code-path-symbol", 0.75)]),
+    # The full path keeps its code-path edge; the member is added beside it.
+    (f"`{WORKER}/mergeslot.py::FirestoreMergeSlots.wake`",
+     [("names_symbol", f"{WORKER}/mergeslot.py#FirestoreMergeSlots.wake", "code-symbol-id",
+       0.95)]),
+    (f"`{WORKER}/livegate/tabs.py::Pool.claim`",
+     [("names_file", f"{WORKER}/livegate/tabs.py", "code-path", 0.95),
+      ("names_symbol", f"{WORKER}/livegate/tabs.py#Tabs.Pool.claim", "code-path-symbol",
+       0.75)]),
+    # Module-qualified names from a package in the repository: an exact
+    # qualified key already, so the existing rung answers, unchanged.
+    ("`mergeslot.FirestoreMergeSlots.wake`",
+     [("names_symbol", f"{WORKER}/mergeslot.py#FirestoreMergeSlots.wake", "code-qualname",
+       0.75)]),
+    ("`secretrelease.GATE_SLOTS`",
+     [("names_symbol", f"{WORKER}/secretrelease.py#GATE_SLOTS", "code-qualname", 0.75)]),
+    # A tail of a qualname that no qualified key equals, a constant included.
+    ("`Origins.MAX_ORIGINS`",
+     [("names_symbol", f"{WORKER}/livegate/qatarget.py#QaTarget.Origins.MAX_ORIGINS",
+       "code-qualname-tail", 0.6)]),
+    ("`Tabs.Pool.claim`",
+     [("names_symbol", f"{WORKER}/livegate/tabs.py#Tabs.Pool.claim", "code-qualname", 0.75)]),
+    # Still nothing: a suffix of a different name, a directory suffix, a climb out.
+    ("`swarm_api/qatarget.py`", []),
+    ("`livegate/`", []),
+    ("`../livegate/tabs.py`", []),
+    ("`agent_worker/nothing.py`", []),
+])
+def test_suffix_paths_member_names_and_qualname_tails(md, code, expected):
+    result = _run(md, _suffix_tree(f"Read {code} first."), symbols=SUFFIX_SYMBOLS)
+    assert _got(result) == sorted(expected)
+    assert all(e["from"] == "docs/d.md#d" and e["line"] == 2 for e in result["edges"])
+    assert _by_id(result)["docs/d.md#d"]["counts"]["ambiguous"] == 0
+
+
+def test_a_constant_the_symbol_table_lacks_makes_no_edge(md):
+    # This repository's graph indexes no Python module constant, so
+    # `secretrelease.GATE_SLOTS` names nothing the layer can point at.
+    symbols = [s for s in SUFFIX_SYMBOLS if not s.endswith("#GATE_SLOTS")]
+    result = _run(md, _suffix_tree("Read `secretrelease.GATE_SLOTS` first."), symbols=symbols)
+    assert result["edges"] == []
+    assert _by_id(result)["docs/d.md#d"]["counts"]["ambiguous"] == 0
+
+
+def test_an_ambiguous_suffix_or_tail_makes_no_edge_and_is_counted(md):
+    line = ("`livegate/tabs.py` `livegate/tabs.py::Tabs.Pool.claim` `Pool.claim` `wake` "
+            f"`{WORKER}/mergeslot.py::wake`")
+    files = _suffix_tree(line, "apps/swarm-mcp/swarm_mcp/livegate/tabs.py")
+    result = _run(md, files, symbols=SUFFIX_SYMBOLS)
+    # Only the full path's own code-path edge: every new shape here has two answers.
+    assert _got(result) == [("names_file", f"{WORKER}/mergeslot.py", "code-path", 0.95)]
+    row = _by_id(result)["docs/d.md#d"]
+    assert row["counts"]["ambiguous"] == 4  # `wake` is under 6 characters: no name at all
+    assert row["ambiguous"] == ["livegate/tabs.py", "livegate/tabs.py::Tabs.Pool.claim",
+                                "Pool.claim", f"{WORKER}/mergeslot.py::wake"]
+
+
+def test_an_exact_path_keeps_its_exact_kind(md):
+    result = _run(md, _suffix_tree(f"Read `{WORKER}/livegate/qatarget.py` and "
+                                   f"`{WORKER}/cf_access.py:12` first."),
+                  symbols=SUFFIX_SYMBOLS)
+    assert _got(result) == [
+        ("names_file", f"{WORKER}/cf_access.py", "code-path", 0.95),
+        ("names_file", f"{WORKER}/livegate/qatarget.py", "code-path", 0.95)]
+
+
+def test_prose_is_not_widened_to_suffixes(md):
+    result = _run(md, _suffix_tree("See livegate/qatarget.py and agent_worker/cf_access.py."),
+                  symbols=SUFFIX_SYMBOLS)
+    assert result["edges"] == []
+
+
+def test_fenced_code_still_makes_no_edge_with_the_new_rungs(md):
+    mentions = ["`agent_worker/cf_access.py`", "`livegate/qatarget.py`",
+                "`swarm_api/publishtopr.py`", "`livegate/tabs.py`",
+                "`mergeslot.FirestoreMergeSlots.wake`", "`secretrelease.GATE_SLOTS`",
+                "`agent_worker/accountpool.py::AccountPoolMixin._lease_account`",
+                "`Origins.MAX_ORIGINS`", "livegate/qatarget.py"]
+    body = "\n".join(mentions)
+    for fence in ("```", "~~~~"):
+        text = f"# D\n{fence}\n{body}\n{fence}\n"
+        result = _run(md, _suffix_tree("x") | {"docs/d.md": text.encode()},
+                      symbols=SUFFIX_SYMBOLS)
+        assert result["edges"] == []
+        assert _by_id(result)["docs/d.md#d"]["counts"]["ambiguous"] == 0
+
+
+def test_the_suffix_lookup_needs_two_whole_segments(md):
+    index = md.PathIndex(["a/b/c.py", "x/b/c.py", "a/qb/d.py", "e/f.py"])
+    assert index.suffix("b/c.py") == ["a/b/c.py", "x/b/c.py"]
+    assert index.suffix("a/b/c.py") == []  # the whole path is resolve's, not a suffix
+    assert index.suffix("b/d.py") == []  # `qb` is not `b`: a whole segment only
+    assert index.suffix("qb/d.py") == ["a/qb/d.py"]
+    assert index.suffix("c.py") == [] and index.suffix("e/f.py") == []
+    assert index.suffix("./b/../c.py") == [] and index.suffix("b//c.py") == []
+
+
 def test_tables_are_prose_for_edges(md):
     line = "| `apps/api/main.py` | [util](../apps/api/util.py) |\n|---|---|\n| apps/other/x.py | x |"
     result = _run(md, _code_tree(line))
