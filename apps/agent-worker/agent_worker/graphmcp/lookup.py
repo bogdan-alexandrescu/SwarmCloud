@@ -965,11 +965,11 @@ def _seek_document(graph: Graph, key: str, doc: str) -> list[dict]:
             found.append(row)
         if cursor is None:
             return found
-        rows, cursor, _ = page(_offset(cursor))
+        rows, cursor, _ = page(_cursor_offset(cursor))
     return []
 
 
-def _offset(cursor: Any) -> int:
+def _cursor_offset(cursor: Any) -> int:
     try:
         return int(str(cursor))
     except ValueError:
