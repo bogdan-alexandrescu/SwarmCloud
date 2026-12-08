@@ -34,6 +34,9 @@ fixed it before the first run. The question set, gold answers, bars and
   reported in [Second run](#second-run-2026-12-08) at the end of this file.
   Everything before that section is the record of the first run and is
   unchanged.
+* **A third run was made on 2026-12-08**, after the overview and lookup fixes
+  merged. It is reported in [Third run](#third-run-2026-12-08) after the second
+  run's section, which is also kept unchanged.
 
 **Outcome: three of the four bars the scorer applies are missed, and the
 overview bar is missed too. Under the design, the layer stays off.** The token
@@ -709,3 +712,328 @@ says (19 of 20) and tokens (0.067) are met.
   ruled out.
 * The run was made once, not three times as the first run was. Its answers
   were not checked for repeatability against a second run.
+
+## Third run, 2026-12-08
+
+* Product code: `main` at `61bc233`. Since the second run (`47a9df4`), these
+  product changes have merged:
+  * `9b00de8`: overview communities that share a directory are named by a
+    tracked path, and the map's budget counts the map as it is printed
+    (`repo_index_overview.py`, `contextpack/retrieve.py`);
+  * `61bc233`: `doc-search` ranks by BM25F over weighted fields with at most
+    three sections of one document among the first ten rows; `docs-for` on a
+    class counts edges to its members and finds a document's sections by
+    seeking in the `sections` shard; the hidden-rows line names each hidden
+    edge's evidence kind (`lookup.py`).
+  * The extractor (`repo_index_markdown.py`) and the shard writer did not
+    change: `git diff --stat 47a9df4 61bc233` names neither.
+* **No harness change was forced, so neither METHOD.md nor `run.py` changed.**
+  Every format, exit code and argument the harness reads was checked against
+  `lookup.py` at `61bc233`:
+  * the `PATH:FIRST-LAST  …` rows, the `cut N of M; next page:` trailer and
+    the `  score ` separator in `doc-search` rows are unchanged;
+  * `doc-search --limit 3`, `section DOC.md NAME`, `docs-for SUBJECT` and
+    `docs-for PATH#NAME` are still accepted. No subcommand gained an option
+    (`git diff 47a9df4 61bc233 -- …/lookup.py` adds no `add_argument`). The
+    "seek a document's sections" is internal to `docs-for`: it changes how
+    the rows are read, not what an agent asks;
+  * exit 3 (ambiguous) and exit 4 (unknown) mean what they meant;
+  * the reworded hidden-rows line (`not shown: N weaker mentions under
+    confidence 0.8: 13 code-name, …`, `lookup.py:197`) is still not a
+    `PATH:N` row. It is counted in `output_bytes`, as before;
+  * `overview --all` now opens a row by its id, with no `named '<name>'` note,
+    when the redaction rules withhold the name (`lookup.py:1679-1686`). The
+    harness would read such an id as the page name. At the gold commit no row
+    was opened by its id: all 48 rows printed their name. So nothing changed
+    in what the harness reads.
+* **Order of the commits.** `4b583e0` holds the run's outputs. This section
+  comes after it. There is no METHOD.md addendum and no harness commit,
+  because nothing forced one.
+* Command: `timeout 1800 python3 benchmarks/document-layer/run.py --keep`. It
+  exited 0 in about 5 minutes. `--keep` only kept the scratch directory, so
+  the misses could be diagnosed from the same index afterwards. No language
+  model answered or judged any question.
+* `answers-baseline.jsonl`, `score-baseline.txt` and `edge-sample.tsv` came
+  out byte-identical to the second run's.
+
+**Outcome: four of the six measured bars are met: says, tokens, and now both
+overview bars. Explains (11 of 20) and names (recall 0.383) are still missed,
+and the edge bar still waits for a person's verdicts. Under the design, the
+layer stays off.**
+
+### The bars, three runs
+
+| bar | threshold | first run | second run | third run | verdict now |
+|---|---|---|---|---|---|
+| explains: a gold section in the first three lines | at least 16 of 20 | 5 of 20 | 12 of 20 | **11 of 20** | **MISSED** |
+| says: the gold lines with the right line numbers | at least 19 of 20 | 12 of 20 | 19 of 20 | **19 of 20** (0 line-number mismatches in the 19 printed answers) | MET |
+| names: pooled recall, with its precision | recall at least 0.8, at the edge precision | 0.600 (36 of 60), precision 0.462 | 0.367 (22 of 60), precision 1.000 | **0.383 (23 of 60)**, precision **1.000** (0 false pointers); macro recall 0.400 | **MISSED** |
+| tokens per correct answer, layer / grep-and-read baseline | at most 0.6 | 856.7 / 8,302.5 = 0.103 | 558.1 / 8,302.5 = 0.067 | **574.1 / 8,302.5 = 0.069** | MET |
+| overview: the map within 1,500 tokens, as printed | at most 1,500 | 1,764 (2 pages) | 1,731 (2 pages) | **1,481** (2 pages, 5,923 bytes) | **MET** |
+| overview: every community name a path that exists | all | 5 of 44 `--all` names, 3 of 20 map names not paths | 6 of 48, 3 of 20 not paths | **0 of 48** `--all` names, **0 of 16** map names not paths | **MET** |
+| undocumented, on its own | no bar | 0 of 6 | 0 of 6 | 0 of 6 (doc-search printed 3 rows for each, 18 false pointers) | no bar |
+| edge precision per evidence kind | 0.98 (`link`, `link-anchor`, `code-path`, `code-symbol-id`), 0.85 (others shown) | 300 sampled, not judged | redrawn, not judged | **same sample, still current** (below), 0 of 300 judged | **neither met nor missed: needs a person's verdicts** |
+
+#### Both arms, by kind (third run)
+
+| kind | layer correct | layer tokens | baseline correct | baseline tokens |
+|---|---|---|---|---|
+| explains | 11 / 20 | 6,331 | 3 / 20 | 204,196 |
+| says | 19 / 20 | 9,967 | 20 / 20 | 6,626 |
+| names | 4 / 20 (recall 0.383, precision 1.000) | 3,221 | 20 / 20 | 146,185 |
+| design kinds together | **34 / 60** | 19,519 | **43 / 60** | 357,007 |
+| undocumented | 0 / 6 | 1,870 | 0 / 6 | 34,960 |
+
+The layer still answers fewer design questions than grep and reading (34
+against 43). Its correct answers stay cheap, which is why the token bar is met.
+
+### Build of the markdown layer and lookup latency, three runs
+
+| measure | first run | second run | third run |
+|---|---|---|---|
+| extractor, whole tree (`--no-lsp`) | 45.3 s | 50.2 s | 43.0 s |
+| writer | 37.4 s | 40.9 s | 38.0 s |
+| markdown layer alone (`mine_markdown`) | 7.4 s | 8.2 s | 7.46 s |
+| sections extracted / stored | 5,958 / 4,512 | 5,958 / 5,958 | 5,958 / 5,958 |
+| edges stored in `doc_edges` / omitted by the reader | 28,649 / not recorded | 30,654 / 0 | 30,654 / 0 |
+| documents with sections in the index (of 283) | 232 | 282 | 282 |
+| gold sections of the 60 design questions in the index | 68 of 100 | 100 of 100 | 100 of 100 |
+| markdown layer stored (gzip) / raw | 1,998,013 / 16,436,999 bytes, 481 blobs | 2,454,481 / 21,599,331 bytes, 495 blobs | 2,454,428 / 21,598,874 bytes, 495 blobs |
+| overview rows stored (`markdown:overview:budget` dropped) | 2,701 (59) | 2,703 (60) | 2,699 (64) |
+| whole graph, raw / stored | 268,081,974 / 22,122,692 bytes | 273,244,306 / 22,579,160 bytes | 273,243,849 / 22,579,107 bytes |
+| `doc-search` latency, median (max), calls | 46.7 s | 3.17 s (3.75 s), 28 | **3.80 s (5.74 s)**, 28 |
+| `docs-for` latency, median (max), calls | 22.7 s | 1.46 s (3.03 s), 20 | **1.42 s (2.25 s)**, 20 |
+| `section` latency, median (max), calls | 15.0 s | 1.99 s (2.18 s), 20 | **2.32 s (2.50 s)**, 20 |
+
+Edges by evidence kind are the second run's, kind for kind (13 kinds, 30,654
+in all). Only the overview layer's bytes moved, by the renderer's change. The
+run used four lookups at a time, as before. `doc-search` is 0.6 s slower at
+the median than in the second run. The likely cause is the new ranking, which
+tokenizes three more fields per matching row (`lookup.py:1554-1610`). It was
+not profiled. It is still over the terse hooks' 2-second `HOOK_SECONDS`.
+
+### Every question still missed, by cause
+
+Each miss was read from [`diagnosis.json`](diagnosis.json) and
+[`lookups.jsonl`](lookups.jsonl). Two diagnostic reads of the kept index were
+also made. No answer or score depends on them:
+
+* every `doc_edges` and `sections` row, read through the worker reader
+  (`lookup._all_rows`), to see each missed gold section's edges to the
+  subject;
+* one `doc-search QUESTION --limit 40` per missed `explains` question (one
+  4 KiB page, 11 to 16 rows), to find the gold's rank.
+
+What each missed `names` question printed: its exit code, how many of its
+gold sections it printed (none of its rows was false), and its `not shown`
+line, by evidence kind. The causes below explain the missing sections.
+
+| question | subject | exit | gold sections printed | `not shown` line |
+|---|---|---|---|---|
+| names-01 | `accountpool.py` | 0 | 1 of 2 | 13 code-name, 1 code-basename |
+| names-03 | `qatarget.py` | 0 | 4 of 8 | 4 code-qualname, 3 code-path-suffix, 1 code-basename, 1 code-name |
+| names-04 | `cf_access.py` | 0 | 1 of 3 | 2 code-path-suffix |
+| names-05 | `cfaccess.py` | 0 | 1 of 3 | 2 code-path-suffix |
+| names-06 | `publishpr.py` | 0 | 1 of 3 | 46 code-name, 2 code-path-suffix |
+| names-07 | `publishtopr.py` | 0 | 2 of 4 | 2 code-path-suffix, 1 code-qualname |
+| names-08 | `aimd.py` | 0 | 1 of 3 | 2 code-basename, 1 code-qualname |
+| names-11 | `tabs.py` | 4 | 0 of 3 | 2 code-path-suffix, 1 code-basename, 1 code-path-symbol |
+| names-12 | `pluginconfig.py` | 0 | 2 of 4 | 4 code-name, 2 code-basename |
+| names-13 | `transactional_snapshot` | 4 | 0 of 4 | none |
+| names-15 | `RemoteMergeSlots` | 4 | 0 of 3 | 2 code-name, 1 code-qualname |
+| names-16 | `mergeslot.py::FirestoreMergeSlots` | 4 | 0 of 4 | 3 code-qualname, 1 code-name |
+| names-17 | `GATE_SLOTS` | 4 | 0 of 2 | none |
+| names-18 | `is_challenge_host` | 4 | 0 of 1 | 1 code-name |
+| names-19 | `MAX_ORIGINS` | 4 | 0 of 2 | none |
+| names-20 | `credential_env_from_account` | 0 | 2 of 3 | 1 code-name |
+
+#### Cause A (remains; the largest): docs-for hides edges under its confidence gate
+
+`_docs_for` keeps only edges at `DOC_MIN_CONFIDENCE` or more
+(`lookup.py:1095-1096`; 0.8 at `contextpack/retrieve.py:125`). The extractor
+gives these kinds less than that (`repo_index_markdown.py:211-223`):
+`code-path-suffix`, `code-path-symbol` and `code-qualname` get 0.75,
+`code-qualname-tail` gets 0.6, and `code-basename` and `code-name` get 0.5.
+The hidden edges are now counted by kind on the `not shown` line. For example,
+names-03 printed 4 of its 8 sections and `not shown: 9 weaker mentions under
+confidence 0.8: 4 code-qualname, 3 code-path-suffix, 1 code-basename, 1
+code-name`. They are still not shown.
+
+The second run's figures hold: **28 of the 37 missed gold sections, in 13
+questions.** By the kind of the hidden edge from each missed section:
+
+* `code-path-suffix` (0.75), 12 sections:
+  * names-03: 3 sections;
+  * names-04, 05, 06 and 07: 2 sections each;
+  * names-11: 1 section.
+* `code-basename` (0.5), 7 sections: names-01 (1), 03 (1), 08 (2), 11 (1) and
+  12 (2).
+* `code-qualname` (0.75), 4 sections:
+  * names-15: 1 section;
+  * names-16: 3 sections. Two of them link `FirestoreMergeSlots.wake`. Since
+    `61bc233`, those member edges are counted for the class, so the second
+    run's cause C no longer hides them. The gate still does.
+* `code-name` (0.5), 5 sections: names-15 (2), 16 (1), 18 (1) and 20 (1).
+  names-15 and 18 still answer `UNKNOWN` (exit 4) with only the `not shown`
+  line.
+
+#### Cause B (remains, unchanged): the name is not an indexed symbol
+
+9 sections, in 4 questions. The extractor resolves a code-span name only
+against the graph's symbol names (`repo_index_markdown.py:996-1011`). Module
+constants and proposed names are not symbols, so no edge is made and
+`docs-for` answers `UNKNOWN` (exit 4) with no `not shown` line:
+
+* names-13 `transactional_snapshot`: 4 sections;
+* names-17 `GATE_SLOTS`: 2 sections;
+* names-19 `MAX_ORIGINS`: 2 sections;
+* names-11: 1 section (`docs/design/live-browser.md:1058`), where `tabs.py`
+  is named in plain prose. It has no edge to the file.
+
+#### Cause D (remains; now 9 questions): doc-search ranks headings, leads and paths, not bodies
+
+`_doc_rank` (`lookup.py:1554`) now scores four fields per section: its own
+heading, the headings above it, its 200-character lead, and the document's
+path and title (`lookup.py:1584-1586`, weights at `lookup.py:1536`). It still
+reads no body text. Every gold section is indexed, so all 9 `explains` misses
+are ranking misses. The gold's rank on the first page:
+
+* **Not on the first page.**
+  * explains-02 (14 rows). The first row is again
+    `docs/design/workflow-pause.md` "P2. Scheduler".
+  * explains-04 (16 rows). The first row is the same runbook's "Why the target
+    is low, and why it stays low", ahead of the gold "Do it" section.
+  * explains-10 (15 rows). The first three rows are again `docs/acceptance.md`
+    and `docs/lane-queue.md`.
+  * explains-12 (12 rows). Three `docs/design/user-profile.md` sections and a
+    contract request.
+  * explains-13 (14 rows). `docs/checkpointing.md` "The lease while a
+    checkpoint is written" is first.
+  * explains-17 (12 rows). `docs/cost-control.md` "8. Costly mistakes" is
+    first: the right document, the wrong section (the gold is "5. Timeouts
+    are a cost control").
+* **On the page, below the first three.**
+  * explains-08, rank 9; it was rank 4 in the second run. The two
+    `docs/gke-dispatch-403.md` sections and `kubernetes/README.md` still lead.
+  * explains-19, rank 13; it was rank 5. `docs/waiting.md`'s first three
+    sections fill rows 1 to 3. The per-document limit
+    (`DOC_FIRST_PER_DOCUMENT` = 3, `lookup.py:1550`) then pushes the
+    document's fourth section, the gold "Where it is served", past the first
+    ten rows (`DOC_DIVERSE_ROWS`, `lookup.py:1551`).
+  * **explains-16, rank 6: right in the second run, wrong now.** The question
+    asks why "scripts pick a kubectl binary by checking fixed locations".
+    Rows 1 to 3 are `docs/runbooks/typesafe-egress.md` "Checking one
+    cluster by hand", an audit section headed `scripts/configure-kubectl.sh:66`, and
+    `kubernetes/README.md`. Each holds "kubectl" together with "scripts" or
+    "checking" in its heading or lead (the first row's lead names
+    `kubectl_bin` in `scripts/lib/common.sh`). The gold `docs/versions.md`
+    "2. kubectl: why it is resolved explicitly" matches fewer of the
+    question's words in its heading and lead. The likely cause is the new path field and the square-root
+    coverage scaling (`DOC_COVERAGE`, `lookup.py:1545`), which both favour
+    rows that match more of the question's words.
+
+#### The one says miss: the harness's fixed fallback (unchanged)
+
+says-13 names no section in quotes. METHOD.md's fallback asks `doc-search`
+with the whole question. Its first three rows are a
+`docs/contract-change-requests.md` request and two
+`docs/design/runner-sizes.md` sections. No `CONTRACT.md` row is on the first
+page, so no section was asked for.
+
+### Second-run causes: gone, and remaining
+
+| second-run cause | now | questions recovered |
+|---|---|---|
+| A. docs-for's confidence gate hides the new edge kinds | **remains**, 28 sections in 13 questions (now named per kind on the `not shown` line) | 0 |
+| B. the name is not an indexed symbol | **remains**, 9 sections in 4 questions | 0 |
+| C. docs-for on a class does not count its members' edges | **gone** (`61bc233`) | **1**: names-14 (`AccountPoolMixin`, through `code-symbol-id` edges to two of its methods). names-16's two member sections are now counted, but they are still hidden by cause A. |
+| D. doc-search ranks headings and leads only | **remains** under the new ranking, 9 questions | 0. explains-16 was lost. explains-08 fell from rank 4 to 9, and explains-19 from 5 to 13. |
+| says-13: the harness's fixed fallback | remains | 0 |
+| overview: ` (n)` names are not paths | **gone** (`9b00de8`): every `--all` and map name is a tracked path | (an overview bar) |
+| overview: the printed map is over 1,500 tokens | **gone** (`9b00de8`): 1,481 tokens as printed | (an overview bar) |
+
+**Right in the second run and wrong now:** explains-16 only.
+**Wrong in the second run and right now:** names-14 only. Net: 34 design
+questions, as before.
+
+### The overview (third run)
+
+* **Size: met.** `swarm-lookup overview` printed the map in two pages, 5,923
+  bytes, **1,481 tokens**. The renderer's last line says what it cut to stay
+  within 1,500 tokens: "communities 32, entry points 9, house rules 3". So
+  the map now shows 16 of 48 communities (20 before), 1 of its 1,000 entry
+  points and routes, and none of its 3 house rules. That fits the bar, but it is a smaller map.
+  The answer is still two pages because the 4 KiB page cap
+  (`DOC_CAP`, `lookup.py:161`) is under the map's size.
+* **Names: met.** `overview --all` lists 48 communities. Every name is a
+  tracked path at the gold commit, and so is every one of the map's 16. The
+  map and `--all` agree on every id and name. A namesake is now named by a
+  tracked file in its community. For example, the 102-file `routes`
+  community is `apps/swarm-api/swarm_api/accountholds.py`, and a 68-file one
+  is `apps/swarm-api/swarm_api/__init__.py`. Each is a path that exists, as
+  the bar asks. Whether such a name tells an agent what is in a 100-file
+  community is not something the bar measures.
+
+### Edge precision (third run): the committed sample is still current
+
+The extractor did not change between the second run and this one. This run
+read back the same 30,654 edges, with the same count in each of the 13
+evidence kinds. `run.py` drew the sample again with the same seed
+(`20261207`) and the same rule. The result, `edge-sample.tsv`, is
+byte-identical to the file committed for the second run. So **the committed
+sample is drawn from the current edge population and was not redrawn.** Its
+`person_verdict` column is empty: 0 of 300 rows are judged.
+
+Verdicts on an older sample do not carry over. That means the first run's
+sample, which was drawn from 11 kinds before the extractor added
+`code-path-suffix` and `code-path-symbol`. None were ever given. The bar stays
+**neither met nor missed** until a person judges this sample. Those verdicts
+on `code-path-suffix`, `code-path-symbol`, `code-qualname`, `code-basename`
+and `code-name` also decide whether cause A can be lifted.
+
+### A different way to ask, not measured
+
+No subcommand gained an option, so METHOD.md's fixed mapping stays valid and
+was run as written. Two other ways an agent might ask were not measured,
+because switching to either would change the method after seeing the results:
+
+* **explains: a few key words instead of the whole question.** An agent might
+  pass `doc-search` a few key words. The whole question carries words like
+  "scripts" and "checking" that now count in the coverage share and can match
+  the new path field. In explains-16 they likely lifted three other rows above
+  the gold.
+* **says-13: `section CONTRACT.md` with a heading picked from the document's
+  outline.** An agent with no quoted name might list the document's headings
+  and pick one, rather than `doc-search`. The fixed fallback cannot do that
+  without a judgement.
+
+### Conclusion the design draws (third run)
+
+**The layer stays off.** Three bars block it:
+
+* **explains: 11 of 20**, against 16. Cause D: doc-search's ranking reads no
+  section body. The re-judged ranking recovered no benchmark question and lost
+  one (explains-16).
+* **names: recall 0.383 (23 of 60)**, against 0.8, at precision 1.000. Cause
+  A: the confidence gate hides 28 of the 37 missed sections. Cause B accounts
+  for the other 9: names that are not indexed symbols.
+* **edge precision: not judged.** Even with every other bar met, the layer
+  could not be switched on until a person fills `person_verdict` in
+  `edge-sample.tsv`.
+
+Met: says (19 of 20), tokens (0.069), overview size (1,481 tokens) and
+overview names (0 of 48 not paths).
+
+### What this run did not verify
+
+* Edge precision: it needs a person.
+* The language-server pass, build time in the indexer image, and peak memory,
+  as in the earlier runs.
+* Whether lowering the gate, or raising the new kinds' confidence, would bring
+  names recall over 0.8. It was not tried: that is a product decision that
+  depends on the edge verdicts, and tuning so a bar passes is ruled out.
+* The run was made once. Its answers were not checked for repeatability
+  against a second run of this commit.
+* A withheld community name in `overview --all`. It did not occur at the gold
+  commit, so the harness's reading of such a row was not exercised.
+* Why `doc-search` became slower: not profiled.

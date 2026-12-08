@@ -1,7 +1,7 @@
 {
   "causes": {
     "explains": {
-      "gold section indexed but not in doc-search's first three": 8
+      "gold section indexed but not in doc-search's first three": 9
     },
     "says": {
       "no section name in the question; the doc-search fallback found no row in the document": 1
@@ -14,14 +14,14 @@
   "names_false_pointers_by_edge": {},
   "names_missed_by_cause": {
     "gold document has no section in the index": 0,
-    "gold document indexed": 38
+    "gold document indexed": 37
   },
   "overview": {
     "communities_in_map_heading": 48,
     "map_and_all_disagree": [],
     "map_names_not_listed_by_all": [],
-    "map_row_text_bytes": 5969,
-    "map_row_text_tokens": 1493,
+    "map_row_text_bytes": 5014,
+    "map_row_text_tokens": 1254,
     "pages_listed_by_all": 48
   },
   "questions": {
@@ -39,9 +39,9 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/design/workflow-pause.md:951-962  Workflow pause and resume > 11. The build, as lanes > P2. Scheduler (needs P0; parallel with P1 and P3)  score 16.177  **Files:** `scheduler/scheduler/loop.py` ",
-        "docs/architecture.md:106-122  Architecture > 3. Request path > Admission (scheduler)  score 13.963  Woken by Pub/Sub, the scheduler runs **one bounded drain and exits**:",
-        "docs/scaling.md:98-134  Scaling > 4. Scheduler throughput  score 13.38  One drain is bounded three ways, whichever trips first:"
+        "docs/design/workflow-pause.md:951-962  Workflow pause and resume > 11. The build, as lanes > P2. Scheduler (needs P0; parallel with P1 and P3)  score 7.6  **Files:** `scheduler/scheduler/loop.py` (`_",
+        "docs/design/dispatch-refusals.md:70-104  Dispatch refusals: when the platform says no to a Job > The park, once request 123 is applied  score 5.786  `ParkReason.PLATFORM_REFUSED`, written by the drain'",
+        "docs/architecture.md:106-122  Architecture > 3. Request path > Admission (scheduler)  score 5.691  Woken by Pub/Sub, the scheduler runs **one bounded drain and exits**:"
       ]
     },
     "explains-04": {
@@ -58,9 +58,9 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/runbooks/quota-throttled-tenant.md:37-75  Raising a throttled tenant > Why the target is low, and why it stays low  score 20.193  The quota broker runs AIMD per (provider, tenant) ([quota-management.md ",
-        "docs/quota-management.md:256-289  Provider quota management > 3. How a 429 travels > The pool a tenant's 429 may write to  score 18.598",
-        "docs/quota-management.md:99-162  Provider quota management > 2. AIMD > A pool account's 429 is the account's, not the tenant's  score 16.1  **Built 2026-10-25.** A 429 that names the subscripti"
+        "docs/runbooks/quota-throttled-tenant.md:37-75  Raising a throttled tenant > Why the target is low, and why it stays low  score 11.933  The quota broker runs AIMD per (provider, tenant) ([quota-management.md ",
+        "docs/quota-management.md:99-162  Provider quota management > 2. AIMD > A pool account's 429 is the account's, not the tenant's  score 8.786  **Built 2026-10-25.** A 429 that names the subscript",
+        "docs/quota-management.md:256-289  Provider quota management > 3. How a 429 travels > The pool a tenant's 429 may write to  score 8.653"
       ]
     },
     "explains-08": {
@@ -78,8 +78,8 @@
       "kind": "explains",
       "printed_rows": [
         "docs/gke-dispatch-403.md:47-73  The 403 that means 404: GKE dispatch, RBAC and the tenant namespace > 1. Kubernetes authorises before it resolves > Why it reads as an IAM problem specifically ",
-        "docs/gke-dispatch-403.md:22-46  The 403 that means 404: GKE dispatch, RBAC and the tenant namespace > 1. Kubernetes authorises before it resolves  score 15.303  A `create` against a namespace ",
-        "kubernetes/README.md:443-455  `kubernetes/` — the GKE Autopilot execution path > Open cross-track conflicts > 6. Namespace `managed-by` is `swarm-terraform` but no terraform state holds it  "
+        "kubernetes/README.md:443-455  `kubernetes/` — the GKE Autopilot execution path > Open cross-track conflicts > 6. Namespace `managed-by` is `swarm-terraform` but no terraform state holds it  ",
+        "docs/gke-dispatch-403.md:22-46  The 403 that means 404: GKE dispatch, RBAC and the tenant namespace > 1. Kubernetes authorises before it resolves  score 10.289  A `create` against a namespace "
       ]
     },
     "explains-10": {
@@ -96,9 +96,9 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/acceptance.md:209-237  The acceptance suite > What each check asserts, and why > claude-code  score 16.252  Prompts are one or two sentences: every check spends subscription quota.",
-        "docs/acceptance.md:1-12  The acceptance suite  score 13.799  `scripts/acceptance/run.sh` dispatches **real** agents against a deployed environment and asserts what they **produced**",
-        "docs/acceptance.md:13-45  The acceptance suite > Running it  score 13.706"
+        "docs/acceptance.md:209-237  The acceptance suite > What each check asserts, and why > claude-code  score 11.942  Prompts are one or two sentences: every check spends subscription quota.",
+        "docs/acceptance.md:107-140  The acceptance suite > The never-touch list is read before anything runs, and retried (2026-11-24)  score 10.035  The swarm-verify job sources `scripts/lib/comm",
+        "docs/acceptance.md:191-208  The acceptance suite > What each check asserts, and why > generic  score 8.114  Every command in `GENERIC_COMMANDS` (`apps/agent-worker/agent_worker/runners/gen"
       ]
     },
     "explains-12": {
@@ -115,9 +115,9 @@
       ],
       "kind": "explains",
       "printed_rows": [
+        "docs/design/user-profile.md:1133-1164  User profile: one page that says who you are, where you work, what reaches your bell and which Claude accounts are yours > 5. Frozen contract: change requests >",
         "docs/design/user-profile.md:376-390  User profile: one page that says who you are, where you work, what reaches your bell and which Claude accounts are yours > 3. Designs that could work > 3.3 Desi",
-        "docs/design/user-profile.md:294-302  User profile: one page that says who you are, where you work, what reaches your bell and which Claude accounts are yours > 2. Constraints that bind the design >",
-        "docs/design/user-profile.md:1131-1132  User profile: one page that says who you are, where you work, what reaches your bell and which Claude accounts are yours > 5. Frozen contract: change requests  "
+        "docs/contract-change-requests.md:10046-10050  Requests against the frozen contract > 57. `profiles.py`: `url_refusal` accepts site-local, Teredo and other reserved IPv6 ranges, two internal names and a tra "
       ]
     },
     "explains-13": {
@@ -134,9 +134,28 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/checkpointing.md:353-396  Checkpointing > 4. When checkpoints happen > The lease while a checkpoint is written  score 17.378  A checkpoint runs on the loop that heartbeats the lease, so ",
-        "docs/checkpointing.md:326-352  Checkpointing > 4. When checkpoints happen  score 16.705",
-        "docs/troubleshooting.md:274-303  Troubleshooting > An agent was OOM-killed  score 14.622  This should not happen: `requests == limits`, no bursting, no Spot."
+        "docs/checkpointing.md:353-396  Checkpointing > 4. When checkpoints happen > The lease while a checkpoint is written  score 11.687  A checkpoint runs on the loop that heartbeats the lease, so ",
+        "docs/runbooks/cloud-run-start-support-case.md:143-162  Runbook: the Cloud Run Jobs start-time support case > The case (paste from here) > What we ask Google  score 7.929  What happens between `ResourcesAvailable` an",
+        "docs/troubleshooting.md:274-303  Troubleshooting > An agent was OOM-killed  score 7.635  This should not happen: `requests == limits`, no bursting, no Spot."
+      ]
+    },
+    "explains-16": {
+      "cause": "gold section indexed but not in doc-search's first three",
+      "gold": [
+        {
+          "doc_indexed": true,
+          "evidence": "does not fail loudly",
+          "heading": "Versions > 2. kubectl: why it is resolved explicitly",
+          "heading_line": 220,
+          "path": "docs/versions.md",
+          "section_indexed": true
+        }
+      ],
+      "kind": "explains",
+      "printed_rows": [
+        "docs/runbooks/typesafe-egress.md:138-166  The TypeSafe egress allowlist: which pods may name api.typesafe.ai, and how it is applied > How they are applied: no hand command is needed > Checking one clust",
+        "docs/audits/2026-09-18/04-script-error-messages.md:36-43  task_74430a9c760849ccaa3d  (SUCCEEDED) > 4. `scripts/configure-kubectl.sh:66` — near-exact repeat of the Artifact Registry bug, for GKE clusters  score 7.544  `",
+        "kubernetes/README.md:443-455  `kubernetes/` — the GKE Autopilot execution path > Open cross-track conflicts > 6. Namespace `managed-by` is `swarm-terraform` but no terraform state holds it  "
       ]
     },
     "explains-17": {
@@ -153,9 +172,9 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/cost-control.md:374-388  Cost control > 8. Costly mistakes, in the order they happen  score 22.012  **Raising `max_in_worker_retry_delay_seconds`** so workers \"just wait it out\".",
+        "docs/cost-control.md:374-388  Cost control > 8. Costly mistakes, in the order they happen  score 12.91  **Raising `max_in_worker_retry_delay_seconds`** so workers \"just wait it out\".",
         "docs/worker-images.md:116-173  Worker images: what each carries, and what it costs every start > Why the repository index has its own image > Where DISPATCHED -> STARTING goes (measured 2026-",
-        "docs/contract-change-requests.md:1404-1409  Requests against the frozen contract > 12. `models.py`: the retry cap had no shared home, so one path forgot it > Also fixed on the way past  score 11.637  An a"
+        "docs/contract-change-requests.md:1404-1409  Requests against the frozen contract > 12. `models.py`: the retry cap had no shared home, so one path forgot it > Also fixed on the way past  score 6.366  An ag"
       ]
     },
     "explains-19": {
@@ -172,9 +191,9 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/waiting.md:1-7  Why an agent is waiting: the `waiting` object  score 22.766  `GET /v1/tasks/{id}` serves `waiting` on a PARKED, READY or QUEUED agent.",
-        "docs/waiting.md:36-73  Why an agent is waiting: the `waiting` object > Shape  score 20.099",
-        "docs/waiting.md:74-103  Why an agent is waiting: the `waiting` object > Detail per reason  score 19.292"
+        "docs/waiting.md:1-7  Why an agent is waiting: the `waiting` object  score 20.414  `GET /v1/tasks/{id}` serves `waiting` on a PARKED, READY or QUEUED agent.",
+        "docs/waiting.md:8-16  Why an agent is waiting: the `waiting` object > Why it exists  score 15.753  During the 2026-10-20/21 CI stall every merge step's page said \"waiting for CI · el",
+        "docs/waiting.md:17-35  Why an agent is waiting: the `waiting` object > The rules it keeps  score 15.328  **Recorded facts only.**"
       ]
     },
     "names-01": {
@@ -761,32 +780,6 @@
           "heading": "Requests against the frozen contract > 161. `admission.py`: export `_snapshot` under a public name, `transactional_snapshot` (public snapshot helper) > How it would be tested",
           "heading_line": 18888,
           "path": "docs/contract-change-requests.md",
-          "section_indexed": true
-        }
-      ]
-    },
-    "names-14": {
-      "docs_for_exit": 4,
-      "false_pointers_by_edge": {},
-      "false_rows": [],
-      "gold": [
-        {
-          "doc_indexed": true,
-          "evidence": "ker/accountpool.py::AccountPoolMixin._lease_account",
-          "heading": "SwarmCloud v2 — build prompt > 2. Decisions > 2.6 Accounts: claudeswitch is the mechanism, the broker is the policy > 2.6.3 Dispatch — the pod starts already logged in",
-          "heading_line": 424,
-          "path": "docs/BUILD_PROMPT_V2.md",
-          "section_indexed": true
-        }
-      ],
-      "kind": "names",
-      "missed": [
-        {
-          "doc_indexed": true,
-          "evidence": "ker/accountpool.py::AccountPoolMixin._lease_account",
-          "heading": "SwarmCloud v2 — build prompt > 2. Decisions > 2.6 Accounts: claudeswitch is the mechanism, the broker is the policy > 2.6.3 Dispatch — the pod starts already logged in",
-          "heading_line": 424,
-          "path": "docs/BUILD_PROMPT_V2.md",
           "section_indexed": true
         }
       ]
