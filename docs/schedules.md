@@ -2194,8 +2194,15 @@ held which half. So:
   last hour, per-row Pause, Disable and Re-enable, and pausing every enabled
   schedule of one tenant, typed with its id. The switch is in the address,
   `/automate/schedules?scope=all`, so it can be linked. A non-admin following
-  that link gets their own list, and the admin read is never made for them;
-  the API still refuses it if it were (`is_admin`, §5.3).
+  that link gets one notice, "Ignored scope=all", and then their own list; the
+  admin read is never made for them, and the API still refuses it if it were
+  (`is_admin`, §5.3). The notice is there because a silent fallback reads as
+  "there are no other tenants": the reader would take their own list for the
+  whole of it (issue 524). The page's view rides on the address too, so Back,
+  a reload and a shared link land on it: the list's state word (`?state=`,
+  written in place), and on one schedule the Firings view (`?firings=timeline`),
+  the table's page (`?page=`) and the timeline's page (`?hpage=`), each
+  1-based and written in place.
 * **Admin › Schedules is gone.** `/admin/schedules` lands on
   `/automate/schedules?scope=all`. Admin's question lost its schedules clause.
 * **The platform's own ticks (§8.4) moved to Admin › Platform counts**, under

@@ -29,11 +29,19 @@
  *
  * AT 390 PIXELS one stage at a time (C:P7a): a row of stage buttons with
  * counts, the stage holding a waiting card chosen first.
+ *
+ * THE BOARD'S VIEW IS THE ROUTE'S (issue 524, rows 10-12): the filters and
+ * the phone's stage are read off the address on every render and written
+ * through the router in place (a chip is not a page, so it adds no Back
+ * step). A value the board does not take -- an unknown state, waits or
+ * stage, or a source the server answers `unknown_source` for -- reads as
+ * absent, is never sent, and is named once above the board; the next chip
+ * press writes the accepted filters, which drops it from the address.
  */
-import { useState } from 'react'
+import { useContext } from 'react'
 import { loadPipeline, PIPELINE_STAGES, type PipelineBoard, type PipelineCard, type PipelineColumn, type PipelineStage } from './api'
-import { APPROVAL_KIND, APPROVALS_ADDRESS, approvalAddress, boardQuery, pipelineAddress } from './approvalPaths'
-import { Button, Dash, Tag } from './components'
+import { APPROVAL_KIND, APPROVALS_ADDRESS, approvalAddress, boardQuery } from './approvalPaths'
+import { Button, buttonClass, Dash, Tag } from './components'
 import type { Result } from './fetch'
 import { InApp } from './InApp'
 import { InfoTip } from './InfoTip'
@@ -41,7 +49,8 @@ import { runAddress } from './IssueSubmit'
 import { untilWords } from './Schedules'
 import { Screen, timeAgo } from './Shell'
 import { useNow } from './useNow'
-import { readParams } from './routeParams'
+import { LinkNotice, RouteParamsContext } from './routeParam'
+import { readParams, refusedPairs, writeRouteParam } from './routeParams'
 import './styles/pipeline.css'
 
 /** Each stage as the board names it (§2.1). */
@@ -94,10 +103,30 @@ export interface BoardFilters {
   waits: boolean
 }
 
-/** The board's filters off its address. A value the route does not know is dropped by the route's 422, so it is kept as given. */
+const isStage = (raw: string): raw is PipelineStage => (PIPELINE_STAGES as readonly string[]).includes(raw)
+
+/**
+ * What the board takes for each checked key; anything else reads as absent
+ * and is named in the notice. The sources are the server's
+ * (`pipeline_sources()`), which the client cannot list: a refused source is
+ * learnt from the read's 422 `unknown_source` (readBoard).
+ */
+const CHECKS: Readonly<Record<string, (raw: string) => boolean>> = {
+  state: (raw) => Object.prototype.hasOwnProperty.call(STATE_WORD, raw),
+  waits: (raw) => raw === 'person',
+  stage: isStage,
+}
+
+/** The board's filters off its address, only the values it takes: an unknown state or waits reads as absent. */
 export function filtersOf(view: string | null): BoardFilters {
   const { source, state, waits } = readParams('automate/pipeline', view)
-  return { source, state, waits: waits === 'person' }
+  return { source, state: state !== null && CHECKS.state!(state) ? state : null, waits: waits === 'person' }
+}
+
+/** The phone's stage off the address; null for absent or unknown. */
+function stageOf(view: string | null): PipelineStage | null {
+  const { stage } = readParams('automate/pipeline', view)
+  return stage !== null && isStage(stage) ? stage : null
 }
 
 function queryOf(f: BoardFilters): string {
@@ -108,18 +137,29 @@ function queryOf(f: BoardFilters): string {
   return q.toString()
 }
 
-type BoardRead = { kind: 'board'; board: PipelineBoard } | { kind: 'empty' } | { kind: 'not_served' }
+/** What was read, and the source the server refused (read again without it), or null. */
+type BoardRead = ({ kind: 'board'; board: PipelineBoard } | { kind: 'empty' } | { kind: 'not_served' }) & { droppedSource: string | null }
+
+async function readOnce(f: BoardFilters): Promise<Result<BoardRead>> {
+  const r = await loadPipeline({ source: f.source, state: f.state, waits: f.waits ? 'person' : null })
+  if (r.status === 'ok' || r.status === 'stale') return { ...r, data: { kind: 'board', board: r.data, droppedSource: null } }
+  if (r.status === 'empty') return { status: 'ok', data: { kind: 'empty', droppedSource: null }, fetchedAt: r.fetchedAt }
+  if (r.status === 'error' && r.error.httpStatus === 404) return { status: 'ok', data: { kind: 'not_served', droppedSource: null }, fetchedAt: Date.now() }
+  return r
+}
 
 /**
  * The board's read. A measured empty board and a 404 are answers the page
- * draws in its own line; every other failure is the Screen's, kept apart.
+ * draws in its own line; every other failure is the Screen's, kept apart. A
+ * source the server does not serve (422 `unknown_source`) is read once more
+ * without it, and named; any other 422 stays the Screen's failure.
  */
 async function readBoard(f: BoardFilters): Promise<Result<BoardRead>> {
-  const r = await loadPipeline({ source: f.source, state: f.state, waits: f.waits ? 'person' : null })
-  if (r.status === 'ok' || r.status === 'stale') return { ...r, data: { kind: 'board', board: r.data } }
-  if (r.status === 'empty') return { status: 'ok', data: { kind: 'empty' }, fetchedAt: r.fetchedAt }
-  if (r.status === 'error' && r.error.httpStatus === 404) return { status: 'ok', data: { kind: 'not_served' }, fetchedAt: Date.now() }
-  return r
+  const r = await readOnce(f)
+  if (f.source === null || r.status !== 'error' || r.error.httpStatus !== 422 || r.error.code !== 'unknown_source') return r
+  const again = await readOnce({ ...f, source: null })
+  if (again.status === 'ok' || again.status === 'stale') return { ...again, data: { ...again.data, droppedSource: f.source } }
+  return again
 }
 
 const at = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0)
@@ -257,10 +297,26 @@ function Chips({ label, options, chosen, pick }: { label: string; options: [stri
   )
 }
 
-function Board({ board, filters, go }: { board: PipelineBoard; filters: BoardFilters; go: (to: string) => void }) {
+function Board({
+  board,
+  filters,
+  picked,
+  to,
+  pick,
+  go,
+}: {
+  board: PipelineBoard
+  filters: BoardFilters
+  /** The stage the address names, or null. */
+  picked: PipelineStage | null
+  /** Write the filters in place. */
+  to: (f: BoardFilters) => void
+  /** Write the shown stage in place. */
+  pick: (s: PipelineStage) => void
+  go: (to: string) => void
+}) {
   const now = useNow()
   const query = queryOf(filters)
-  const to = (f: BoardFilters) => go(pipelineAddress(queryOf(f)))
   const cards = ordered(board.cards)
   const byStage = (s: PipelineStage) => cards.filter((c) => c.stage === s)
   const failedFor = (s: PipelineStage) => board.partial.filter((p) => (READ_FEEDS[p.read] ?? []).includes(s)).map((p) => p.read)
@@ -271,7 +327,6 @@ function Board({ board, filters, go }: { board: PipelineBoard; filters: BoardFil
   const one = stages.length === 1
   // On a phone, one stage at a time: the one holding a waiting card first.
   const first = stages.find((s) => byStage(s).some((c) => c.waits_on_person)) ?? stages.find((s) => count(s) > 0) ?? stages[0]!
-  const [picked, setPicked] = useState<PipelineStage | null>(null)
   const shown = picked !== null && stages.includes(picked) ? picked : first
   const sources = Array.from(new Set([...board.cards.map((c) => c.source.kind), ...(filters.source === null ? [] : [filters.source])]))
   return (
@@ -307,7 +362,7 @@ function Board({ board, filters, go }: { board: PipelineBoard; filters: BoardFil
       {stages.length > 1 && (
         <div className="pl-stages" role="group" aria-label="Stage">
           {stages.map((s) => (
-            <Button key={s} size="sm" kind={s === shown ? 'primary' : 'secondary'} aria-pressed={s === shown} onClick={() => setPicked(s)}>
+            <Button key={s} size="sm" kind={s === shown ? 'primary' : 'secondary'} aria-pressed={s === shown} onClick={() => pick(s)}>
               {STAGE_WORD[s]}
               <span className="pl-chip-n"> · {count(s)}</span>
             </Button>
@@ -324,32 +379,60 @@ function Board({ board, filters, go }: { board: PipelineBoard; filters: BoardFil
 }
 
 export function PipelineScreen({ view, go }: { view: string | null; go: (to: string) => void }) {
-  const filters = filtersOf(view)
-  const query = boardQuery(view)
+  // The router is App's, through the context; the screen never writes the
+  // browser's history itself, and never pushes for a chip or a stage.
+  const route = useContext(RouteParamsContext)
+  const here = route === null ? view : route.view
+  const filters = filtersOf(here)
+  const picked = stageOf(here)
+  // The Screen's key is the board's filter keys only: picking a stage never reads the board again.
+  const query = boardQuery(here)
+  const refused = refusedPairs(here, CHECKS, 'automate/pipeline')
+  const write = (next: string) => {
+    if (route === null) return
+    if (next !== (here ?? '').replace(/^\?/, '')) route.onView(next, { push: false })
+  }
+  // Each filter key is written from the accepted filters, so a refused value
+  // leaves the address on the next press, and every other key (the stage) stays.
+  const to = (f: BoardFilters) => {
+    let next = writeRouteParam('automate/pipeline', here, 'source', f.source)
+    next = writeRouteParam('automate/pipeline', next, 'state', f.state)
+    next = writeRouteParam('automate/pipeline', next, 'waits', f.waits ? 'person' : null)
+    next = writeRouteParam('automate/pipeline', next, 'stage', picked)
+    write(next)
+  }
+  const pick = (s: PipelineStage) => write(writeRouteParam('automate/pipeline', here, 'stage', s))
   return (
     <Screen key={`pipeline:${query}`} title="Pipeline" load={() => readBoard(filters)}>
-      {(d) =>
-        d.kind === 'board' ? (
-          <Board board={d.board} filters={filters} go={go} />
-        ) : d.kind === 'empty' ? (
-          <p className="pl-none" data-testid="pl-empty">
-            <span>Nothing on the board</span>
-            <Button size="sm" onClick={() => go('automate/schedules')}>
-              Schedules
-            </Button>
-          </p>
-        ) : (
-          <p className="pl-none" data-testid="pl-not-served">
-            <span>
-              Not served here
-              <InfoTip about="Not served here" tip="This deployment's API has no GET /v1/pipeline yet." />
-            </span>
-            <Button size="sm" onClick={() => go(APPROVALS_ADDRESS)}>
-              Approvals
-            </Button>
-          </p>
+      {(d) => {
+        const pairs: Array<[string, string]> = d.droppedSource === null ? refused : [...refused, ['source', d.droppedSource]]
+        const accepted = d.droppedSource === null ? filters : { ...filters, source: null }
+        return (
+          <>
+            {pairs.length > 0 && <LinkNotice notice={{ kind: 'ignored', pairs }} />}
+            {d.kind === 'board' ? (
+              <Board board={d.board} filters={accepted} picked={picked} to={to} pick={pick} go={go} />
+            ) : d.kind === 'empty' ? (
+              <p className="pl-none" data-testid="pl-empty">
+                <span>Nothing on the board</span>
+                <InApp go={go} to="automate/schedules" className={buttonClass({ size: 'sm' })}>
+                  Schedules
+                </InApp>
+              </p>
+            ) : (
+              <p className="pl-none" data-testid="pl-not-served">
+                <span>
+                  Not served here
+                  <InfoTip about="Not served here" tip="This deployment's API has no GET /v1/pipeline yet." />
+                </span>
+                <InApp go={go} to={APPROVALS_ADDRESS} className={buttonClass({ size: 'sm' })}>
+                  Approvals
+                </InApp>
+              </p>
+            )}
+          </>
         )
-      }
+      }}
     </Screen>
   )
 }

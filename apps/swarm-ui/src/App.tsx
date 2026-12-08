@@ -1748,8 +1748,10 @@ export function App() {
   // The route in force, which a push updates before its render.
   const atNow = useRef(at)
   atNow.current = at
+  // `replace` writes the address in place (issue 524 row 16): a decision
+  // replaces the decided item's entry, and a filter chip adds no Back step.
   const go = useCallback(
-    (to: string) => {
+    (to: string, opts?: { replace?: boolean }) => {
       let r: Route
       if (to.startsWith('/')) {
         const u = new URL(to, window.location.origin)
@@ -1771,7 +1773,10 @@ export function App() {
         r = { ...r, view, ...(r.taskId !== null && r.taskPane === 'browser' ? { theater: readParam('work/running', view, 'theater') } : {}) }
       }
       const path = pathFor(r)
-      if (here() !== path) window.history.pushState(null, '', path)
+      if (here() !== path) {
+        if (opts?.replace === true) window.history.replaceState(null, '', path)
+        else window.history.pushState(null, '', path)
+      }
       setAt(r)
     },
     [pathFor],
@@ -2838,7 +2843,8 @@ function SectionBody({
   page: 'outcomes' | typeof SETUP_CALLBACK_PAGE | LlmSubPage | null
   /** Where the Timeline writes a new view; App turns it into the route. */
   onView: (view: string) => void
-  go: (to: string) => void
+  /** App's navigation; `replace` writes the address in place instead of adding a Back step. */
+  go: (to: string, opts?: { replace?: boolean }) => void
   /** API reads' filter, set by the panel's "Failures only" row. */
   apiFailuresOnly?: boolean
   /** Where the page's own "failures only" toggle writes, so the panel's row

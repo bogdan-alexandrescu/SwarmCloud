@@ -31,9 +31,9 @@ import { RouteHarness, fakeHistory } from './routeharness'
 describe('the registry', () => {
   it("carries today's kept keys for each route, in the order canonical writes them", () => {
     expect(routeKeys('admin/limits')).toEqual(['pool'])
-    expect(routeKeys('automate/schedules')).toEqual(['schedule', 'tab', 'edit', 'scope', 'type', 'proposes'])
+    expect(routeKeys('automate/schedules')).toEqual(['schedule', 'tab', 'edit', 'scope', 'type', 'proposes', 'state', 'firings', 'page', 'hpage'])
     expect(routeKeys('automate/approvals')).toEqual(['approval', 'kind', 'from', 'source', 'state', 'waits'])
-    expect(routeKeys('automate/pipeline')).toEqual(['source', 'state', 'waits'])
+    expect(routeKeys('automate/pipeline')).toEqual(['source', 'state', 'waits', 'stage'])
     expect(routeKeys('config/github')).toEqual(['view'])
     expect(routeKeys('capacity/pools')).toEqual(['pool'])
     expect(routeKeys('capacity/holders')).toEqual(['pool', 'tenant'])

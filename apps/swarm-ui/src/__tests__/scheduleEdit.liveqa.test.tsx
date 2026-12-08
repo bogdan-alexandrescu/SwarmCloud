@@ -351,7 +351,7 @@ describe('edit A', () => {
       routes((m, url) => (m === 'GET' && url.split('?')[0] === '/v1/schedules/sch_a' ? { status: 200, body: { schedule: schedule(), firings: [] } } : null), catalogue),
     )
     await screen.findByRole('heading', { name: 'Weekday sweep', level: 1 }, WAIT)
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Edit' }))
     await screen.findByTestId('sc-form', undefined, WAIT)
     expect(screen.queryByRole('radiogroup', { name: 'Type' })).toBeNull()
     expect(screen.queryByRole('radiogroup', { name: 'Start' })).toBeNull()
@@ -447,7 +447,7 @@ describe('live QA: automate, the form', () => {
       routes((m, url) => (m === 'GET' && url.split('?')[0] === '/v1/schedules/sch_a' ? { status: 200, body: { schedule: schedule(), firings: [] } } : null)),
     )
     await screen.findByRole('heading', { name: 'Weekday sweep', level: 1 }, WAIT)
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Edit' }))
     await waitFor(() => expect(field('Name')).toBeTruthy(), WAIT)
     const save = () => screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement
     // MUTATION: drop the "Nothing has changed yet." check and Save sends `{revision}` alone.
