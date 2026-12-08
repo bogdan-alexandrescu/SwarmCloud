@@ -409,3 +409,11 @@ stays 7.5.22. The owner accepted the 20 HIGH ids on 2026-12-06 for one week
 (`.trivyignore.yaml`, scoped to npm's own `package.json` path, expiring
 2026-12-13, re-measured on 2026-12-11) with a forced security review; they
 are removed when an npm release bundles tar 8.0.2 or newer.
+
+Measured 2026-12-08: two further HIGH advisories for the same bundled copy,
+CVE-2026-140118 and CVE-2026-140119 (both tar < 8.0.0, fixed only in 8.0.0,
+published 2026-12-07), refused the runtime images. The newest npm, 12.2.3, and
+the newest npm 11, 11.21.3, both depend on tar ^7.5.22 and bundle tar 7.5.22;
+tar 7.5.24 fixes neither. Their entries in `.trivyignore.yaml` carry the same
+path scope and the same 2026-12-13 expiry, and are **not yet the owner's
+acceptance**: the pull request that adds them waits for his decision.
