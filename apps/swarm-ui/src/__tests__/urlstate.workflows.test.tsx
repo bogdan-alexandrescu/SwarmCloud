@@ -277,8 +277,9 @@ describe('row 4: on Changes, opening a file pushes and a step chip replaces', ()
   it('pushes a file change and replaces a chip press', async () => {
     const onView = vi.fn()
     render(<Routed initial="wf=wf_chg&tab=changes" onView={onView} />)
-    await waitFor(() => expect(document.querySelector('button.chg-mx-file')).toBeTruthy())
-    const files = [...document.querySelectorAll<HTMLButtonElement>('button.chg-mx-file')]
+    // The matrix's file rows are links on a routed tab (row 5), a button elsewhere.
+    await waitFor(() => expect(document.querySelector('tr[data-file] .chg-mx-file')).toBeTruthy())
+    const files = [...document.querySelectorAll<HTMLElement>('tr[data-file] .chg-mx-file')]
     const two = files.find((b) => b.textContent?.includes('two.ts'))!
     fireEvent.click(two)
     const f = lastCall(onView)
