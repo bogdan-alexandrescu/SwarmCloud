@@ -615,8 +615,9 @@ class AccountPoolMixin:
 
         An overloaded 529, a 5xx or a network failure the CLI gave up on
         (`cliagent.classify_account_error`). Health only: the broker's
-        `/account-error` route never touches AIMD, and the run itself fails
-        exactly as before. An `auth` error is not read from here; the
+        `/account-error` route never touches AIMD, and the attempt is ended
+        retryably by `Worker._record_finalised` from the kind in result.json
+        (issue 625), not from here. An `auth` error is not read from here; the
         credential path reports it (`_credential_refusal`). The message was
         redacted by the runner and is again by `report_account_error`.
         """

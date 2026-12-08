@@ -74,11 +74,24 @@ class RunnerFailure(RuntimeError):
     `SPEND_KEYS` subset of its own output, if it produced any. A run that
     failed after an hour of work cost an hour of tokens, and `run_runner` puts
     this into result.json so the worker can record it.
+
+    `provider_error` is the provider-transient error the run ended in, when
+    the runner classified one (`cliagent.classify_account_error`): only its
+    `kind` and the already-redacted one-line `message`. `run_runner` writes it
+    into result.json's `output` under `PROVIDER_ERROR_OUTPUT_KEY`, where the
+    worker reads it to end the attempt retryably (issue 625).
     """
 
-    def __init__(self, message: str = "", *, spend: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        spend: dict[str, Any] | None = None,
+        provider_error: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.spend = dict(spend or {})
+        self.provider_error = dict(provider_error) if provider_error else None
 
 
 class QuotaExhaustedSignal(RuntimeError):
@@ -129,6 +142,19 @@ class CredentialRevokedSignal(RuntimeError):
         self.detail = detail
         self.marker = marker
         self.spend = dict(spend or {})
+
+
+#: The key in a failed run's result.json `output` that names the
+#: provider-transient error it ended in (`RunnerFailure.provider_error`): the
+#: worker ends such an attempt retryably (`lifecycle._provider_error_kind`).
+PROVIDER_ERROR_OUTPUT_KEY = "provider_error"
+
+
+def _provider_error_output(exc: BaseException) -> dict[str, Any]:
+    """The part of a failed run's result.json `output` naming its provider
+    error, {} when it ended in none."""
+    carried = getattr(exc, "provider_error", None)
+    return {PROVIDER_ERROR_OUTPUT_KEY: dict(carried)} if isinstance(carried, dict) and carried else {}
 
 
 def _spend_output(exc: BaseException) -> dict[str, Any]:
@@ -341,7 +367,10 @@ def run_runner(body: Callable[[RunnerContext], dict[str, Any]], *, name: str) ->
         return EXIT_CREDENTIAL_REVOKED
     except RunnerFailure as exc:
         ctx.write_result(
-            status="failed", summary=str(exc), error=str(exc), output=_spend_output(exc)
+            status="failed",
+            summary=str(exc),
+            error=str(exc),
+            output={**_spend_output(exc), **_provider_error_output(exc)},
         )
         print(f"[{name}] failed: {exc}", file=sys.stderr)
         return EXIT_FAILED
