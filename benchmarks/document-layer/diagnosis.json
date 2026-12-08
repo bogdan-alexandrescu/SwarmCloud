@@ -1,42 +1,28 @@
 {
   "causes": {
     "explains": {
-      "gold document has no section in the index": 12,
-      "gold section indexed but not in doc-search's first three": 3
+      "gold section indexed but not in doc-search's first three": 8
     },
     "says": {
-      "document indexed; the section name as the question gives it matched no heading": 1,
-      "gold document has no section in the index": 6,
       "no section name in the question; the doc-search fallback found no row in the document": 1
     }
   },
   "gold_sections_in_index": {
-    "indexed": 68,
+    "indexed": 100,
     "total": 100
   },
-  "names_false_pointers_by_edge": {
-    "another target, code-name": 38,
-    "another target, code-qualname": 4
-  },
+  "names_false_pointers_by_edge": {},
   "names_missed_by_cause": {
-    "gold document has no section in the index": 6,
-    "gold document indexed": 18
+    "gold document has no section in the index": 0,
+    "gold document indexed": 38
   },
   "overview": {
     "communities_in_map_heading": 48,
-    "map_and_all_disagree": [
-      "c0010: map 'apps/swarm-api/swarm_api/routes (3)', --all 'apps/swarm-api/swarm_api/routes (2)'",
-      "c0006: map 'apps/swarm-api/swarm_api/routes (2)', --all 'apps/swarm-api/swarm_api/routes'"
-    ],
-    "map_names_not_listed_by_all": [
-      "apps/swarm-ui/src/voice c0019",
-      "apps/swarm-ui/src/charts c0021",
-      "apps/agent-worker/agent_worker c0001",
-      "apps/swarm-api/swarm_api/routes c0005"
-    ],
-    "map_row_text_bytes": 5988,
-    "map_row_text_tokens": 1497,
-    "pages_listed_by_all": 44
+    "map_and_all_disagree": [],
+    "map_names_not_listed_by_all": [],
+    "map_row_text_bytes": 5969,
+    "map_row_text_tokens": 1493,
+    "pages_listed_by_all": 48
   },
   "questions": {
     "explains-02": {
@@ -53,28 +39,9 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/architecture.md:106-122  Architecture > 3. Request path > Admission (scheduler)  score 14.529  Woken by Pub/Sub, the scheduler runs **one bounded drain and exits**:",
-        "docs/design/dispatch-refusals.md:70-104  Dispatch refusals: when the platform says no to a Job > The park, once request 123 is applied  score 13.273  `ParkReason.PLATFORM_REFUSED`, written by the drain",
-        "plugin/skills/sc/reference/views.md:52-83  Changing an account is the developer's to do  score 11.864  `sc account pause <label>`, `resume`, `drain`, `remove`, `max-agents <label> <n>` and `add` WRITE to"
-      ]
-    },
-    "explains-03": {
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "A 429 that names the subscription account it came from",
-          "heading": "Provider quota management > 2. AIMD > A pool account's 429 is the account's, not the tenant's",
-          "heading_line": 99,
-          "path": "docs/quota-management.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "explains",
-      "printed_rows": [
-        "docs/runbooks/quota-throttled-tenant.md:11-36  Raising a throttled tenant > First: was it one account?  score 26.377  Since 2026-10-25 a 429 from **one pool account** no longer halves the tenant.",
-        "docs/runbooks/quota-throttled-tenant.md:76-105  Raising a throttled tenant > What the reset does, and does not do  score 16.902  `PUT /v1/admin/quota/{provider}/{tenant_id}/adaptive-target` on swarm-api (`app",
-        "docs/web-ui/06-accounts.md:109-112  Claude subscription account management > 2. ACC-1 — Account pool (the list)  score 16.539  The section's home screen."
+        "docs/design/workflow-pause.md:951-962  Workflow pause and resume > 11. The build, as lanes > P2. Scheduler (needs P0; parallel with P1 and P3)  score 16.177  **Files:** `scheduler/scheduler/loop.py` ",
+        "docs/architecture.md:106-122  Architecture > 3. Request path > Admission (scheduler)  score 13.963  Woken by Pub/Sub, the scheduler runs **one bounded drain and exits**:",
+        "docs/scaling.md:98-134  Scaling > 4. Scheduler throughput  score 13.38  One drain is bounded three ways, whichever trips first:"
       ]
     },
     "explains-04": {
@@ -91,66 +58,28 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/runbooks/quota-throttled-tenant.md:37-75  Raising a throttled tenant > Why the target is low, and why it stays low  score 20.27  The quota broker runs AIMD per (provider, tenant) ([quota-management.md §",
-        "docs/runbooks/quota-throttled-tenant.md:76-105  Raising a throttled tenant > What the reset does, and does not do  score 12.603  `PUT /v1/admin/quota/{provider}/{tenant_id}/adaptive-target` on swarm-api (`app",
-        "docs/runbooks/quota-throttled-tenant.md:139-150  Raising a throttled tenant > AIMD will halve it again on the next 429  score 11.838  This is a reset, not a pin."
+        "docs/runbooks/quota-throttled-tenant.md:37-75  Raising a throttled tenant > Why the target is low, and why it stays low  score 20.193  The quota broker runs AIMD per (provider, tenant) ([quota-management.md ",
+        "docs/quota-management.md:256-289  Provider quota management > 3. How a 429 travels > The pool a tenant's 429 may write to  score 18.598",
+        "docs/quota-management.md:99-162  Provider quota management > 2. AIMD > A pool account's 429 is the account's, not the tenant's  score 16.1  **Built 2026-10-25.** A 429 that names the subscripti"
       ]
     },
-    "explains-06": {
-      "cause": "gold document has no section in the index",
+    "explains-08": {
+      "cause": "gold section indexed but not in doc-search's first three",
       "gold": [
         {
-          "doc_indexed": false,
-          "evidence": "re-parked by admission, every drain",
-          "heading": "Workflow pause and resume > 4. Scheduler > 4.3 Why a new park reason and not `MANUAL_PAUSE`",
-          "heading_line": 470,
-          "path": "docs/design/workflow-pause.md",
-          "section_indexed": false
+          "doc_indexed": true,
+          "evidence": "This is the step the owner decision leaves to a person.",
+          "heading": "Runbook: offboard a tenant > 9. Delete the GKE namespace by hand",
+          "heading_line": 1032,
+          "path": "docs/runbooks/tenant-offboarding.md",
+          "section_indexed": true
         }
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/web-ui/help-rationale.md:73-81  Why the console draws what Help describes > `paused-vs-full`  score 17.025  That is why the screens draw a paused pool in a treatment of its own rather than as ",
-        "docs/contract-change-requests.md:11430-11454  Requests against the frozen contract > 76. `models.py`/`states.py`: `Workflow.after` and `ParkReason.PULL_REQUEST_PENDING` (SPEED-D3) > Why  score 14.454  A wor",
-        "docs/contract-change-requests.md:10562-10568  Requests against the frozen contract > 62. `states.py`: a merge step waiting for its repository's merge slot parks as `CI_PENDING`, a reason that says it waits "
-      ]
-    },
-    "explains-07": {
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "always creates a",
-          "heading": "Disaster recovery > 4. Firestore data loss > Restore from a scheduled backup",
-          "heading_line": 226,
-          "path": "docs/disaster-recovery.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "explains",
-      "printed_rows": [
-        "docs/architecture.md:238-277  Architecture > 4. Data model  score 17.489  Firestore, database `swarm` — **not** `(default)`, which in this shared project belongs to whoever created it first.",
-        "docs/audits/2026-09-18/04-script-error-messages.md:11-18  task_74430a9c760849ccaa3d  (SUCCEEDED) > 1. `scripts/purge-data.sh:133` — could lead to unrecovered data loss  score 16.22  `\"artifact bucket gs://${ARTIFACT_BU",
-        "docs/DEPLOY_STATE.md:204-232  Deploy state > Capacity  score 14.452  Firestore database `swarm`."
-      ]
-    },
-    "explains-09": {
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "Use direct mode (the merge slot) on such a base",
-          "heading": "Merge trains: how a workspace's pull requests land in batches > 4. How a train runs > 4.4 What a base's protection does to a train",
-          "heading_line": 284,
-          "path": "docs/merge-trains.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "explains",
-      "printed_rows": [
-        "docs/runbooks/merge-train.md:9-39  Turn on the merge train > Why  score 28.501  Ruleset `main-protection` requires strict up-to-date checks.",
-        "docs/contract-change-requests.md:11569-11575  Requests against the frozen contract > 78. `models.py` / `states.py`: a workspace's merge mode, and a merge-train park reason (TRAIN-WS)  score 19.18  **Status:",
-        "docs/design/merging-without-a-laptop.md:343-374  Merging without an operator laptop > 6. Part two: a merge train in SwarmCloud > 6.2 Boarding  score 18.957  In each registered repository in `train` mode, with "
+        "docs/gke-dispatch-403.md:47-73  The 403 that means 404: GKE dispatch, RBAC and the tenant namespace > 1. Kubernetes authorises before it resolves > Why it reads as an IAM problem specifically ",
+        "docs/gke-dispatch-403.md:22-46  The 403 that means 404: GKE dispatch, RBAC and the tenant namespace > 1. Kubernetes authorises before it resolves  score 15.303  A `create` against a namespace ",
+        "kubernetes/README.md:443-455  `kubernetes/` — the GKE Autopilot execution path > Open cross-track conflicts > 6. Namespace `managed-by` is `swarm-terraform` but no terraform state holds it  "
       ]
     },
     "explains-10": {
@@ -167,178 +96,91 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/acceptance.md:209-237  The acceptance suite > What each check asserts, and why > claude-code  score 16.031  Prompts are one or two sentences: every check spends subscription quota.",
-        "docs/acceptance.md:1-12  The acceptance suite  score 13.602  `scripts/acceptance/run.sh` dispatches **real** agents against a deployed environment and asserts what they **produced**",
-        "docs/acceptance.md:13-45  The acceptance suite > Running it  score 13.551"
-      ]
-    },
-    "explains-11": {
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "Missed slots are never",
-          "heading": "Schedules: typed recurring jobs per repository and tenant, with gates and approvals > 2. Execution > 2.4 Catch-up after an outage",
-          "heading_line": 609,
-          "path": "docs/schedules.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "explains",
-      "printed_rows": [
-        "docs/design/failure-review.md:345-379  The `failure-review` schedule type > 7. Budget  score 14.226  **\"No cap\"** is the owner's decision on the **number** of fix runs, and it stands: no per-firing l",
-        "docs/design/failure-review.md:380-400  The `failure-review` schedule type > 8. Reporting  score 13.01  **One summary per firing**, in three places that hold the same text:",
-        "docs/design/model-per-step.md:1150-1178  Model per step: a workflow step picks its model class by name > 5. Frozen contract: change requests > Request B. `profiles.py`: `RunnerProfile.model_classes`, `"
+        "docs/acceptance.md:209-237  The acceptance suite > What each check asserts, and why > claude-code  score 16.252  Prompts are one or two sentences: every check spends subscription quota.",
+        "docs/acceptance.md:1-12  The acceptance suite  score 13.799  `scripts/acceptance/run.sh` dispatches **real** agents against a deployed environment and asserts what they **produced**",
+        "docs/acceptance.md:13-45  The acceptance suite > Running it  score 13.706"
       ]
     },
     "explains-12": {
-      "cause": "gold document has no section in the index",
+      "cause": "gold section indexed but not in doc-search's first three",
       "gold": [
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "Nothing writes a notification.",
           "heading": "Notifications > Why derived, not stored",
           "heading_line": 32,
           "path": "docs/notifications.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ],
       "kind": "explains",
       "printed_rows": [
         "docs/design/user-profile.md:376-390  User profile: one page that says who you are, where you work, what reaches your bell and which Claude accounts are yours > 3. Designs that could work > 3.3 Desi",
         "docs/design/user-profile.md:294-302  User profile: one page that says who you are, where you work, what reaches your bell and which Claude accounts are yours > 2. Constraints that bind the design >",
-        "docs/browser-egress.md:598-624  Browser egress: routing the live browser through a residential or ISP proxy > 5. Build, once approved  score 12.597  Each item is a lane, in this order:"
+        "docs/design/user-profile.md:1131-1132  User profile: one page that says who you are, where you work, what reaches your bell and which Claude accounts are yours > 5. Frozen contract: change requests  "
       ]
     },
     "explains-13": {
-      "cause": "gold document has no section in the index",
+      "cause": "gold section indexed but not in doc-search's first three",
       "gold": [
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "Nothing to do. This is the designed path:",
           "heading": "Disaster recovery > 2. A worker died",
           "heading_line": 81,
           "path": "docs/disaster-recovery.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/checkpointing.md:353-396  Checkpointing > 4. When checkpoints happen > The lease while a checkpoint is written  score 17.098  A checkpoint runs on the loop that heartbeats the lease, so ",
-        "docs/checkpointing.md:326-352  Checkpointing > 4. When checkpoints happen  score 16.486",
-        "docs/runbooks/cloud-run-start-support-case.md:143-162  Runbook: the Cloud Run Jobs start-time support case > The case (paste from here) > What we ask Google  score 14.287  What happens between `ResourcesAvailable` a"
-      ]
-    },
-    "explains-15": {
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "A stale worker gets 409 `git_fenced`.",
-          "heading": "Runner git tools: the platform does the git work a runner asks for mid-run, and the runner never holds a token > 1. The tool surface > 1.4 How the call is bound to this agent and this fencing generation",
-          "heading_line": 418,
-          "path": "docs/runner-git-tools.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "explains",
-      "printed_rows": [
-        "docs/design/agent-quality/jev-contract.md:534-566  Jev in the work contract: a review at submission, a judgment at the end > 9. Fencing a stale or superseded attempt's judgment  score 20.568  **JC2's verdict car",
-        "docs/design/child-tasks.md:455-470  Child agents: a running agent submits helpers through its worker > 4. The invariants > Invariant 5 -- every attempt carries a fencing generation  score 18.423  ",
-        "docs/audits/2026-09-18/10-reconciler-fencing-races.md:31-43  task_ec076b510a76406b854b  (SUCCEEDED) > 3. A `None` generation label defeats both detection rules that are supposed to catch a superseded, still-running lease "
-      ]
-    },
-    "explains-16": {
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "does not fail loudly",
-          "heading": "Versions > 2. kubectl: why it is resolved explicitly",
-          "heading_line": 220,
-          "path": "docs/versions.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "explains",
-      "printed_rows": [
-        "docs/runbooks/typesafe-egress.md:138-166  The TypeSafe egress allowlist: which pods may name api.typesafe.ai, and how it is applied > How they are applied: no hand command is needed > Checking one clust",
-        "docs/audits/2026-09-18/04-script-error-messages.md:36-43  task_74430a9c760849ccaa3d  (SUCCEEDED) > 4. `scripts/configure-kubectl.sh:66` — near-exact repeat of the Artifact Registry bug, for GKE clusters  score 14.838  ",
-        "docs/audits/2026-09-18/13-swallowed-stderr-sweep.md:331-478  Swallowed-stderr sweep, 2026-09-18/19 > Confirmed findings, as filed 2026-09-18 > medium (24)  score 12.61  **`scripts/configure-kubectl.sh:64`** — err \"cluster"
+        "docs/checkpointing.md:353-396  Checkpointing > 4. When checkpoints happen > The lease while a checkpoint is written  score 17.378  A checkpoint runs on the loop that heartbeats the lease, so ",
+        "docs/checkpointing.md:326-352  Checkpointing > 4. When checkpoints happen  score 16.705",
+        "docs/troubleshooting.md:274-303  Troubleshooting > An agent was OOM-killed  score 14.622  This should not happen: `requests == limits`, no bursting, no Spot."
       ]
     },
     "explains-17": {
-      "cause": "gold document has no section in the index",
+      "cause": "gold section indexed but not in doc-search's first three",
       "gold": [
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "the rule that stops workers being billed",
           "heading": "Cost control > 5. Timeouts are a cost control",
           "heading_line": 310,
           "path": "docs/cost-control.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/contract-change-requests.md:1404-1409  Requests against the frozen contract > 12. `models.py`: the retry cap had no shared home, so one path forgot it > Also fixed on the way past  score 11.34  An ag",
-        "docs/design/child-tasks.md:442-454  Child agents: a running agent submits helpers through its worker > 4. The invariants > Invariant 4 -- workers never sleep through a long wait  score 11.256  Wai",
-        "docs/contract-change-requests.md:9117-9130  Requests against the frozen contract > 51. `models.py`: `Attempt` does not type `checkpoint_sha256`, the digest a retry binds its restore to > Why  score 9.8  A"
-      ]
-    },
-    "explains-18": {
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "Another tenant's schedule id answers 404",
-          "heading": "Multi-tenancy > 3. Isolation, layer by layer > Schedules: what a runaway one can and cannot do to another tenant",
-          "heading_line": 671,
-          "path": "docs/multi-tenancy.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "explains",
-      "printed_rows": [
-        "docs/design/tenant-settings-integrity.md:318-319  Tenant settings integrity: a tenant's worker cannot change what the control plane does for another tenant > 3. Designs that could work  score 15.735",
-        "docs/design/tenant-settings-integrity.md:445-473  Tenant settings integrity: a tenant's worker cannot change what the control plane does for another tenant > 3. Designs that could work > 3.3 Design C: one datab",
-        "docs/design/tenant-settings-integrity.md:320-369  Tenant settings integrity: a tenant's worker cannot change what the control plane does for another tenant > 3. Designs that could work > 3.1 Design A: swarm-api"
+        "docs/cost-control.md:374-388  Cost control > 8. Costly mistakes, in the order they happen  score 22.012  **Raising `max_in_worker_retry_delay_seconds`** so workers \"just wait it out\".",
+        "docs/worker-images.md:116-173  Worker images: what each carries, and what it costs every start > Why the repository index has its own image > Where DISPATCHED -> STARTING goes (measured 2026-",
+        "docs/contract-change-requests.md:1404-1409  Requests against the frozen contract > 12. `models.py`: the retry cap had no shared home, so one path forgot it > Also fixed on the way past  score 11.637  An a"
       ]
     },
     "explains-19": {
-      "cause": "gold document has no section in the index",
+      "cause": "gold section indexed but not in doc-search's first three",
       "gold": [
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "`GET /v1/tasks/{id}`: in full.",
           "heading": "Why an agent is waiting: the `waiting` object > Where it is served",
           "heading_line": 104,
           "path": "docs/waiting.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/contract-change-requests.md:10562-10568  Requests against the frozen contract > 62. `states.py`: a merge step waiting for its repository's merge slot parks as `CI_PENDING`, a reason that says it waits ",
-        "docs/web-ui/redesign-v2.md:725-751  SwarmCloud UI — redesign v2 > 3. The agent detail view > The dock — logs — NEEDS A ROUTE, but less of one than expected  score 12.246  The brief says live logs ",
-        "docs/agent-output.md:1223-1281  What an agent took in and produced: the read path behind the Artifacts tab > The transcript and the answer  score 11.546  `GET /v1/tasks/{id}/transcript` parses"
+        "docs/waiting.md:1-7  Why an agent is waiting: the `waiting` object  score 22.766  `GET /v1/tasks/{id}` serves `waiting` on a PARKED, READY or QUEUED agent.",
+        "docs/waiting.md:36-73  Why an agent is waiting: the `waiting` object > Shape  score 20.099",
+        "docs/waiting.md:74-103  Why an agent is waiting: the `waiting` object > Detail per reason  score 19.292"
       ]
     },
     "names-01": {
       "docs_for_exit": 0,
-      "false_pointers_by_edge": {
-        "another target, code-name": 9
-      },
-      "false_rows": [
-        "docs/contract-change-requests.md:1479-1502  Requests against the frozen contract > 13. `models.py`: `Attempt` does not record which pool account it ran on > The requested change  names `apps/agent-worker/",
-        "docs/contract-change-requests.md:17729-17729  names_symbol  names `apps/agent-worker/agent_worker/accountpool.py#AccountPoolMixin._decline_pool` (code-name 0.5)  heuristic; 2 edges",
-        "docs/contract-change-requests.md:1438-1456  Requests against the frozen contract > 13. `models.py`: `Attempt` does not record which pool account it ran on > The claim, made precise  names `apps/agent-work",
-        "docs/contract-change-requests.md:1457-1478  Requests against the frozen contract > 13. `models.py`: `Attempt` does not record which pool account it ran on > Why an event is not enough  names `apps/agent-w",
-        "docs/contract-change-requests.md:2513-2537  Requests against the frozen contract > 22. `profiles.py`: whether a runner profile can run on a pool account is stated by the worker and restated by the schedu ",
-        "docs/contract-change-requests.md:8640-8645  Requests against the frozen contract > 44. `states.py`: `account_assigned` and `account_released` ride on `RUNNING` and `LEASE_RELEASED` > If it is declined  na",
-        "docs/contract-change-requests.md:15888-15906  Requests against the frozen contract > 132. `models.py`: `Task.attempt_totals` and `Task.current_account`, read-side copies of a task's attempt totals and curr ",
-        "docs/design/agent-quality/trusted-state.md:244-272  Trusted state: what a worker and its agent may change, and through what > 6. How a parked attempt resumes today, and what the plugins plan needs > 6.1 Today  na"
-      ],
+      "false_pointers_by_edge": {},
+      "false_rows": [],
       "gold": [
         {
           "doc_indexed": true,
@@ -358,17 +200,21 @@
         }
       ],
       "kind": "names",
-      "missed": []
+      "missed": [
+        {
+          "doc_indexed": true,
+          "evidence": "ners/cliagent.py`, `accountpool.py` (`_lease_acco",
+          "heading": "LLM providers: plan accounts and API keys as two pools, a plan-then-key-then-Voice-it fallback, and Capacity › LLM Providers > 8. The lane plan > 8.1 Lanes",
+          "heading_line": 645,
+          "path": "docs/design/llm-providers.md",
+          "section_indexed": true
+        }
+      ]
     },
     "names-03": {
       "docs_for_exit": 0,
-      "false_pointers_by_edge": {
-        "another target, code-qualname": 2
-      },
-      "false_rows": [
-        "docs/design/visual-qa-any-app.md:336-336  names_symbol  names `apps/agent-worker/agent_worker/livegate/qatarget.py#QaTarget.judge` (code-qualname 0.75)  heuristic; 3 edges",
-        "docs/design/visual-qa-any-app.md:742-742  names_symbol  names `apps/agent-worker/agent_worker/livegate/qatarget.py#QaTarget.refusals` (code-qualname 0.75)  heuristic"
-      ],
+      "false_pointers_by_edge": {},
+      "false_rows": [],
       "gold": [
         {
           "doc_indexed": true,
@@ -411,20 +257,20 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "te limit (`livegate/qatarget.py`); the scrub o",
           "heading": "Visual QA of any web application, its findings filed in that application's repository > 7. New routes, tools, collections, IAM and secrets",
           "heading_line": 905,
           "path": "docs/design/visual-qa-any-app.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "ent_worker/livegate/qatarget.py`, and `FIRST_W",
           "heading": "The register of mirrored values > Covered elsewhere, deliberately not moved here",
           "heading_line": 277,
           "path": "docs/mirrored-values.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
           "doc_indexed": true,
@@ -439,6 +285,14 @@
       "missed": [
         {
           "doc_indexed": true,
+          "evidence": "tabs.py reads too; `qatarget.py`",
+          "heading": "Live browser: watch a browser agent work, and take control to sign in > 4. The hand-off protocol > 4.1 The agent asks for help",
+          "heading_line": 1058,
+          "path": "docs/design/live-browser.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
           "evidence": "`livegate/qatarget.py`) as the bare",
           "heading": "One visual-QA dispatch over an app's environments, discovering as it captures > 1. One app, several environments > 1.3 The host approval, per environment",
           "heading_line": 120,
@@ -446,12 +300,12 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "te limit (`livegate/qatarget.py`); the scrub o",
           "heading": "Visual QA of any web application, its findings filed in that application's repository > 7. New routes, tools, collections, IAM and secrets",
           "heading_line": 905,
           "path": "docs/design/visual-qa-any-app.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
           "doc_indexed": true,
@@ -477,12 +331,12 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "(`agent_worker/cf_access.py`), which adds",
           "heading": "Workspace secrets: one store, granted per consumer by checkbox > 4. Delivery, rotation, revocation, audit, redaction > The cf-access slot (CF-ACCESS-TOKEN, 2026-10-26)",
           "heading_line": 997,
           "path": "docs/design/workspace-secrets.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
           "doc_indexed": true,
@@ -504,12 +358,12 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "(`agent_worker/cf_access.py`), which adds",
           "heading": "Workspace secrets: one store, granted per consumer by checkbox > 4. Delivery, rotation, revocation, audit, redaction > The cf-access slot (CF-ACCESS-TOKEN, 2026-10-26)",
           "heading_line": 997,
           "path": "docs/design/workspace-secrets.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ]
     },
@@ -527,12 +381,12 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "sessions (`livegate/cfaccess.py`). Every agent",
           "heading": "Workspace secrets: one store, granted per consumer by checkbox > 4. Delivery, rotation, revocation, audit, redaction > The cf-access slot (CF-ACCESS-TOKEN, 2026-10-26)",
           "heading_line": 997,
           "path": "docs/design/workspace-secrets.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
           "doc_indexed": true,
@@ -554,30 +408,19 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "sessions (`livegate/cfaccess.py`). Every agent",
           "heading": "Workspace secrets: one store, granted per consumer by checkbox > 4. Delivery, rotation, revocation, audit, redaction > The cf-access slot (CF-ACCESS-TOKEN, 2026-10-26)",
           "heading_line": 997,
           "path": "docs/design/workspace-secrets.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ]
     },
     "names-06": {
       "docs_for_exit": 0,
-      "false_pointers_by_edge": {
-        "another target, code-name": 25
-      },
-      "false_rows": [
-        "docs/merge-step.md:562-562  names_symbol  names `apps/agent-worker/agent_worker/publishpr.py#head_moved` (code-name 0.5)  heuristic; 9 edges",
-        "docs/merge-step.md:1409-1409  names_symbol  names `apps/agent-worker/agent_worker/publishpr.py#head_moved` (code-name 0.5)  heuristic; 5 edges",
-        "docs/merge-step.md:1042-1042  names_symbol  names `apps/agent-worker/agent_worker/publishpr.py#head_moved` (code-name 0.5)  heuristic; 3 edges",
-        "docs/ci.md:2724-2918  Where the gates run — CI is the gate, this machine is not > The CI fixer  names `apps/agent-worker/agent_worker/publishpr.py#head_moved` (code-name 0.5)  heuris",
-        "docs/design/merging-without-a-laptop.md:194-210  Merging without an operator laptop > 3. Part one, gap 1: the merge step accepts a recorded follow-up agent's commit > 3.3 What stays refused  names `apps/agent-",
-        "docs/incidents/2026-10-26-failures.md:138-155  Incident, 2026-10-26: eighteen failures in ten hours trace to eleven causes; work in flight reaches three of them, two o > F01 · merge step FAILED `inputs_unava",
-        "docs/incidents/2026-10-26-failures.md:423-441  Incident, 2026-10-26: eighteen failures in ten hours trace to eleven causes; work in flight reaches three of them, two o > F04 · implement step FAILED `outputs_",
-        "docs/incidents/2026-10-26-failures.md:523-548  Incident, 2026-10-26: eighteen failures in ten hours trace to eleven causes; work in flight reaches three of them, two o > F05 · merge step FAILED `merge_refuse"
-      ],
+      "false_pointers_by_edge": {},
+      "false_rows": [],
       "gold": [
         {
           "doc_indexed": true,
@@ -596,12 +439,12 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "es** (`agent_worker/publishpr.py`). Before the",
           "heading": "Part 1 — Agent workflows (DAGs) > Publishing onto an existing pull request: `publish_to_pr`",
           "heading_line": 1300,
           "path": "docs/workflows.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ],
       "kind": "names",
@@ -615,23 +458,19 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "es** (`agent_worker/publishpr.py`). Before the",
           "heading": "Part 1 — Agent workflows (DAGs) > Publishing onto an existing pull request: `publish_to_pr`",
           "heading_line": 1300,
           "path": "docs/workflows.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ]
     },
     "names-07": {
       "docs_for_exit": 0,
-      "false_pointers_by_edge": {
-        "another target, code-qualname": 1
-      },
-      "false_rows": [
-        "docs/design/merging-without-a-laptop.md:154-193  Merging without an operator laptop > 3. Part one, gap 1: the merge step accepts a recorded follow-up agent's commit > 3.2 How it proves the commit is that agent"
-      ],
+      "false_pointers_by_edge": {},
+      "false_rows": [],
       "gold": [
         {
           "doc_indexed": true,
@@ -658,12 +497,12 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "dential (`swarm_api/publishtopr.py`) and refuses",
           "heading": "Part 1 — Agent workflows (DAGs) > Publishing onto an existing pull request: `publish_to_pr`",
           "heading_line": 1300,
           "path": "docs/workflows.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ],
       "kind": "names",
@@ -677,23 +516,19 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "dential (`swarm_api/publishtopr.py`) and refuses",
           "heading": "Part 1 — Agent workflows (DAGs) > Publishing onto an existing pull request: `publish_to_pr`",
           "heading_line": 1300,
           "path": "docs/workflows.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ]
     },
     "names-08": {
       "docs_for_exit": 0,
-      "false_pointers_by_edge": {
-        "another target, code-qualname": 1
-      },
-      "false_rows": [
-        "docs/runbooks/quota-throttled-tenant.md:76-105  Raising a throttled tenant > What the reset does, and does not do  names `apps/quota-broker/quota_broker/aimd.py#_clamp` (code-qualname 0.75)  heuristic"
-      ],
+      "false_pointers_by_edge": {},
+      "false_rows": [],
       "gold": [
         {
           "doc_indexed": true,
@@ -721,10 +556,27 @@
         }
       ],
       "kind": "names",
-      "missed": []
+      "missed": [
+        {
+          "doc_indexed": true,
+          "evidence": "STED` it is today (`aimd.py`).",
+          "heading": "LLM providers: plan accounts and API keys as two pools, a plan-then-key-then-Voice-it fallback, and Capacity › LLM Providers > 5. The fallback order > 5.2 Rate-limited versus credit gone",
+          "heading_line": 375,
+          "path": "docs/design/llm-providers.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
+          "evidence": "`provider:` pools (`aimd.py`), so",
+          "heading": "Outside runners: runner profiles on machines SwarmCloud does not start, starting with macOS > 3. Fork 1: the backend shape > 3.3 How the invariants hold for a machine SwarmCloud does not start",
+          "heading_line": 241,
+          "path": "docs/design/outside-runners.md",
+          "section_indexed": true
+        }
+      ]
     },
     "names-11": {
-      "docs_for_exit": 0,
+      "docs_for_exit": 4,
       "false_pointers_by_edge": {},
       "false_rows": [],
       "gold": [
@@ -765,6 +617,14 @@
         },
         {
           "doc_indexed": true,
+          "evidence": "**Tab following** (`tabs.py`, the follower",
+          "heading": "Live browser: watch a browser agent work, and take control to sign in > 5. Security > 5.3 The screen leaves the pod as Chromium drew it (LB-3, amended 2026-10-25) > 5.3.1 What is shown, and what the gate still does with the page",
+          "heading_line": 1569,
+          "path": "docs/design/live-browser.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
           "evidence": "(`livegate/tabs.py`) lists the pa",
           "heading": "Live browser: watch a browser agent work, and take control to sign in > 5. Security > 5.5.2 The browser across a park: tabs, and storage under LB-7",
           "heading_line": 2052,
@@ -775,15 +635,8 @@
     },
     "names-12": {
       "docs_for_exit": 0,
-      "false_pointers_by_edge": {
-        "another target, code-name": 4
-      },
-      "false_rows": [
-        "docs/contract-change-requests.md:16867-16875  Requests against the frozen contract > 140. `specsign.py`: `SETTINGS_MAC_FIELDS[\"plugins\"]` becomes `(\"allowed\", \"defaults\", \"configs_digest\")` (managed plugin ",
-        "docs/contract-change-requests.md:16905-16911  Requests against the frozen contract > 140. `specsign.py`: `SETTINGS_MAC_FIELDS[\"plugins\"]` becomes `(\"allowed\", \"defaults\", \"configs_digest\")` (managed plugin ",
-        "docs/design/managed-plugins.md:142-169  Managed plugins: any Claude Code plugin added, configured, updated and removed from the console > 1. The catalogue as data > 1.1 Documents  names `apps/swarm-ap",
-        "docs/design/managed-plugins.md:799-833  Managed plugins: any Claude Code plugin added, configured, updated and removed from the console > 6. Generic settings > 6.2 Where values live  names `apps/swarm"
-      ],
+      "false_pointers_by_edge": {},
+      "false_rows": [],
       "gold": [
         {
           "doc_indexed": true,
@@ -791,7 +644,7 @@
           "heading": "Requests against the frozen contract > 161. `admission.py`: export `_snapshot` under a public name, `transactional_snapshot` (public snapshot helper) > Every importer today",
           "heading_line": 18768,
           "path": "docs/contract-change-requests.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
           "doc_indexed": true,
@@ -819,7 +672,24 @@
         }
       ],
       "kind": "names",
-      "missed": []
+      "missed": [
+        {
+          "doc_indexed": true,
+          "evidence": "ult already names (`pluginconfig.py` accepts the b",
+          "heading": "Managed plugins: any Claude Code plugin added, configured, updated and removed from the console > 1. The catalogue as data > 1.4 Bundled entries: gstack and security-audit, managed, built into an image version > 1.4.1 How they leave `plugincatalogue.py`",
+          "heading_line": 209,
+          "path": "docs/design/managed-plugins.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
+          "evidence": "kept one release), `pluginconfig.py` (bundled inst",
+          "heading": "Managed plugins: any Claude Code plugin added, configured, updated and removed from the console > 17. The lane plan > 17.1 Lanes for the two decisions of 6 November 2026 (Q13, Q15)",
+          "heading_line": 1211,
+          "path": "docs/design/managed-plugins.md",
+          "section_indexed": true
+        }
+      ]
     },
     "names-13": {
       "docs_for_exit": 4,
@@ -840,7 +710,7 @@
           "heading": "Requests against the frozen contract > 161. `admission.py`: export `_snapshot` under a public name, `transactional_snapshot` (public snapshot helper)",
           "heading_line": 18720,
           "path": "docs/contract-change-requests.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
           "doc_indexed": true,
@@ -848,7 +718,7 @@
           "heading": "Requests against the frozen contract > 161. `admission.py`: export `_snapshot` under a public name, `transactional_snapshot` (public snapshot helper) > The requested change",
           "heading_line": 18749,
           "path": "docs/contract-change-requests.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
           "doc_indexed": true,
@@ -856,7 +726,7 @@
           "heading": "Requests against the frozen contract > 161. `admission.py`: export `_snapshot` under a public name, `transactional_snapshot` (public snapshot helper) > How it would be tested",
           "heading_line": 18888,
           "path": "docs/contract-change-requests.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ],
       "kind": "names",
@@ -875,7 +745,7 @@
           "heading": "Requests against the frozen contract > 161. `admission.py`: export `_snapshot` under a public name, `transactional_snapshot` (public snapshot helper)",
           "heading_line": 18720,
           "path": "docs/contract-change-requests.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
           "doc_indexed": true,
@@ -883,7 +753,7 @@
           "heading": "Requests against the frozen contract > 161. `admission.py`: export `_snapshot` under a public name, `transactional_snapshot` (public snapshot helper) > The requested change",
           "heading_line": 18749,
           "path": "docs/contract-change-requests.md",
-          "section_indexed": false
+          "section_indexed": true
         },
         {
           "doc_indexed": true,
@@ -891,7 +761,7 @@
           "heading": "Requests against the frozen contract > 161. `admission.py`: export `_snapshot` under a public name, `transactional_snapshot` (public snapshot helper) > How it would be tested",
           "heading_line": 18888,
           "path": "docs/contract-change-requests.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ]
     },
@@ -921,8 +791,66 @@
         }
       ]
     },
+    "names-15": {
+      "docs_for_exit": 4,
+      "false_pointers_by_edge": {},
+      "false_rows": [],
+      "gold": [
+        {
+          "doc_indexed": true,
+          "evidence": "e slot | `mergeslot.RemoteMergeSlots` | `POST state",
+          "heading": "Trusted state: what a worker and its agent may change, and through what > 2. The inventory: every operation on authoritative state",
+          "heading_line": 66,
+          "path": "docs/design/agent-quality/trusted-state.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
+          "evidence": "* `mergeslot.py`: `RemoteMergeSlots`, implementing",
+          "heading": "Tenant settings integrity: a tenant's worker cannot change what the control plane does for another tenant > 4. The recommended design, in enough detail to build > 4.6 Changes by component, and the files each lands in",
+          "heading_line": 637,
+          "path": "docs/design/tenant-settings-integrity.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
+          "evidence": "ises on any call); `RemoteMergeSlots` passes the `M",
+          "heading": "Tenant settings integrity: a tenant's worker cannot change what the control plane does for another tenant > 6. Build plan",
+          "heading_line": 895,
+          "path": "docs/design/tenant-settings-integrity.md",
+          "section_indexed": true
+        }
+      ],
+      "kind": "names",
+      "missed": [
+        {
+          "doc_indexed": true,
+          "evidence": "e slot | `mergeslot.RemoteMergeSlots` | `POST state",
+          "heading": "Trusted state: what a worker and its agent may change, and through what > 2. The inventory: every operation on authoritative state",
+          "heading_line": 66,
+          "path": "docs/design/agent-quality/trusted-state.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
+          "evidence": "* `mergeslot.py`: `RemoteMergeSlots`, implementing",
+          "heading": "Tenant settings integrity: a tenant's worker cannot change what the control plane does for another tenant > 4. The recommended design, in enough detail to build > 4.6 Changes by component, and the files each lands in",
+          "heading_line": 637,
+          "path": "docs/design/tenant-settings-integrity.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
+          "evidence": "ises on any call); `RemoteMergeSlots` passes the `M",
+          "heading": "Tenant settings integrity: a tenant's worker cannot change what the control plane does for another tenant > 6. Build plan",
+          "heading_line": 895,
+          "path": "docs/design/tenant-settings-integrity.md",
+          "section_indexed": true
+        }
+      ]
+    },
     "names-16": {
-      "docs_for_exit": 0,
+      "docs_for_exit": 4,
       "false_pointers_by_edge": {},
       "false_rows": [],
       "gold": [
@@ -976,6 +904,22 @@
           "heading_line": 121,
           "path": "docs/design/tenant-settings-integrity.md",
           "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
+          "evidence": "wake}` | `mergeslot.FirestoreMergeSlots` | `merge_slot",
+          "heading": "Tenant settings integrity: a tenant's worker cannot change what the control plane does for another tenant > 4. The recommended design, in enough detail to build > 4.2 Routes",
+          "heading_line": 516,
+          "path": "docs/design/tenant-settings-integrity.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
+          "evidence": ", `mergeslot.py`'s `FirestoreMergeSlots`,",
+          "heading": "Tenant settings integrity: a tenant's worker cannot change what the control plane does for another tenant > 4. The recommended design, in enough detail to build > 4.6 Changes by component, and the files each lands in",
+          "heading_line": 637,
+          "path": "docs/design/tenant-settings-integrity.md",
+          "section_indexed": true
         }
       ]
     },
@@ -993,12 +937,12 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "eap (`secretrelease.GATE_SLOTS`), writes no f",
           "heading": "Workspace secrets: one store, granted per consumer by checkbox > 4. Delivery, rotation, revocation, audit, redaction > The cf-access slot (CF-ACCESS-TOKEN, 2026-10-26)",
           "heading_line": 997,
           "path": "docs/design/workspace-secrets.md",
-          "section_indexed": false
+          "section_indexed": true
         }
       ],
       "kind": "names",
@@ -1012,12 +956,38 @@
           "section_indexed": true
         },
         {
-          "doc_indexed": false,
+          "doc_indexed": true,
           "evidence": "eap (`secretrelease.GATE_SLOTS`), writes no f",
           "heading": "Workspace secrets: one store, granted per consumer by checkbox > 4. Delivery, rotation, revocation, audit, redaction > The cf-access slot (CF-ACCESS-TOKEN, 2026-10-26)",
           "heading_line": 997,
           "path": "docs/design/workspace-secrets.md",
-          "section_indexed": false
+          "section_indexed": true
+        }
+      ]
+    },
+    "names-18": {
+      "docs_for_exit": 4,
+      "false_pointers_by_edge": {},
+      "false_rows": [],
+      "gold": [
+        {
+          "doc_indexed": true,
+          "evidence": "path (`is_challenge_host`, which tabs.p",
+          "heading": "Live browser: watch a browser agent work, and take control to sign in > 4. The hand-off protocol > 4.1 The agent asks for help",
+          "heading_line": 1058,
+          "path": "docs/design/live-browser.md",
+          "section_indexed": true
+        }
+      ],
+      "kind": "names",
+      "missed": [
+        {
+          "doc_indexed": true,
+          "evidence": "path (`is_challenge_host`, which tabs.p",
+          "heading": "Live browser: watch a browser agent work, and take control to sign in > 4. The hand-off protocol > 4.1 The agent asks for help",
+          "heading_line": 1058,
+          "path": "docs/design/live-browser.md",
+          "section_indexed": true
         }
       ]
     },
@@ -1063,49 +1033,47 @@
         }
       ]
     },
-    "says-04": {
-      "asked": {
-        "doc": "docs/git-tokens.md",
-        "name": "3.4 Rotation and expiry"
-      },
-      "cause": "gold document has no section in the index",
+    "names-20": {
+      "docs_for_exit": 0,
+      "false_pointers_by_edge": {},
+      "false_rows": [],
       "gold": [
         {
-          "doc_indexed": false,
-          "evidence": "reads `latest` when it starts",
-          "heading": "Git tokens: a registry with three scopes, and what each token can do > 3. Resolution: which token an agent uses > 3.4 Rotation and expiry",
-          "heading_line": 359,
-          "path": "docs/git-tokens.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "says",
-      "printed_note": [
-        "unknown: no section of `docs/git-tokens.md` matches '3.4 Rotation and expiry' in the index"
-      ],
-      "section_exit": 4
-    },
-    "says-05": {
-      "asked": {
-        "doc": "docs/cost-control.md",
-        "name": "Spot is off, and why that is not a missed saving"
-      },
-      "cause": "gold document has no section in the index",
-      "gold": [
+          "doc_indexed": true,
+          "evidence": "er/accountlease.py::credential_env_from_account`). That is the",
+          "heading": "SwarmCloud v2 — build prompt > 2. Decisions > 2.6 Accounts: claudeswitch is the mechanism, the broker is the policy > 2.6.3 Dispatch — the pod starts already logged in",
+          "heading_line": 424,
+          "path": "docs/BUILD_PROMPT_V2.md",
+          "section_indexed": true
+        },
         {
-          "doc_indexed": false,
-          "evidence": "raises at import if a profile sets",
-          "heading": "Cost control > 3. Spot is off, and why that is not a missed saving",
-          "heading_line": 237,
-          "path": "docs/cost-control.md",
-          "section_indexed": false
+          "doc_indexed": true,
+          "evidence": "the key shapes in `credential_env_from_account`, the `credit_",
+          "heading": "LLM providers: plan accounts and API keys as two pools, a plan-then-key-then-Voice-it fallback, and Capacity › LLM Providers > 8. The lane plan > 8.1 Lanes",
+          "heading_line": 645,
+          "path": "docs/design/llm-providers.md",
+          "section_indexed": true
+        },
+        {
+          "doc_indexed": true,
+          "evidence": "er/accountlease.py::credential_env_from_account` | a subscript",
+          "heading": "User-scoped secrets in group tenants: a credential broker in swarm-api > 6. Provider keys: team or personal",
+          "heading_line": 504,
+          "path": "docs/design/user-scoped-secrets.md",
+          "section_indexed": true
         }
       ],
-      "kind": "says",
-      "printed_note": [
-        "unknown: no section of `docs/cost-control.md` matches 'Spot is off, and why that is not a missed saving' in the index"
-      ],
-      "section_exit": 4
+      "kind": "names",
+      "missed": [
+        {
+          "doc_indexed": true,
+          "evidence": "the key shapes in `credential_env_from_account`, the `credit_",
+          "heading": "LLM providers: plan accounts and API keys as two pools, a plan-then-key-then-Voice-it fallback, and Capacity › LLM Providers > 8. The lane plan > 8.1 Lanes",
+          "heading_line": 645,
+          "path": "docs/design/llm-providers.md",
+          "section_indexed": true
+        }
+      ]
     },
     "says-13": {
       "asked": {
@@ -1126,116 +1094,6 @@
       "kind": "says",
       "printed_note": [],
       "section_exit": null
-    },
-    "says-15": {
-      "asked": {
-        "doc": "docs/working-in-this-repository.md",
-        "name": "Writing Python"
-      },
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "A module-level client makes every test",
-          "heading": "Working in this repository: the long explanations > Writing Python",
-          "heading_line": 136,
-          "path": "docs/working-in-this-repository.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "says",
-      "printed_note": [
-        "unknown: no section of `docs/working-in-this-repository.md` matches 'Writing Python' in the index"
-      ],
-      "section_exit": 4
-    },
-    "says-17": {
-      "asked": {
-        "doc": "docs/disaster-recovery.md",
-        "name": "2. A worker died"
-      },
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "lost at most one checkpoint interval",
-          "heading": "Disaster recovery > 2. A worker died",
-          "heading_line": 81,
-          "path": "docs/disaster-recovery.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "says",
-      "printed_note": [
-        "unknown: no section of `docs/disaster-recovery.md` matches '2. A worker died' in the index"
-      ],
-      "section_exit": 4
-    },
-    "says-18": {
-      "asked": {
-        "doc": "docs/clone-bundles.md",
-        "name": "What is left behind"
-      },
-      "cause": "document indexed; the section name as the question gives it matched no heading",
-      "gold": [
-        {
-          "doc_indexed": true,
-          "evidence": "delete the",
-          "heading": "Clone bundles: retired > 4. What is left behind",
-          "heading_line": 100,
-          "path": "docs/clone-bundles.md",
-          "section_indexed": true
-        }
-      ],
-      "kind": "says",
-      "printed_note": [
-        "unknown: no section of `docs/clone-bundles.md` matches 'What is left behind' in the index"
-      ],
-      "section_exit": 4
-    },
-    "says-19": {
-      "asked": {
-        "doc": "docs/multi-tenancy.md",
-        "name": "Tenant ids are capped at 11 characters"
-      },
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "neither",
-          "heading": "Multi-tenancy > 6. The personal fallback tenant > Tenant ids are capped at 11 characters",
-          "heading_line": 1130,
-          "path": "docs/multi-tenancy.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "says",
-      "printed_note": [
-        "unknown: no section of `docs/multi-tenancy.md` matches 'Tenant ids are capped at 11 characters' in the index"
-      ],
-      "section_exit": 4
-    },
-    "says-20": {
-      "asked": {
-        "doc": "docs/multi-tenancy.md",
-        "name": "Compute"
-      },
-      "cause": "gold document has no section in the index",
-      "gold": [
-        {
-          "doc_indexed": false,
-          "evidence": "namespace `swarm-tenant-<id>`",
-          "heading": "Multi-tenancy > 3. Isolation, layer by layer > Compute",
-          "heading_line": 653,
-          "path": "docs/multi-tenancy.md",
-          "section_indexed": false
-        }
-      ],
-      "kind": "says",
-      "printed_note": [
-        "unknown: no section of `docs/multi-tenancy.md` matches 'Compute' in the index"
-      ],
-      "section_exit": 4
     }
   }
 }
