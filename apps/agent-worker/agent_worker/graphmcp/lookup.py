@@ -161,6 +161,9 @@ DOC_LIST_MAX = 20
 #: Server pages one answer reads from a layer at most (a 1 MiB shard is about
 #: 260 pages of 4 KiB; a whole layer for doc-search or a bare docs-for more).
 DOC_INDEX_PAGES = 4000
+#: What doc-search reads of a section row (`path` also marks it stale): asked
+#: alone, the whole `sections` layer is about 2.4 times fewer pages.
+SEARCH_FIELDS = ("path", "heading", "lead", "lines")
 #: An edge under this confidence is labelled heuristic in the terse output.
 DOC_HEURISTIC_BELOW = 0.9
 #: The frame under the header of every answer carrying document text
@@ -277,7 +280,7 @@ class Graph:
         self._next = 0
         #: The document layer's shards read by the answer being given
         #: (`_index`), so a shard many rows point into is paged once.
-        self.shards: dict[tuple[str, str | None], tuple[dict, list[dict], int]] = {}
+        self.shards: dict[tuple, tuple[dict, list[dict], int]] = {}
         if delivery.get("snapshot"):
             try:
                 record = load_freshness_record(delivery["snapshot"])
@@ -736,18 +739,37 @@ def _doc_page(write: Emit, note: Emit, top: list[str], rows: list[str], argv: li
 
 
 def _index(graph: Graph, layer: str, *, key: str | None = None,
-           path: str | None = None) -> tuple[dict, list[dict], int]:
+           path: str | None = None, fields: tuple[str, ...] = ()) -> tuple[dict, list[dict], int]:
     """(the first page's answer, every row, rows the 4 KiB cap omitted) of one
     `index` question, page by page; a shard is read once per answer (`path`
-    names its module's shard, as `tools.tool_index` reads it)."""
+    names its module's shard, as `tools.tool_index` reads it). `fields`, for a
+    shard of a document layer, asks only those fields of each row: fewer
+    pages. A graph server that does not take them is asked for whole rows."""
     if path is not None:
         key = module_of(_relative(path))
     arguments: dict[str, Any] = {"layer": layer}
     if key is not None:
         arguments["key"] = key
-    cached = graph.shards.get((layer, key))
+    cached = graph.shards.get((layer, key)) or (graph.shards.get((layer, key, fields))
+                                                if fields else None)
     if cached is not None:
         return cached
+    if fields and key is not None:
+        try:
+            found = _paged(graph, {**arguments, "fields": list(fields)}, layer)
+        except Unavailable:
+            found = None
+        if found is not None:
+            graph.shards[(layer, key, fields)] = found
+            return found
+    found = _paged(graph, arguments, layer)
+    graph.shards[(layer, key)] = found
+    return found
+
+
+def _paged(graph: Graph, arguments: dict, layer: str) -> tuple[dict, list[dict], int]:
+    """Every page of one `index` question: (the first answer, its rows, rows
+    the cap omitted)."""
     first: dict | None = None
     rows: list[dict] = []
     omitted = 0
@@ -763,7 +785,6 @@ def _index(graph: Graph, layer: str, *, key: str | None = None,
                 omitted += 1
         cursor = answer.get("next_cursor")
         if cursor is None:
-            graph.shards[(layer, key)] = (first, rows, omitted)
             return first, rows, omitted
     raise Unavailable(f"the {layer} layer is more than one answer reads "
                       f"({DOC_INDEX_PAGES} pages of 4 KiB)")
@@ -778,11 +799,12 @@ def _layer(graph: Graph, layer: str) -> tuple[dict, list[str]]:
     return head.get("freshness") or {}, [str(row.get("key")) for row in keys]
 
 
-def _all_rows(graph: Graph, layer: str, keys: list[str]) -> tuple[list[dict], int]:
+def _all_rows(graph: Graph, layer: str, keys: list[str],
+              fields: tuple[str, ...] = ()) -> tuple[list[dict], int]:
     rows: list[dict] = []
     omitted = 0
     for key in keys:
-        _head, found, lost = _index(graph, layer, key=key)
+        _head, found, lost = _index(graph, layer, key=key, fields=fields)
         rows += found
         omitted += lost
     return rows, omitted
@@ -1338,7 +1360,7 @@ def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: 
     if not wanted:
         raise Usage("doc-search takes words the index's tokenizer keeps (not only stopwords)")
     block, keys = _layer(graph, "sections")
-    sections, _ = _all_rows(graph, "sections", keys)
+    sections, _ = _all_rows(graph, "sections", keys, SEARCH_FIELDS)
     terms = [tokenize(" ".join([_title(r), str(r.get("lead") or "")])) for r in sections]
     count = max(len(sections), 1)
     average = (sum(len(t) for t in terms) / count) or 1.0

@@ -1151,7 +1151,7 @@ def tool_call_graph(snap: Snapshot, args: dict) -> Computed:
 
 
 def tool_index(snap: Snapshot, args: dict) -> Computed:
-    args = _args(args, {"layer", "key", "path", "cursor", "row", "field"}, {"layer"})
+    args = _args(args, {"layer", "key", "path", "cursor", "row", "field", "fields"}, {"layer"})
     layer = args.get("layer")
     if layer not in ALL_LAYERS:
         raise ToolInputError(f"layer must be one of {', '.join(ALL_LAYERS)}")
@@ -1185,7 +1185,20 @@ def tool_index(snap: Snapshot, args: dict) -> Computed:
 
         return Computed(head, keys, count)
     if layer in MARKDOWN_LAYERS:
-        return _markdown_index(snap, layer, key, head)
+        computed = _markdown_index(snap, layer, key, head)
+        if "fields" not in args or computed.expand is None:
+            return computed
+        # Only these fields of each row (not in the schema: `swarm-lookup`'s
+        # doc-search reads a section's heading, lead, path and lines, and
+        # pages the whole layer, so the rest would only add pages).
+        keep = _strings(args, "fields")
+        if not keep:
+            raise ToolInputError("fields must name at least one field")
+        whole = computed.expand
+        return Computed(computed.head, computed.rows,
+                        lambda row: {k: v for k, v in whole(row).items() if k in keep})
+    if "fields" in args:
+        raise ToolInputError("fields is taken for a document layer's rows only")
     if not snap.has_layer(layer):
         raise ToolInputError(NO_LAYER.format(layer=layer))
     if snap.entry(layer, key) is None:

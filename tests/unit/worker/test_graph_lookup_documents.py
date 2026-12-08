@@ -985,3 +985,72 @@ def test_a_name_two_communities_share_lists_them_by_id(tmp_path, clash):
             assert row.endswith("named src/co/sub as 1 other is: open it by its id")
         else:
             assert " ".join(words[2:]) == names[ident]
+
+
+# --- doc-search reads only the fields it ranks and prints ---------------------------------------
+
+def _asking(graph: lookup.Graph, monkeypatch, refuse: bool = False) -> list[dict]:
+    asked: list[dict] = []
+    real = graph.ask
+
+    def ask(arguments, **kwargs):
+        asked.append(dict(arguments))
+        if refuse and "fields" in arguments:
+            raise lookup.Unavailable("unknown argument(s): fields")
+        return real(arguments, **kwargs)
+
+    monkeypatch.setattr(graph, "ask", ask)
+    return asked
+
+
+@pytest.mark.parametrize("words", [["loading", "users"], ["area"], ["part", "long"]])
+def test_doc_search_asks_fewer_pages_for_the_same_answer(staged, monkeypatch, words):
+    argv = ["doc-search", *words, "--limit", "1000"]
+    answers = {}
+    pages = {}
+    for projected in (True, False):
+        if not projected:
+            monkeypatch.setattr(lookup, "SEARCH_FIELDS", ())
+        graph = lookup.Graph(staged)
+        asked = _asking(graph, monkeypatch)
+        out: list[str] = []
+        assert lookup.answer(graph, argv, out.append) == lookup.EXIT_OK
+        answers[projected] = out
+        pages[projected] = len(asked)
+        assert all(("fields" in a) == (projected and "key" in a) for a in asked), asked
+    assert answers[True] == answers[False]
+    assert pages[True] < pages[False]
+
+
+def test_doc_search_on_a_server_without_fields_asks_for_whole_rows(staged, monkeypatch):
+    argv = ["doc-search", "loading", "users"]
+    expected, _code = _run(staged, *argv)
+    graph = lookup.Graph(staged)
+    asked = _asking(graph, monkeypatch, refuse=True)
+    out: list[str] = []
+    assert lookup.answer(graph, argv, out.append) == lookup.EXIT_OK
+    assert "".join(out) == expected
+    assert any("fields" in a for a in asked) and any("fields" not in a and "key" in a
+                                                     for a in asked)
+
+
+def test_the_index_tool_shows_only_the_fields_asked(built):
+    from agent_worker.graphmcp.freshness import Observation
+
+    snap = _snap(built)
+    obs = Observation.empty(snap.commit_sha)
+    key = snap.keys("sections")[0]
+    whole, failed = tools.call(snap, obs, "index", {"layer": "sections", "key": key})
+    assert not failed
+    text, failed = tools.call(snap, obs, "index", {"layer": "sections", "key": key,
+                                                   "fields": ["path", "lines"]})
+    assert not failed, text
+    rows = json.loads(text)["rows"]
+    first = json.loads(whole)["rows"]
+    assert len(rows) > len(first)
+    assert rows[:len(first)] == [{k: r[k] for k in ("path", "lines")} for r in first]
+    for wrong in ({"layer": "communities", "key": "*", "fields": ["id"]},
+                  {"layer": "sections", "key": key, "fields": []},
+                  {"layer": "sections", "key": key, "fields": "path"}):
+        text, failed = tools.call(snap, obs, "index", wrong)
+        assert failed, wrong
