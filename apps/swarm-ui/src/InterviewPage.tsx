@@ -39,7 +39,8 @@ import {
 import { Markdown } from './ArtifactViewer'
 import { InfoTip } from './InfoTip'
 import { apiHeaders, chosenTenant, dropRefusedTenant, type ApiError, type Result } from './fetch'
-import { Button, Chip } from './components'
+import { Button, Chip, buttonClass } from './components'
+import { InApp } from './InApp'
 import { FailedPanel, PageHead, Screen } from './Shell'
 import { AUTO_APPROVER, PlanEditor, RejectForm, runStateWord, shortDigest } from './Runs'
 import { leftOfWait } from './work/NeedsYou'
@@ -202,6 +203,18 @@ function InterviewScreen({ taskId, go }: { taskId: string; go: (to: string) => v
 /** One answer the console sent and the API accepted, drawn at once over the next read. */
 interface Sent { index: number; served: InterviewQuestions }
 
+/** Where 'Back to Needs you' goes: the live agents list, where Needs you is drawn. */
+const NEEDS_YOU = 'work/running/live'
+
+/**
+ * 'BACK TO NEEDS YOU' IS A LINK (issue 523): it opens a page, so it has an
+ * href (/agents/live) a reader can cmd-click or copy, drawn as the ghost
+ * button it was; a plain click goes in the app.
+ */
+export function BackToNeedsYou({ go }: Readonly<{ go: (to: string) => void }>) {
+  return <InApp go={go} to={NEEDS_YOU} className={buttonClass({ kind: 'ghost' })}>Back to Needs you</InApp>
+}
+
 export function InterviewView({ taskId, read, go }: { taskId: string; read: InterviewRead; go: (to: string) => void }) {
   const now = useNow(30_000)
   const [sent, setSent] = useState<Sent | null>(null)
@@ -268,7 +281,7 @@ export function InterviewView({ taskId, read, go }: { taskId: string; read: Inte
                   : <span className="iv-dim iv-small">Answered in the console as {sent.served.questions[sent.index]?.answer?.by ?? 'you'}.</span>}
               </div>
               <div className="iv-dbar-acts">
-                <Button kind="ghost" onClick={() => go('work/running')}>Back to Needs you</Button>
+                <BackToNeedsYou go={go} />
               </div>
             </div>
           )}

@@ -99,7 +99,7 @@ function keepScroll(): void {
 const flat = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim()
 
 async function list(): Promise<void> {
-  render(<WorkflowsScreen view="" onView={() => {}} />)
+  render(<WorkflowsScreen view="" />)
   await waitFor(() => expect(document.querySelector(`.wfg-table tr[data-workflow="${AUDIT}"]`)).toBeTruthy(), { timeout: 4000 })
 }
 
@@ -124,7 +124,7 @@ const fact = (sum: HTMLElement, term: string) =>
   ([...sum.querySelectorAll('dt')].find((d) => d.textContent === term)?.nextElementSibling ?? null) as HTMLElement | null
 
 async function page(id: string, tab = ''): Promise<void> {
-  render(<WorkflowsScreen view={`wf=${id}${tab ? `&tab=${tab}` : ''}`} onView={() => {}} />)
+  render(<WorkflowsScreen view={`wf=${id}${tab ? `&tab=${tab}` : ''}`} />)
   await waitFor(() => expect(document.querySelector('.wfp:not(.is-loading) .wfp-head')).toBeTruthy(), { timeout: 4000 })
 }
 
@@ -317,7 +317,7 @@ describe('62: a state the API did not derive reads `state unknown`, the why in i
 describe('80: the loading head reserves what the loaded head draws', () => {
   it('draws no buttons in the head while the page reads, as the loaded head has none: Copy id, Copy link and Stop are the Overview’s', async () => {
     api.loadWorkflow.mockImplementation(() => new Promise<Result<WorkflowRead>>(() => {}))
-    render(<WorkflowsScreen view={`wf=${AUDIT}`} onView={() => {}} />)
+    render(<WorkflowsScreen view={`wf=${AUDIT}`} />)
     const head = await waitFor(() => {
       const h = document.querySelector<HTMLElement>('.wfp.is-loading .wfp-head')
       expect(h).toBeTruthy()

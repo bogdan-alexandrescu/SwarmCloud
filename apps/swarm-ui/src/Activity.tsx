@@ -51,6 +51,7 @@ import {
   monthAllowed,
   nothingReadWords,
   outcomesQuery,
+  ledgerRefused,
   parseView,
   pct,
   rangeRefusal,
@@ -84,6 +85,8 @@ import { TIMELINE_POLL_MS, TimelinePages } from './TimelineLanes'
 import { EndedRowsCard } from './TimelineRows'
 import { useInView } from './useInView'
 import { useEscapeLayer } from './escape'
+import { LinkNotice } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 import { tableMode, usePhoneTables } from './capacityPoll'
 import { AGE_TICK_MS, useNow } from './useNow'
 import type { AdminWorkspaceView, Pool, Profile, Tenant } from './types'
@@ -176,8 +179,12 @@ export function ActivityScreen({
 }: {
   /** The hash's query, when it carries one. */
   view?: string | null
-  /** Write a new view to the address. Absent, the screen keeps its own. */
-  onView?: (query: string) => void
+  /**
+   * Write a new view to the address. Absent, the screen keeps its own. With
+   * `push` (a figure's rows opened or closed, issue 523) it adds a Back step;
+   * without, a filter replaces in place.
+   */
+  onView?: (query: string, opts?: { push?: boolean }) => void
 } = {}) {
   const [own, setOwn] = useState<string>(() => hashView ?? rememberedView() ?? '')
   // With an address to write to, the address is the view; without one (a
@@ -196,15 +203,29 @@ export function ActivityScreen({
   }, [hashView])
 
   const setView = useCallback(
-    (next: LedgerView) => {
+    (next: LedgerView, opts?: { push: true }) => {
       const q = serializeView(next)
       setOwn(q)
       // The filters are remembered; an open figure's rows are not -- a bare
       // `#work/timeline` tomorrow should not reopen today's list of failures.
       rememberView(serializeView({ ...next, rows: null, at: null, rowsKey: null }))
-      onView?.(q)
+      if (opts === undefined) onView?.(q)
+      else onView?.(q, opts)
     },
     [onView],
+  )
+
+  // THE LINK'S ONE NOTICE (issue 523, row 16): what the address carried that
+  // the ledger will not take -- a bad span, bucket, kind, grouping or figure,
+  // a malformed tenant or profile -- as one 'Ignored x=y'. The page writes
+  // only views it takes, so it never comes back for a value the page wrote;
+  // it goes when the bad key leaves the view or the reader dismisses it.
+  const linkPairs = useMemo(() => ledgerRefused(query), [query])
+  const linkPairsKey = JSON.stringify(linkPairs)
+  const [dismissedPairs, setDismissedPairs] = useState<string | null>(null)
+  const linkNotice = useMemo<LinkNoticeData | null>(
+    () => (linkPairs.length === 0 || dismissedPairs === linkPairsKey ? null : { kind: 'ignored', pairs: linkPairs }),
+    [linkPairs, linkPairsKey, dismissedPairs],
   )
 
   // A Reliability row opens the rows behind it (archived issue 116): this page, narrowed to
@@ -229,7 +250,8 @@ export function ActivityScreen({
   const viewLink = useCallback(
     (next: LedgerView): RowLink => {
       const q = serializeView(next)
-      return { href: q === '' ? '#work/timeline/outcomes' : `#work/timeline/outcomes?${q}`, open: () => setView(next) }
+      // AN OPENED LIST (issue 523, row 15): a figure's or a cell's rows push, so Back closes them.
+      return { href: q === '' ? '#work/timeline/outcomes' : `#work/timeline/outcomes?${q}`, open: () => setView(next, { push: true }) }
     },
     [setView],
   )
@@ -241,7 +263,7 @@ export function ActivityScreen({
     (outcome: RowOutcome, rowKey: string): RowLink | null => viewLink(withRows(view, outcome, null, rowKey)),
     [view, viewLink],
   )
-  const closeRows = useCallback(() => setView({ ...view, rows: null, at: null, rowsKey: null }), [view, setView])
+  const closeRows = useCallback(() => setView({ ...view, rows: null, at: null, rowsKey: null }, { push: true }), [view, setView])
 
   // ---- the ledger read ---------------------------------------------------
   // THE HEADLINE'S OWN READ, AND ONLY ITS SECTIONS (archived issue 377). The success rate
@@ -621,6 +643,8 @@ export function ActivityScreen({
           </>
         )}
       </CountNote>
+
+      {linkNotice !== null && <LinkNotice notice={linkNotice} onDismiss={() => setDismissedPairs(linkPairsKey)} />}
 
       <LedgerToolbar
         view={view}
