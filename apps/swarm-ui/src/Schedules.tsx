@@ -1227,7 +1227,9 @@ export function SchedulesScreen({ view, go }: { view: string | null; go: (to: st
       </div>
     )
   }
-  return <ScheduleLists scope={scopeOf(here)} proposes={proposesOf(here)} go={go} refused={refusedPairs(here, { state: (raw) => filterOf(raw) !== null }, 'automate/schedules')} filter={filter} setFilter={setFilter} />
+  // A state word that is no filter is said once over the list (row 1).
+  const listRefused = refusedPairs(here, { state: (raw) => filterOf(raw) !== null }, 'automate/schedules')
+  return <ScheduleLists scope={scopeOf(here)} proposes={proposesOf(here)} go={go} refused={listRefused} filter={filter} setFilter={setFilter} />
 }
 
 function ScheduleLists({ scope, proposes, go, refused, filter, setFilter }: { scope: Scope; proposes: boolean; go: (to: string) => void; refused: Array<[string, string]> } & ListFilter) {
