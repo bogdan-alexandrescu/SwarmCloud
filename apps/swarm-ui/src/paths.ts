@@ -30,6 +30,12 @@ import { isWorkspaceScoped, linkWorkspace, withWorkspace, workspaceIn } from './
  * when the item was opened from the board (plans-pipeline §2.1).
  */
 const APPROVAL_PATH_KEYS: readonly string[] = ['kind', 'from', 'source', 'state', 'waits']
+// THE KEYS ONE SCHEDULE'S PATH KEEPS beside its id (issue 524): its tab, the
+// list's state filter drawn under the sheet, and the Firings view and both
+// pagers, so a reload or a link lands on the same view. The editor
+// (`/edit`) keeps only the tab and the list's filter.
+const SCHEDULE_PATH_KEYS: readonly string[] = ['tab', 'state', 'firings', 'page', 'hpage']
+const SCHEDULE_EDIT_PATH_KEYS: readonly string[] = ['tab', 'state']
 
 export const SUBMIT_ADDRESS = 'submit'
 /**
@@ -842,8 +848,12 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
       // New schedule's preselected type rides as `?type=` (a starter card's Use).
       const type = id === 'new' ? scheduleTypeOf(q.get('type')) : null
       if (type !== null) return `${base}?${new URLSearchParams({ type }).toString()}`
-      const tab = q.get('tab')
-      return tab === null || tab === '' ? base : `${base}?${new URLSearchParams({ tab }).toString()}`
+      const kept = new URLSearchParams()
+      for (const k of q.get('edit') === '1' ? SCHEDULE_EDIT_PATH_KEYS : SCHEDULE_PATH_KEYS) {
+        const v = q.get(k)
+        if (v !== null && v !== '') kept.set(k, v)
+      }
+      return kept.toString() === '' ? base : `${base}?${kept.toString()}`
     }
   }
   // One inbox item rides on the page's query as `approval=<id>`: `/automate/approvals/<id>`,
@@ -1047,11 +1057,18 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     const schedule = decodeSegment(seg[2])
     if (schedule === null) return notFound('automate/schedules', 'Schedule')
     const q = new URLSearchParams({ schedule })
-    const type = seg[2] === 'new' && seg.length === 3 ? scheduleTypeOf(new URLSearchParams(query).get('type')) : null
+    const given = new URLSearchParams(query)
+    const rawType = seg[2] === 'new' && seg.length === 3 ? given.get('type') : null
+    const type = scheduleTypeOf(rawType)
     if (type !== null) q.set('type', type)
-    const tab = new URLSearchParams(query).get('tab')
-    if (tab !== null && tab !== '') q.set('tab', tab)
+    for (const k of seg.length === 4 ? SCHEDULE_EDIT_PATH_KEYS : SCHEDULE_PATH_KEYS) {
+      const v = given.get(k)
+      if (v !== null && v !== '') q.set(k, v)
+    }
     if (seg.length === 4) q.set('edit', '1')
+    // A `?type=` that cannot be a type's name is dropped, and the link says so
+    // (issue 524 row 7): the form starts on its first usable type.
+    if (rawType !== null && rawType !== '' && type === null) return notFound(`automate/schedules?${q.toString()}`, 'Schedule type')
     return plain(`automate/schedules?${q.toString()}`)
   }
 

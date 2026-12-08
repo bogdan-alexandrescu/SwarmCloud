@@ -119,6 +119,12 @@ export const ROUTE_PARAMS = {
       scope: oneOf<'mine' | 'all'>(['mine', 'all'], 'mine', 'replace'),
       type: text('push'),
       proposes: flag('replace'),
+      // The list's state-word filter, the Firings view and page, and the
+      // history timeline's page (issue 524): written in place.
+      state: text('replace', { sharesReservedName: true }),
+      firings: oneOf<'table' | 'timeline'>(['table', 'timeline'], 'table', 'replace'),
+      page: text('replace'),
+      hpage: text('replace'),
     },
   },
   // One inbox item, the kind filter, and the Pipeline board it was opened from with that board's filters.
@@ -132,9 +138,9 @@ export const ROUTE_PARAMS = {
       waits: text('replace'),
     },
   },
-  // The Pipeline board's filters.
+  // The Pipeline board's filters, and the stage a phone shows (one at a time).
   'automate/pipeline': {
-    params: { source: text('replace'), state: text('replace', { sharesReservedName: true }), waits: text('replace') },
+    params: { source: text('replace'), state: text('replace', { sharesReservedName: true }), waits: text('replace'), stage: text('replace') },
   },
   // GitHub access' Choose repositories tab.
   'config/github': { params: { view: text('push') } },
