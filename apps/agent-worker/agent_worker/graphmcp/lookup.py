@@ -110,10 +110,11 @@ import re
 import shlex
 import sys
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, ContextManager, Mapping
 
 from swarm_redaction import redact
 
+from agent_worker.contextpack.retrieve import DOC_MIN_CONFIDENCE
 from agent_worker.graphmcp import shim, tools
 from agent_worker.graphmcp.freshness import Freshness
 from agent_worker.graphmcp.server import GraphServer
@@ -176,6 +177,9 @@ HEADING_WITHHELD = "(credential-shaped text withheld)"
 #: are unknown").
 DOCS_UNKNOWN = ("UNKNOWN: no section names `{target}` at `{sha}`; a doc may describe it in "
                 "words this index does not match (try doc-search)")
+#: docs-for's one line when edges under the pack's shown confidence were kept out.
+WEAK_HIDDEN = ("not shown: {count} weaker mention{s} (confidence under {bar}, a guess from "
+               "a bare word)")
 NO_SECTION = "unknown: no section of `{path}` matches {what!r} in the index"
 NO_PAGE = ("unknown: no overview page is named {label!r}; `" + COMMAND
            + " overview --all` lists them")
@@ -296,6 +300,12 @@ class Graph:
                                           transport=transport or shim.http_transport)
         else:
             raise Unavailable(NO_GRAPH.format(why="its delivery names no graph"))
+
+    def held(self) -> ContextManager[None]:
+        """One freshness observation for every page inside (`Freshness.held`):
+        one command is one question, however many pages it reads."""
+        freshness: Freshness = self.server.freshness
+        return freshness.held()
 
     def ask(self, arguments: dict, *, tool: str = "lookup") -> dict:
         """One page of the `lookup` handler's answer (or of `tool`'s, for the
@@ -778,6 +788,61 @@ def _all_rows(graph: Graph, layer: str, keys: list[str]) -> tuple[list[dict], in
     return rows, omitted
 
 
+def _whole_rows(graph: Graph, layer: str, key: str, field: str) -> tuple[list[dict], int]:
+    """(every row of one shard, rows that could not be read). A row over the
+    4 KiB cap, which a page answers as `tools.ONE_ROW_OVER`, is read in parts
+    (`index` with `row` and `field`): its scalar fields once and its `field`
+    list page by page, so no row is lost to the cap and none needs a page of
+    its own. A server that cannot page inside a row leaves it counted."""
+    arguments: dict[str, Any] = {"layer": layer, "key": key}
+    stored: list[dict | None] = []
+    cursor: Any = None
+    for _ in range(DOC_INDEX_PAGES):
+        answer = graph.ask({**arguments, **({"cursor": str(cursor)} if cursor else {})},
+                           tool="index")
+        stored += [row if isinstance(row, dict) and "omitted" not in row else None
+                   for row in answer.get("rows") or []]
+        cursor = answer.get("next_cursor")
+        if cursor is None:
+            break
+    else:
+        raise Unavailable(f"the {layer} layer is more than one answer reads "
+                          f"({DOC_INDEX_PAGES} pages of 4 KiB)")
+    rows: list[dict] = []
+    lost = 0
+    for position, row in enumerate(stored):
+        whole = row if row is not None else _row_in_parts(graph, arguments, position, field)
+        if whole is None:
+            lost += 1
+        else:
+            rows.append(whole)
+    return rows, lost
+
+
+def _row_in_parts(graph: Graph, arguments: dict, position: int, field: str) -> dict | None:
+    """The stored row at `position`, its `field` list read page by page; None
+    when the server cannot answer it so."""
+    fields: dict | None = None
+    items: list[Any] = []
+    cursor: Any = None
+    try:
+        for _ in range(DOC_INDEX_PAGES):
+            answer = graph.ask({**arguments, "row": position, "field": field,
+                                **({"cursor": str(cursor)} if cursor else {})}, tool="index")
+            if fields is None:
+                fields = answer.get("fields") if isinstance(answer.get("fields"), dict) else {}
+            for part in answer.get("rows") or []:
+                if not isinstance(part, dict) or "value" not in part:
+                    return None
+                items.append(part["value"])
+            cursor = answer.get("next_cursor")
+            if cursor is None:
+                return {**(fields or {}), field: items}
+    except Unavailable:
+        return None
+    return None
+
+
 def _escaped(path: str) -> str:
     """A path as the `index` tool shows a stored pointer."""
     return tools._escaped(path, None)
@@ -876,6 +941,12 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
         edges = [e for e in rows if str(e.get("to")) in (wanted, shown)
                  or ("#" not in wanted and str(e.get("to")).startswith((wanted + "#",
                                                                        shown + "#")))]
+    # Shown as the context pack shows them: a kind under its bar is kept out
+    # by a confidence under DOC_MIN_CONFIDENCE (document-layer.md, "How it
+    # will be measured"), so a bare word guessed at a symbol of the file is
+    # counted, not listed.
+    weak = [e for e in edges if _confidence(e) < DOC_MIN_CONFIDENCE]
+    edges = [e for e in edges if _confidence(e) >= DOC_MIN_CONFIDENCE]
     by_source: dict[str, list[dict]] = {}
     for edge in edges:
         by_source.setdefault(str(edge.get("from")), []).append(edge)
@@ -913,7 +984,9 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
     rows_out = _rows_shown([pair[1] for pair in ranked])
     top = [header(block), _frame(block, "this repository's documents")]
     empty = DOCS_UNKNOWN.format(target=target or "anything", sha=_sha(block))
-    return _doc_page(write, note, top, rows_out, argv, args.offset, args.limit, [], empty)
+    notes = [WEAK_HIDDEN.format(count=len(weak), s="" if len(weak) == 1 else "s",
+                                bar=DOC_MIN_CONFIDENCE)] if weak else []
+    return _doc_page(write, note, top, rows_out, argv, args.offset, args.limit, notes, empty)
 
 
 # section ---------------------------------------------------------------------------
@@ -935,7 +1008,9 @@ def _keys(row: Mapping[str, Any]) -> list[str]:
 
 
 def _match(rows: list[dict], what: str) -> list[dict]:
-    """Exactly first, then case-folded, then by unique prefix of the heading."""
+    """Exactly first, then case-folded, then by unique prefix of the heading,
+    then the heading without its leading number (`4. What is left behind`
+    for 'What is left behind') when exactly one section matches so."""
     exact = [row for row in rows if what in _keys(row)]
     if exact:
         return exact
@@ -943,8 +1018,27 @@ def _match(rows: list[dict], what: str) -> list[dict]:
     exact = [row for row in rows if folded in {k.casefold() for k in _keys(row)}]
     if exact:
         return exact
-    return [row for row in rows
-            if any(k.casefold().startswith(folded) for k in _headings(row))]
+    prefixed = [row for row in rows
+                if any(k.casefold().startswith(folded) for k in _headings(row))]
+    if prefixed:
+        return prefixed
+    numbered = [row for row in rows if folded in _unnumbered(row)]
+    return numbered if len(numbered) == 1 else []
+
+
+#: A heading's leading number and its separator: `4. `, `4) `, `4.2 `,
+#: `4.2. `, `IV. `. A number needs a `.` or `)` in or after it, so a heading
+#: such as `2026 plans`, `I am` or `Mix it` keeps its first word.
+_NUMBERED = re.compile(r"(?:[0-9]+(?:\.[0-9]+)+\.?|[0-9]+[.)]|[IVXLCDM]+[.)])[ \t]+(?=\S)")
+
+
+def _unnumbered(row: Mapping[str, Any]) -> set[str]:
+    """The heading path joined and its last part, each part without a leading
+    number, case-folded: what `section` matches after the exact tries."""
+    heading = row.get("heading")
+    parts = [_NUMBERED.sub("", p, count=1) if _NUMBERED.match(p) else p
+             for p in heading if isinstance(p, str)] if isinstance(heading, list) else []
+    return {k.casefold() for k in (" > ".join(parts), parts[-1])} if parts else set()
 
 
 def _raw_lines(data: bytes) -> list[bytes]:
@@ -1288,11 +1382,20 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
     label = " ".join(args.label).strip()
     block, keys = _layer(graph, "overview")
     top = [header(block), _frame(block, "the repository's overview")]
+    if args.offset and not _moved(block):
+        # A continuation page: framed like every answer, but the snapshot
+        # line the first page printed is not repeated while it says nothing
+        # new. When the tree has moved from the snapshot it is printed, so
+        # every page still says so.
+        top = top[1:]
     communities: list[dict] = []
     names: dict[str, str] = {}
+    lost = 0
     if args.all_pages or label:
         try:
-            _head, communities, _ = _index(graph, "communities", key=WHOLE)
+            # Whole rows: a namesake's name is read from its files, so a
+            # community left out would rename the others (`community_names`).
+            communities, lost = _whole_rows(graph, "communities", WHOLE, "files")
         except Unavailable:
             communities = []
         names = community_names(communities)
@@ -1304,8 +1407,10 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
                  f"{ident}  {len(files.get(ident) or [])} files"
                  + ("" if ident in keys else "  no page"))
                 for ident, name in sorted(names.items(), key=lambda p: (p[1], p[0]))]
+        unread = [f"not listed: {lost} communit{'y' if lost == 1 else 'ies'} this graph "
+                  "server could not read whole"] if lost else []
         return _doc_page(write, note, top, _rows_shown(rows), argv, args.offset, args.limit,
-                         [], f"unknown: no community at `{_sha(block)}`")
+                         unread, f"unknown: no community at `{_sha(block)}`")
     key = WHOLE
     if label:
         matches = sorted(ident for ident, name in names.items()
@@ -1327,6 +1432,13 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
                      empty)
 
 
+def _moved(block: Mapping[str, Any]) -> bool:
+    """Whether the freshness block says anything but "the snapshot is the
+    tree": behind, changed since the index, dirtied, unknown, or a note."""
+    return not (block.get("behind_by") == 0 and block.get("changed_since_index") == 0
+                and block.get("dirty") == 0 and not block.get("note"))
+
+
 _DOC_ANSWERS: dict[str, Callable[..., int]] = {
     "docs-for": _docs_for, "doc-links": _doc_links, "doc-search": _doc_search,
     "overview": _overview}
@@ -1334,8 +1446,14 @@ _DOC_ANSWERS: dict[str, Callable[..., int]] = {
 
 def _dispatch(graph: Graph, args: argparse.Namespace, argv: list[str],
               write: Callable[[str], Any], note: Callable[[str], Any] | None = None) -> int:
-    trailer = write if note is None else note
     graph.shards.clear()
+    with graph.held():
+        return _dispatch_held(graph, args, argv, write, note)
+
+
+def _dispatch_held(graph: Graph, args: argparse.Namespace, argv: list[str],
+                   write: Callable[[str], Any], note: Callable[[str], Any] | None) -> int:
+    trailer = write if note is None else note
     if args.sub == "section":
         if _is_doc(args.file):
             return _doc_section(graph, args, argv, write, trailer)
