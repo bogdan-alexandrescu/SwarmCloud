@@ -319,7 +319,7 @@ are still wrong for the question asked.
 ## Reproducing
 
 ```bash
-python3 benchmarks/document-layer/run.py            # over 10 minutes here
+python3 benchmarks/document-layer/run.py            # about 10 minutes here
 python3 benchmarks/document-layer/score.py score \
   --answers benchmarks/document-layer/answers-layer.jsonl \
   --baseline benchmarks/document-layer/answers-baseline.jsonl
