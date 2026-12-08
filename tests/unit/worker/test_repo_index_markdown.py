@@ -1021,7 +1021,7 @@ def test_a_credential_shaped_token_in_a_body_is_never_stored(md, withhold):
 
 
 def test_a_line_the_credential_check_flags_gives_no_term(md):
-    doc = "# Notes\n\n## Odd\n\nplainword here.\nflaggedword here.\n\n" + _FILLER
+    doc = "# Notes\n\n## Odd\n\nplainword here.\nflaggedword: here.\n\n" + _FILLER
     result = md.extract({"docs/notes.md": doc.encode()},
                         withhold=lambda text: "flaggedword" in text)
     terms = _terms(result)["docs/notes.md#notes/odd"]

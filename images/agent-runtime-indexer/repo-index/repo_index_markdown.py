@@ -171,6 +171,7 @@ DETAILS THE DESIGN LEAVES OPEN, decided the stricter way:
 from __future__ import annotations
 
 import fnmatch
+import functools
 import hashlib
 import math
 import posixpath
@@ -851,6 +852,11 @@ _CREDENTIAL_ASSIGN = re.compile(
     r"[\"']?[ \t]*[:=]")
 
 
+#: A line the shared rules may flag for more than one token's shape: a
+#: key/value (`:` or `=`), an Authorization scheme or a private key's marker.
+_LINE_SHAPED = re.compile(r"[:=]|(?i:bearer|basic|private key)")
+
+
 def _secret_shaped(token: str) -> bool:
     """Whether a token (as written, before lower-casing) may be a credential."""
     if _SECRET_PREFIX.match(token.lower()) or _HEX_RUN.search(token):
@@ -869,27 +875,32 @@ def _keep_term(term: str) -> bool:
     return not term[0].isdigit() or any(c.isalpha() for c in term)
 
 
-def _token_terms(token: str, identifiers_only: bool) -> list[str]:
+@functools.lru_cache(maxsize=1 << 16)
+def _token_terms(token: str, identifiers_only: bool) -> tuple[str, ...]:
     """A token's terms: itself lower-cased when it is kept, then its parts when
     it is an identifier (a separator, `_` or a case change inside it)."""
     parts = [p.lower() for piece in _BODY_SEPARATOR.split(token)
              for p in _BODY_PART.findall(piece)]
     compound = len(parts) > 1
-    if identifiers_only and not compound:
-        return []
+    if identifiers_only and not compound or _secret_shaped(token):
+        return ()
     whole = token.lower()
     out = [whole] if _keep_term(whole) else []
     if compound:
         out.extend(p for p in parts if p != whole and _keep_term(p))
-    return out
+    return tuple(out)
 
 
 def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
               ) -> dict[str, float]:
     """{term: weighted count} of the section's own lines first..last (1-based).
 
-    With `withhold`, the body is checked once whole, and only a body it flags
-    line by line, so a flagged line gives no token and the rest still count.
+    With `withhold`, the lines that can hold a shape no single token shows
+    (`_LINE_SHAPED`: a key and value, an Authorization scheme, a private key)
+    are checked together once, and only when it flags them, line by line, so
+    a flagged line gives no token and the rest still count. A line without
+    those is left to the token checks (`_secret_shaped`), which mirror the
+    rules' single-token shapes.
     """
     bag: dict[str, float] = {}
     texts: list[tuple[bool, str]] = []
@@ -906,18 +917,17 @@ def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
             text = " ".join([line.prose, *line.codes])
         if text.strip():
             texts.append((fenced, text))
-    flagged = withhold is not None and bool(texts) and withhold(
-        "\n".join(text for _f, text in texts))
+    shaped = [text for _f, text in texts if _LINE_SHAPED.search(text)] \
+        if withhold is not None else []
+    flagged = withhold is not None and bool(shaped) and withhold("\n".join(shaped))
     for fenced, text in texts:
-        if flagged and withhold is not None and withhold(text):
+        if flagged and withhold is not None and _LINE_SHAPED.search(text) and withhold(text):
             continue
         assign = _CREDENTIAL_ASSIGN.search(text)
         if assign is not None:
             text = text[:assign.start()]
         weight = BODY_FENCE_WEIGHT if fenced else 1.0
         for token in _BODY_TOKEN.findall(text):
-            if _secret_shaped(token):
-                continue
             for term in _token_terms(token, fenced):
                 bag[term] = bag.get(term, 0.0) + weight
     return bag
@@ -933,11 +943,11 @@ def _body_terms(bags: list[tuple[dict[str, Any], dict[str, float]]]
         for term in bag:
             df[term] = df.get(term, 0) + 1
     ceiling = max(1, int(count * BODY_MAX_DF_SHARE))
+    idf = {term: math.log(count / n) for term, n in df.items() if n <= ceiling}
     rows: list[dict[str, Any]] = []
     for row, bag in bags:
-        ranked = sorted(((-(1.0 + math.log(tf)) * math.log(count / df[term]), term)
-                         for term, tf in bag.items() if df[term] <= ceiling),
-                        key=lambda pair: (round(pair[0], 9), pair[1]))
+        ranked = sorted((round(-(1.0 + math.log(tf)) * idf[term], 9), term)
+                        for term, tf in bag.items() if term in idf)
         terms: list[str] = []
         size = 0
         for score, term in ranked:
