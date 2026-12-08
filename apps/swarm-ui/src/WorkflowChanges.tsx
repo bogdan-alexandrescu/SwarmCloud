@@ -30,8 +30,8 @@ import { stateWord } from './words'
 import { SEVERITY_LABEL, placeFinding, reviewFindings, withVerdictTriage, type Placement, type ReviewFinding, type ShownPatch } from './wfreview'
 import { TriageChip, useVerdictTriages } from './DecisionCard'
 import { InfoTip } from './InfoTip'
-import { readParam, writeParam } from './routeParams'
-import { RouteParamsContext, useRouteParam } from './routeParam'
+import { readParam, writeParam, type LinkNoticeData } from './routeParams'
+import { LinkNotice, RouteParamsContext, useRouteParam } from './routeParam'
 import { AgentRouteContext } from './agentRoute'
 import './styles/changes.css'
 
@@ -1025,11 +1025,14 @@ export function ChangesMatrix({
   at,
   onAt,
   pullRequest,
+  hrefOf,
 }: {
   cols: readonly StepColumn[]
   at: ChangesAt
   onAt: (at: ChangesAt) => void
   pullRequest?: { url: string; label: string } | null
+  /** The page's own Changes address for a step and a file; absent (a tab with no address) keeps the file rows buttons. */
+  hrefOf?: (at: ChangesAt) => string
 }) {
   const queue = useReadQueue<Answer>()
   const answers = queue.done
@@ -1065,6 +1068,14 @@ export function ChangesMatrix({
   const filterAt = filter === null ? -1 : cols.findIndex((c) => c.key === filter)
   const rows = filterAt === -1 ? all : all.filter((p) => cellOf(facts[filterAt]!, p).kind === 'count')
   const file = at.file !== null && rows.includes(at.file) ? at.file : (rows[0] ?? null)
+  // A NAME IN THE LINK THE CHANGE SET DOES NOT HOLD (issue 523 row 6): a step
+  // no column names, or a file no step changed, is said once and the default
+  // is shown. Only once the set has been read: a file still being listed is
+  // not missing.
+  const settled = facts.every((f) => f.kind !== 'checking' && !(f.kind === 'patch' && f.files === null && f.read === undefined))
+  let missing: LinkNoticeData | null = null
+  if (at.step !== null && filter === null) missing = { kind: 'not-found', thing: 'Step' }
+  else if (settled && at.file !== null && !all.includes(at.file)) missing = { kind: 'not-found', thing: 'File' }
 
   // Pass two: what to read. Attempts first (a refusal withholds), then the
   // patches whose files are not listed, then the ones the open file needs.
@@ -1122,6 +1133,7 @@ export function ChangesMatrix({
 
   return (
     <div className="chg-mx">
+      {missing !== null && <LinkNotice notice={missing} />}
       <div className="chg-mx-bar">
         <div className="chg-mx-chips" role="group" aria-label="Steps">
           <button type="button" className="chg-mx-chip" aria-pressed={filter === null} onClick={() => onAt({ step: null, file })}>
@@ -1228,9 +1240,27 @@ export function ChangesMatrix({
               {rows.map((path) => (
                 <tr key={path} className={path === file ? 'is-on' : undefined} data-file={path}>
                   <th scope="row">
-                    <button type="button" className="chg-mx-file mono" aria-pressed={path === file} onClick={() => onAt({ step: filter, file: path })}>
-                      {path}
-                    </button>
+                    {hrefOf === undefined ? (
+                      <button type="button" className="chg-mx-file mono" aria-pressed={path === file} onClick={() => onAt({ step: filter, file: path })}>
+                        {path}
+                      </button>
+                    ) : (
+                      // A LINK, SO IT CAN BE CMD-CLICKED OR COPIED (issue 523 row 5):
+                      // a plain left click opens the file in place; a modified
+                      // or middle click is the browser's.
+                      <a
+                        className="chg-mx-file mono"
+                        href={hrefOf({ step: filter, file: path })}
+                        aria-current={path === file ? 'true' : undefined}
+                        onClick={(e) => {
+                          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                          e.preventDefault()
+                          onAt({ step: filter, file: path })
+                        }}
+                      >
+                        {path}
+                      </a>
+                    )}
                     {named.has(path) && <span className="chg-fd-named">named by the review</span>}
                   </th>
                   {/* EACH CELL NAMES ITS STEP (visual QA pass 2, overview-agents-78): on a phone the table stacks,
@@ -1620,6 +1650,8 @@ export function WorkflowChangesTab({
   onAt?: (at: ChangesAt) => void
 }) {
   const [here, go] = useLocalAt(at, onAt)
+  const routed = at !== undefined && onAt !== undefined
+  const hrefOf = (a: ChangesAt) => addressToPath(`work/workflows?${withChangesAt(new URLSearchParams({ wf: workflow.workflow_id, tab: 'changes' }).toString(), a)}`)
   const { pr, stepId } = prOf(workflow, taskById)
   const cols: StepColumn[] = workflow.steps.map((s) => {
     const taskId = s.task_id ? s.task_id : null
@@ -1627,7 +1659,7 @@ export function WorkflowChangesTab({
   })
   return (
     <section className="chg-tab chg-wf" aria-label="Changes in this workflow">
-      <ChangesMatrix cols={cols} at={here} onAt={go} pullRequest={pr} />
+      <ChangesMatrix cols={cols} at={here} onAt={go} pullRequest={pr} hrefOf={routed ? hrefOf : undefined} />
     </section>
   )
 }
@@ -1635,6 +1667,8 @@ export function WorkflowChangesTab({
 /** An issue run's Changes tab (`/runs/<id>/changes`): its workflow's steps, then each CI fix round's. */
 export function RunChangesTab({ run, at, onAt }: { run: IssueRun; at?: ChangesAt; onAt?: (at: ChangesAt) => void }) {
   const [here, go] = useLocalAt(at, onAt)
+  const routed = at !== undefined && onAt !== undefined
+  const hrefOf = (a: ChangesAt) => addressToPath(`work/runs?${withChangesAt(new URLSearchParams({ run: run.id, tab: 'changes' }).toString(), a)}`)
   // TRY AGAIN IS A NEW READ OF THE SAME RUN: `useRunWorkflows` reads again
   // whenever the run it is handed is a new object, as each poll's is.
   const [tries, setTries] = useState(0)
@@ -1745,7 +1779,7 @@ export function RunChangesTab({ run, at, onAt }: { run: IssueRun; at?: ChangesAt
           {l.data === null ? ', so its steps are not drawn' : ', so its columns are the last read'}.
         </p>
       ))}
-      <ChangesMatrix cols={cols} at={here} onAt={go} pullRequest={pr} />
+      <ChangesMatrix cols={cols} at={here} onAt={go} pullRequest={pr} hrefOf={routed ? hrefOf : undefined} />
     </section>
   )
 }
