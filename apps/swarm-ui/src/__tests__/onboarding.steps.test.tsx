@@ -271,7 +271,8 @@ describe('Try it uses the existing verify routes', () => {
     await waitFor(() => expect(row(s, 3)).toBeTruthy(), WAIT)
     fireEvent.change(within(row(s, 3)).getByRole('combobox', { name: 'Repository to check' }), { target: { value: 'repo_1111111111111111' } })
     fireEvent.click(within(row(s, 3)).getByRole('button', { name: 'Run a test agent' }))
-    expect(go).toHaveBeenCalledWith('work/new')
+    // The runner and the repository ride on the address; the prompt does not (issue 523).
+    expect(go).toHaveBeenCalledWith('work/new?profile=claude-code&repo=' + encodeURIComponent('https://github.com/example-org/example-web.git'))
     const { peekTaskPrefill } = await import('../submitPrefill')
     const p = peekTaskPrefill()
     expect(p?.profile).toBe('claude-code')
