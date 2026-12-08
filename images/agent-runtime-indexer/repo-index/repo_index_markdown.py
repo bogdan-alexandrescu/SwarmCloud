@@ -976,10 +976,10 @@ class _Extractor:
             return
         found = self.index.resolve(code, doc, modules=False, generic=DOC_GENERIC_BASENAMES)
         if found is None and "/" in code:
-            hits = self.index.suffix(code)
-            if len(hits) == 1:
-                self.add("names_file", section, hits[0], line, "code-path-suffix")
-            elif len(hits) > 1:
+            paths = self.index.suffix(code)
+            if len(paths) == 1:
+                self.add("names_file", section, paths[0], line, "code-path-suffix")
+            elif len(paths) > 1:
                 tally.ambiguity(code)
             return
         if found is not None:
