@@ -164,7 +164,7 @@ afterEach(() => {
 })
 
 async function page(): Promise<void> {
-  render(<WorkflowsScreen view="wf=wf_fan" onView={() => {}} />)
+  render(<WorkflowsScreen view="wf=wf_fan" />)
   await waitFor(() => expect(document.querySelector('.wfp:not(.is-loading) .wfp-head')).toBeTruthy())
 }
 
@@ -433,7 +433,7 @@ describe('D2: a workflow cost still being read reads "reading", never "not repor
   // Cost is the Spent column since the redesign (frame graph-workflows-rest).
   it('the list’s Spent cell waits on no attempt read: its steps’ totals come with the list (console load speed, 2026-11-01)', async () => {
     api.loadWorkflowUsage.mockReturnValue(new Promise(() => {}))
-    render(<WorkflowsScreen view="" onView={() => {}} />)
+    render(<WorkflowsScreen view="" />)
     const cell = await waitFor(() => {
       const td = document.querySelector<HTMLElement>('.wfg-table tr[data-workflow="wf_fan"] td[data-col="spent"]')
       expect(td).toBeTruthy()

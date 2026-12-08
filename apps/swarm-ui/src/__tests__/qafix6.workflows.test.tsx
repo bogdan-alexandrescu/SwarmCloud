@@ -246,7 +246,7 @@ function observeBanner(bannerInView: boolean): void {
 }
 
 async function page(): Promise<void> {
-  render(<WorkflowsScreen view="wf=wf_fan" onView={() => {}} />)
+  render(<WorkflowsScreen view="wf=wf_fan" />)
   await waitFor(() => expect(document.querySelector('.wfp:not(.is-loading) .wfp-head')).toBeTruthy())
 }
 
@@ -474,7 +474,7 @@ describe('b. F2: the inspector says each thing once, in words', () => {
 
 describe('c. F3: the list row', () => {
   it('reads "claude-code · 6 steps" and "4/6 · 1 failed · 1 cancelled"', async () => {
-    render(<WorkflowsScreen view="" onView={() => {}} />)
+    render(<WorkflowsScreen view="" />)
     const row = await waitFor(() => {
       const r = document.querySelector<HTMLElement>('.wfg-table tr[data-workflow="wf_fan"]')
       expect(r).toBeTruthy()
