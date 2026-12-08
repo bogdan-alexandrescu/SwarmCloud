@@ -8,12 +8,12 @@
 // its default.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import type { Result } from '../fetch'
 import type { WorkflowRead } from '../api'
 import { ledgerFixture } from '../outcomes.fixture'
-import type { AttemptRow, AttemptsPage, Task, TaskPage, Tenant, Me, Stats } from '../types'
+import type { AttemptRow, Task, TaskPage, Tenant, Me } from '../types'
 import { lanesRefused } from '../lanes'
 import { ledgerRefused } from '../outcomes'
 
@@ -61,7 +61,7 @@ function attempt(taskId: string): AttemptRow {
     completed_at: ago(160), exit_code: 0, error: null, peak_rss_bytes: null, peak_disk_bytes: null,
     oom_near_miss: false, checkpoints: [], input_tokens: null, output_tokens: null, cache_read_input_tokens: null,
     cache_creation_input_tokens: null, cost_usd: null,
-  } as AttemptRow
+  }
 }
 
 function me(): Me {
@@ -80,10 +80,10 @@ function me(): Me {
 beforeEach(() => {
   window.localStorage.clear()
   api.loadAttemptsPage.mockResolvedValue(
-    ok({ tenant_id: 'eng', read_at: new Date(NOW).toISOString(), attempts: [attempt('task_solo')], next_page_token: null, coverage: { scope: 'page' } } as AttemptsPage),
+    ok({ tenant_id: 'eng', read_at: new Date(NOW).toISOString(), attempts: [attempt('task_solo')], next_page_token: null, coverage: { scope: 'page' } }),
   )
   api.loadTaskEventsPage.mockResolvedValue(ok({ events: [], next_page_token: null }))
-  api.loadTasks.mockResolvedValue(ok({ tasks: [task('task_solo')] } as TaskPage))
+  api.loadTasks.mockResolvedValue(ok({ tasks: [task('task_solo')] }))
   api.loadTask.mockResolvedValue({ status: 'error', error: { kind: 'server', httpStatus: 404, code: null, message: 'no' } })
   api.loadWorkflow.mockResolvedValue(ok({ workflow: { workflow_id: 'wf_x', state: 'SUCCEEDED', steps: [] }, tasks: [] } as unknown as WorkflowRead))
   api.loadWorkflowsById.mockResolvedValue(new Map())
@@ -91,7 +91,7 @@ beforeEach(() => {
   api.loadMe.mockResolvedValue(ok(me()))
   api.loadRunnerProfiles.mockResolvedValue(ok(['claude-code', 'codex']))
   api.loadStats.mockResolvedValue(
-    ok({ tenant_id: 'eng', dispatch_paused: false, tasks_by_state: {}, limits: {}, generated_at: new Date().toISOString() } as unknown as Stats),
+    ok({ tenant_id: 'eng', dispatch_paused: false, tasks_by_state: {}, limits: {}, generated_at: new Date().toISOString() }),
   )
   api.loadTasksInState.mockResolvedValue(ok<TaskPage>({ tasks: [], next_page_token: null }))
   api.loadTenants.mockResolvedValue(ok({ tenants: [{ tenant_id: 'eng' } as Tenant] }))
@@ -99,7 +99,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  cleanup()
   vi.clearAllMocks()
 })
 
@@ -113,7 +112,9 @@ describe('lanesRefused: what a Lanes link carried that the page will not take', 
     ['kind=nope', [['kind', 'nope']]],
     ['by=colour', [['by', 'colour']]],
     ['state=RUNNING&state=ASLEEP', [['state', 'ASLEEP']]],
-    ['since=yesterday&until=2026-09-01T00%3A00%3A00Z', [['since', 'yesterday']]],
+    // A range needs both ends: with one malformed, the other is not drawn either, and is said.
+    ['since=yesterday&until=2026-09-01T00%3A00%3A00Z', [['since', 'yesterday'], ['until', '2026-09-01T00:00:00Z']]],
+    ['since=2026-09-01T00%3A00%3A00Z', [['since', '2026-09-01T00:00:00Z']]],
     [`since=${encodeURIComponent(since)}&until=${encodeURIComponent(until)}`, [['since', since], ['until', until]]],
     ['span=7d&kind=steps&by=profile&state=FAILED&lane=task_x', []],
     [`since=${encodeURIComponent(until)}&until=${encodeURIComponent(since)}`, []],
@@ -141,29 +142,43 @@ describe('ledgerRefused: what an Outcomes link carried that the page will not ta
 
 // ---------------------------------------------------------------- Lanes
 
-const lane = (id: string) => document.querySelector(`[data-lane="${id}"]`) as HTMLElement | null
+/** A lane's name, the button that opens and closes it in the inspector (its title ends in the task id). */
+async function laneButton(id: string): Promise<HTMLElement> {
+  const named = await screen.findAllByRole('button', { pressed: false })
+  const all = [...named, ...screen.queryAllByRole('button', { pressed: true })]
+  const hit = all.find((b) => b.getAttribute('title')?.endsWith(` · ${id}`) === true)
+  expect(hit, `no lane button for ${id}`).toBeTruthy()
+  return hit!
+}
+
+/** The page's 'Ignored x=y' statuses. */
+const ignored = (): HTMLElement[] => screen.queryAllByRole('status').filter((s) => /Ignored/.test(s.textContent ?? ''))
+
+/** The second argument onView was last called with. */
+function lastOpts(onView: ReturnType<typeof vi.fn>): { push?: boolean } | undefined {
+  return onView.mock.calls.at(-1)![1] as { push?: boolean } | undefined
+}
 
 describe('Lanes: an opened lane pushes, a filter replaces', () => {
   it('opening a lane calls onView with push true and lane=, closing pushes its removal', async () => {
     const onView = vi.fn()
     const { rerender } = render(<TimelineLanesScreen view={null} onView={onView} />)
-    await waitFor(() => expect(lane('task_solo')).not.toBeNull())
-    fireEvent.click(lane('task_solo')!.querySelector('.tl-name')!)
+    await waitFor(() => expect(api.loadTaskEventsPage).toHaveBeenCalled())
+    fireEvent.click(await laneButton('task_solo'))
     expect(onView).toHaveBeenLastCalledWith('lane=task_solo', { push: true })
     rerender(<TimelineLanesScreen view="lane=task_solo" onView={onView} />)
-    await waitFor(() => expect(lane('task_solo')).not.toBeNull())
-    fireEvent.click(lane('task_solo')!.querySelector('.tl-name')!)
+    fireEvent.click(await laneButton('task_solo'))
     expect(onView).toHaveBeenLastCalledWith('', { push: true })
   })
 
-  it('a span press writes the view without push', async () => {
+  it('a span press writes the view without push', () => {
     const onView = vi.fn()
     render(<TimelineLanesScreen view={null} onView={onView} />)
     const span = screen.getByRole('group', { name: 'Span' })
     fireEvent.click(within(span).getByRole('button', { name: '7d' }))
     expect(onView).toHaveBeenCalledTimes(1)
     expect(onView.mock.calls[0]![0]).toBe('span=7d')
-    expect(onView.mock.calls[0]![1]?.push).not.toBe(true)
+    expect(lastOpts(onView)?.push).not.toBe(true)
   })
 })
 
@@ -171,7 +186,7 @@ describe('Lanes: a bad value is said once and the default drawn', () => {
   it('span=bogus draws exactly one status, "Ignored span=bogus", and the 24h span', async () => {
     render(<TimelineLanesScreen view="span=bogus" onView={() => {}} />)
     await waitFor(() => expect(api.loadAttemptsPage).toHaveBeenCalled())
-    const said = screen.getAllByRole('status').filter((s) => /Ignored/.test(s.textContent ?? ''))
+    const said = ignored()
     expect(said).toHaveLength(1)
     expect(said[0]!.textContent).toBe('Ignored span=bogus')
     const span = screen.getByRole('group', { name: 'Span' })
@@ -185,7 +200,7 @@ describe('Lanes: a bad value is said once and the default drawn', () => {
     const until = '2026-09-01T00:00:00.000Z'
     render(<TimelineLanesScreen view={`since=${encodeURIComponent(since)}&until=${encodeURIComponent(until)}`} onView={() => {}} />)
     await waitFor(() => expect(api.loadAttemptsPage).toHaveBeenCalled())
-    const said = screen.getAllByRole('status').filter((s) => /Ignored/.test(s.textContent ?? ''))
+    const said = ignored()
     expect(said).toHaveLength(1)
     expect(said[0]!.textContent).toBe(`Ignored since=${since}, until=${until}`)
     const args = api.loadAttemptsPage.mock.calls[0]![0] as { since: string; until: string }
@@ -195,73 +210,63 @@ describe('Lanes: a bad value is said once and the default drawn', () => {
   it('a bad value and an Outcomes key are one notice, not two', async () => {
     render(<TimelineLanesScreen view="span=bogus&table=1" onView={() => {}} />)
     await waitFor(() => expect(api.loadAttemptsPage).toHaveBeenCalled())
-    const said = screen.getAllByRole('status').filter((s) => /Ignored/.test(s.textContent ?? ''))
+    const said = ignored()
     expect(said).toHaveLength(1)
     expect(said[0]!.textContent).toBe('Ignored span=bogus, table=1')
     expect(screen.getByRole('link', { name: /Open it on Outcomes/ })).toBeTruthy()
   })
 
-  it('goes when dismissed, and when the bad key leaves the view', async () => {
+  it('goes when dismissed, and when the bad key leaves the view', () => {
     const { rerender } = render(<TimelineLanesScreen view="span=bogus" onView={() => {}} />)
     expect(screen.getByText('Ignored span=bogus')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText('Ignored span=bogus')).toBeNull()
-    cleanup()
-    const r = render(<TimelineLanesScreen view="kind=nope" onView={() => {}} />)
+    rerender(<TimelineLanesScreen view="kind=nope" onView={() => {}} />)
     expect(screen.getByText('Ignored kind=nope')).toBeTruthy()
-    r.rerender(<TimelineLanesScreen view="span=7d" onView={() => {}} />)
-    expect(screen.queryByText(/Ignored/)).toBeNull()
-    void rerender
+    rerender(<TimelineLanesScreen view="span=7d" onView={() => {}} />)
+    expect(ignored()).toHaveLength(0)
   })
 })
 
 // ---------------------------------------------------------------- Outcomes
 
-async function outcomes(view: string | null, onView: (q: string, o?: { push?: boolean }) => void = () => {}): Promise<HTMLElement> {
-  const { container } = render(<ActivityScreen view={view} onView={onView} />)
-  await waitFor(() => expect(container.querySelector('.ol-ledger, .ctl-empty')).not.toBeNull())
-  return container
+async function outcomes(view: string | null, onView: (q: string, o?: { push?: boolean }) => void = () => {}): Promise<void> {
+  render(<ActivityScreen view={view} onView={onView} />)
+  await waitFor(() => expect(api.loadOutcomes).toHaveBeenCalled())
 }
 
 describe('Outcomes: an opened figure pushes', () => {
   it("opening a figure's rows calls onView with push true and rows=", async () => {
     const onView = vi.fn()
-    const root = await outcomes('', onView)
-    fireEvent.mouseEnter(root.querySelectorAll<HTMLElement>('.ol-drawing.is-wide .ol-col')[10]!)
-    const link = root.querySelector<HTMLAnchorElement>('.ol-actions .ol-drill')
-    expect(link, 'no figure link').not.toBeNull()
+    await outcomes('', onView)
+    const [link] = await screen.findAllByRole('link', { name: /failed in the span/ })
     fireEvent.click(link!)
-    const [q, opts] = onView.mock.calls.at(-1)! as [string, { push?: boolean } | undefined]
-    expect(opts?.push).toBe(true)
-    expect(new URLSearchParams(q).get('rows')).not.toBeNull()
+    expect(lastOpts(onView)?.push).toBe(true)
+    expect(new URLSearchParams(onView.mock.calls.at(-1)![0] as string).get('rows')).toBe('failed')
   })
 
   it('closing the rows pushes their removal; a filter does not push', async () => {
     const onView = vi.fn()
-    const root = await outcomes('span=7d&rows=failed&at=2026-09-22T00%3A00%3A00%2B03%3A00', onView)
-    const close = await waitFor(() => {
-      const b = root.querySelector('.ol-rows')
-      expect(b).not.toBeNull()
-      return within(b as HTMLElement).getByRole('button', { name: 'close' })
-    })
-    fireEvent.click(close)
-    const [q, opts] = onView.mock.calls.at(-1)! as [string, { push?: boolean } | undefined]
-    expect(q).toBe('span=7d')
-    expect(opts?.push).toBe(true)
+    await outcomes('span=7d&rows=failed&at=2026-09-22T00%3A00%3A00%2B03%3A00', onView)
+    fireEvent.click(await screen.findByRole('button', { name: 'close' }))
+    expect(onView.mock.calls.at(-1)![0]).toBe('span=7d')
+    expect(lastOpts(onView)?.push).toBe(true)
     onView.mockClear()
     fireEvent.click(within(screen.getByRole('group', { name: 'Span' })).getByRole('button', { name: '30d' }))
-    expect(onView.mock.calls.at(-1)![1]?.push).not.toBe(true)
+    expect(onView).toHaveBeenCalled()
+    expect(lastOpts(onView)?.push).not.toBe(true)
   })
 })
 
 describe('Outcomes: a bad value is said once and the default drawn', () => {
   it('bucket=bogus draws one "Ignored bucket=bogus" notice and the auto bucket', async () => {
-    const root = await outcomes('bucket=bogus')
-    const said = screen.getAllByRole('status').filter((s) => /Ignored/.test(s.textContent ?? ''))
+    await outcomes('bucket=bogus')
+    const said = ignored()
     expect(said).toHaveLength(1)
     expect(said[0]!.textContent).toBe('Ignored bucket=bogus')
-    const select = [...root.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'week'))!
-    expect(select.value).toBe('auto')
+    const bucket = screen.getAllByRole('combobox').find((c) => within(c).queryByRole('option', { name: 'week' }) !== null)
+    expect(bucket, 'no bucket control').toBeTruthy()
+    expect((bucket as HTMLSelectElement).value).toBe('auto')
     const q = api.loadOutcomes.mock.calls[0]![0] as URLSearchParams
     expect(q.get('bucket') ?? 'auto').toBe('auto')
   })

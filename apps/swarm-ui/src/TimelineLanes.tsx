@@ -64,7 +64,9 @@ import {
   filterLanes,
   groupLanes,
   lanePills,
+  lanesRefused,
   lanesWindow,
+  ledgerOnlyPairs,
   madeOnOutcomes,
   outcomesQueryFor,
   parseLanesView,
@@ -91,6 +93,8 @@ import type { AttemptRow, Task, TaskEvent, TaskState } from './types'
 import { formatDuration, TERMINAL_STATES } from './types'
 import { useInView } from './useInView'
 import { useEscapeLayer } from './escape'
+import { LinkNotice } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 import { VALUE_LABEL_GAP_PX } from './charts/parts'
 import { axisZone } from './charts/series'
 import { SKIPPED_WORD } from './dag'
@@ -640,19 +644,36 @@ export function TimelineLanesScreen({
 }: {
   /** The address's query, when it carries one. */
   view?: string | null
-  /** Write a new view to the address. */
-  onView?: (query: string) => void
+  /**
+   * Write a new view to the address. With `push` (an opened lane, issue 523)
+   * it adds a Back step; without, a filter, span or zoom replaces in place.
+   */
+  onView?: (query: string, opts?: { push?: boolean }) => void
 } = {}) {
   const [own, setOwn] = useState<string>(hashView ?? '')
   const query = onView === undefined ? own : (hashView ?? '')
   const view = useMemo(() => parseLanesView(query), [query])
   const setView = useCallback(
-    (next: LanesView) => {
+    (next: LanesView, opts?: { push: true }) => {
       const q = serializeLanesView(next)
       setOwn(q)
-      onView?.(q)
+      if (opts === undefined) onView?.(q)
+      else onView?.(q, opts)
     },
     [onView],
+  )
+  // THE LINK'S ONE NOTICE (issue 523, row 14): what the address carried that
+  // Lanes will not take -- a bad span, kind, grouping or state, a malformed or
+  // inverted since/until -- and the Outcomes-only keys, as one 'Ignored x=y'.
+  // It is read off the address, and the page writes only views it takes, so
+  // it never comes back for a value the page wrote; it goes when the bad key
+  // leaves the view or the reader dismisses it (dismissed: that set of pairs).
+  const linkPairs = useMemo(() => [...lanesRefused(query), ...ledgerOnlyPairs(query)], [query])
+  const linkPairsKey = JSON.stringify(linkPairs)
+  const [dismissedPairs, setDismissedPairs] = useState<string | null>(null)
+  const linkNotice = useMemo<LinkNoticeData | null>(
+    () => (linkPairs.length === 0 || dismissedPairs === linkPairsKey ? null : { kind: 'ignored', pairs: linkPairs }),
+    [linkPairs, linkPairsKey, dismissedPairs],
   )
   const now = useNow(AGE_TICK_MS)
 
@@ -1158,7 +1179,8 @@ export function TimelineLanesScreen({
   const days = spanDays(view, anchor)
   const back = view.back === null ? null : parseLanesView(view.back)
   const zoomed = view.since !== null
-  const select = (id: string | null) => setView({ ...view, lane: id })
+  // OPENING OR CLOSING A LANE IS AN OPENED ITEM (issue 523, row 13): it pushes, so Back undoes it.
+  const select = (id: string | null) => setView({ ...view, lane: id }, { push: true })
 
   const profiles = useMemo(() => uniqSorted(allLanes.map((l) => l.task?.runner_profile ?? null)), [allLanes])
   const workflowIds = useMemo(() => uniqSorted(allLanes.map((l) => l.task?.workflow_id ?? null)), [allLanes])
@@ -1228,11 +1250,16 @@ export function TimelineLanesScreen({
         {shown === null ? 'reading…' : `${lanes.length === allLanes.length ? '' : `${lanes.length} of `}${allLanes.length} ${allLanes.length === 1 ? 'lane' : 'lanes'}`}
       </CountNote>
 
-      {madeOnOutcomes(query) && (
-        <p className="tl-note">
-          This link was made on the Outcomes page, and Lanes reads only its span.{' '}
-          <a href={linkPath(`/timeline/outcomes?${query}`)}>Open it on Outcomes ›</a>
-        </p>
+      {linkNotice !== null && (
+        <div className="tl-note">
+          <LinkNotice notice={linkNotice} onDismiss={() => setDismissedPairs(linkPairsKey)} />
+          {madeOnOutcomes(query) && (
+            <p>
+              This link was made on the Outcomes page, and Lanes reads only its span.{' '}
+              <a href={linkPath(`/timeline/outcomes?${query}`)}>Open it on Outcomes ›</a>
+            </p>
+          )}
+        </div>
       )}
 
       <div className="tl-ctl" role="group" aria-label="Timeline span and filters">
