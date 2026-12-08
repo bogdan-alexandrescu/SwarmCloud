@@ -302,13 +302,17 @@ def _asked_pages(delivery: Path) -> list[dict]:
 
 def test_the_seek_finds_every_documents_rows_as_the_whole_read_does(tmp_path, many):
     staged = _deliver(tmp_path, many)
+    # One graph for the whole reads (the shard is read once and cached) and
+    # one for the seeks, which never read from or write to that cache.
+    whole, seeking = lookup.Graph(staged), lookup.Graph(staged)
     for doc in MANY:
-        expected = lookup._sections_of(lookup.Graph(staged), doc, lookup.DOCS_FOR_FIELDS)
-        found = lookup._seek_document(lookup.Graph(staged), "docs", doc)
+        expected = lookup._sections_of(whole, doc, lookup.DOCS_FOR_FIELDS)
+        found = lookup._seek_document(seeking, "docs", doc)
         assert found == expected and len(found) == 8, doc
+    assert not seeking.shards, seeking.shards.keys()
     # A document the shard does not hold is found nowhere, and answered [].
-    assert lookup._seek_document(lookup.Graph(staged), "docs", "docs/zz.md") == []
-    assert lookup._seek_document(lookup.Graph(staged), "docs", "docs/a.md") == []
+    assert lookup._seek_document(seeking, "docs", "docs/zz.md") == []
+    assert lookup._seek_document(seeking, "docs", "docs/a.md") == []
 
 
 def test_a_section_the_seek_misses_is_read_from_the_whole_shard(tmp_path, many,
