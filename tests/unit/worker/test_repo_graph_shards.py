@@ -992,18 +992,24 @@ def _context() -> dict:
         "meta": {"available": True, "reason": None}}
 
 
+def _no_terms(markdown: dict) -> dict:
+    """The rows as an extractor from before body terms gave them."""
+    return {**markdown, "rows": {**markdown["rows"], "terms": []}}
+
+
 def _heuristic_free(markdown: dict, shards: Any) -> dict:
-    rows = markdown["rows"]
+    rows = _no_terms(markdown)["rows"]
     return {**markdown, "rows": {**rows, "edges": [
         e for e in rows["edges"] if e["confidence"] >= shards.MARKDOWN_HEURISTIC]}}
 
 
 def test_over_the_ceiling_the_markdown_groups_go_first_in_the_designs_order(shards):
     document = _md_graph("one", MD_TREE)
-    markdown = _md_rows(shards, MD_TREE)
+    # The body terms' place in the order is held by the tests after these.
+    markdown = _no_terms(_md_rows(shards, MD_TREE))
     assert any(e["confidence"] < shards.MARKDOWN_HEURISTIC for e in markdown["rows"]["edges"])
     assert [name for name, _ in shards.MARKDOWN_DROP] == [
-        "markdown:heuristic", "markdown:edges", "markdown:sections"]
+        "markdown:terms", "markdown:heuristic", "markdown:edges", "markdown:sections"]
 
     def stored(md: dict | None, **kwargs: Any) -> tuple[dict, int]:
         _key, raw, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
@@ -1277,7 +1283,7 @@ def test_over_the_ceiling_split_shards_go_in_the_designs_order(shards):
 
 
 def test_the_layer_over_its_byte_cap_drops_heuristic_edges_first(shards, monkeypatch):
-    markdown = _md_rows(shards, MD_TREE)
+    markdown = _no_terms(_md_rows(shards, MD_TREE))
     document = _md_graph("one", MD_TREE)
     _key, raw, _ = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
                                 markdown=_heuristic_free(markdown, shards))
@@ -1505,3 +1511,85 @@ def test_the_self_test_renders_the_overview(shards, capsys, monkeypatch):
     monkeypatch.setattr(shards, "_overview_module", counted)
     assert shards.main(["--self-test"]) == 0
     assert calls
+
+
+# --- the sections' body terms (added 2026-12-08) -----------------------------------
+
+def _built(shards: Any, markdown: dict, **kwargs: Any) -> tuple[dict, dict[str, bytes]]:
+    _key, raw, blobs = shards.build(_md_graph("one", MD_TREE), tenant_id=TENANT,
+                                    repo_id=REPO_ID, context=_context(), markdown=markdown,
+                                    **kwargs)
+    return json.loads(raw), dict(blobs)
+
+
+def _terms_rows(shards: Any, manifest: dict, blobs: dict[str, bytes]) -> list[dict]:
+    table = manifest[shards.TERMS_KEY].get(shards.TERMS_LAYER) or {}
+    return [row for entry in table.values()
+            for row in shards.decode_shard(blobs[entry["blob"].split(":", 1)[1]])]
+
+
+def test_body_terms_are_stored_under_their_own_key_beside_the_markdown_layers(shards):
+    markdown = _md_rows(shards, MD_TREE)
+    terms = markdown["rows"]["terms"]
+    assert terms and all(set(row) == {"id", "terms"} for row in terms)
+    manifest, blobs = _built(shards, markdown)
+    assert _canon(_terms_rows(shards, manifest, blobs)) == _canon(terms)
+    assert manifest["markdown_terms"]["rows"] == len(terms)
+    # NOT under markdown_shards: a checker from before the terms, which refuses
+    # any layer it does not know there, still accepts the manifest.
+    assert set(manifest["markdown_shards"]) <= {"sections", "doc_edges", "doc_out", "overview"}
+    shards._markdown_shards(manifest)
+    # The sweep names their blobs, so it never deletes them under a live manifest.
+    named = {entry["blob"].split(":", 1)[1]
+             for entry in manifest[shards.TERMS_KEY][shards.TERMS_LAYER].values()}
+    assert named and named <= shards.referenced_blobs(manifest)
+    bad = {**manifest, shards.TERMS_KEY: {"other": {}}}
+    with pytest.raises(ValueError):
+        shards.referenced_blobs(bad)
+
+
+def _canon(rows: list[dict]) -> list[str]:
+    return sorted(json.dumps(row, sort_keys=True) for row in rows)
+
+
+def test_over_the_ceiling_body_terms_go_before_any_edge_or_section(shards):
+    markdown = _md_rows(shards, MD_TREE)
+    full, blobs = _built(shards, markdown)
+    total = sum(len(b) for b in blobs.values())
+    manifest, cut = _built(shards, markdown, max_commit_bytes=total - 1)
+    assert sum(len(b) for b in cut.values()) < total
+    assert "markdown:terms" in manifest["truncated"]
+    assert "markdown:terms" in manifest["markdown"]["truncated"]
+    for later in ("markdown:heuristic", "markdown:edges", "markdown:sections"):
+        assert later not in manifest["truncated"], later
+    assert manifest[shards.TERMS_KEY] == {} and manifest["markdown_terms"]["rows"] == 0
+    assert manifest["markdown_shards"] == full["markdown_shards"]
+
+
+def test_the_layer_over_its_byte_cap_drops_body_terms_first(shards, monkeypatch):
+    markdown = _md_rows(shards, MD_TREE)
+    full, _blobs = _built(shards, markdown)
+    raw = sum(entry["raw_bytes"] for table in (full["markdown_shards"], full[shards.TERMS_KEY])
+              for layer, keys in table.items() if layer != "overview"
+              for entry in keys.values())
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_BYTES", raw - 1)
+    manifest, _ = _built(shards, markdown)
+    assert manifest["markdown"]["truncated"] == ["markdown:terms"]
+    assert manifest[shards.TERMS_KEY] == {}
+    assert manifest["markdown_shards"] == full["markdown_shards"]
+
+
+def test_body_terms_split_into_parts_under_the_shard_cap_and_lose_no_row(shards, monkeypatch):
+    markdown = _md_rows(shards, MD_TREE)
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_SHARD_BYTES", 80)
+    manifest, blobs = _built(shards, markdown)
+    keys = set(manifest[shards.TERMS_KEY][shards.TERMS_LAYER])
+    assert any("#" in key for key in keys), keys
+    assert _canon(_terms_rows(shards, manifest, blobs)) == _canon(markdown["rows"]["terms"])
+
+
+def test_an_extractor_answer_without_terms_stores_no_terms_layer(shards):
+    manifest, _blobs = _built(shards, _no_terms(_md_rows(shards, MD_TREE)))
+    assert shards.TERMS_KEY not in manifest and "markdown_terms" not in manifest
+    assert "markdown:terms" not in manifest["truncated"]
+    assert manifest["markdown"]["available"] is True
