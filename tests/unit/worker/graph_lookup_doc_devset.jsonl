@@ -36,3 +36,29 @@
 {"q": "what permissions does a tenant's worker identity hold on the database", "path": "docs/design/tenant-settings-integrity.md", "heading": "1.1 Who can write what", "line": 58}
 {"q": "what does the agent get told when a fetch is refused for size", "path": "docs/design/git-fetch-shallow-clones.md", "heading": "2.3 too_large gives the agent no next step", "line": 150}
 {"q": "which follow-up commits are still rejected by the merge step", "path": "docs/design/merging-without-a-laptop.md", "heading": "3.3 What stays refused", "line": 194}
+{"q": "which identity variables does each execution override, and can that change which image or command runs", "path": "docs/execution-backends.md", "heading": "What lives where", "line": 168}
+{"q": "which profile has no idle Cloud Run rollback Job because it was born on GKE", "path": "docs/execution-backends.md", "heading": "2. Routing", "line": 70}
+{"q": "what happens to the 200 per-day SEARCH_DAILY_QUERIES_PER_TENANT count when the upstream call fails", "path": "docs/search-tool.md", "heading": "4. Limits, errors and the audit", "line": 107}
+{"q": "how do I plug in a second SearchProvider implementation and which env var selects it", "path": "docs/search-tool.md", "heading": "5. The provider (owner question)", "line": 134}
+{"q": "why is a history cursor written as instant|n instead of just the last assigned_at", "path": "docs/account-holders.md", "heading": "The broker serves everything, to the platform only", "line": 63}
+{"q": "why are secret versions destroyed rather than disabled when a person removes their key", "path": "docs/provider-keys.md", "heading": "5. Delete and audit", "line": 245}
+{"q": "two culprits among eight pull requests: how many trains until both are ejected and why halves go on a stack", "path": "docs/merge-trains.md", "heading": "4.2 The rules", "line": 224}
+{"q": "why were three claude-code agents evicted with the 5Gi emptyDir limit and what is SWARM_CACHE_ROOT", "path": "docs/worker-images.md", "heading": "Where an agent's caches go (CACHE-SCRATCH)", "line": 329}
+{"q": "workers exit at once and lease_timeout_seconds or dispatch_timeout_seconds may be too short: when is that a problem", "path": "docs/troubleshooting.md", "heading": "Workers exit immediately with `generation_fenced`", "line": 258}
+{"q": "an agent can curl 169.254.169.254 for a token: what is swarmTenantWorkerFirestore and what does it still let a tenant worker rewrite", "path": "docs/security.md", "heading": "Cloud metadata abuse", "line": 516}
+{"q": "why can the shared Cloudflare addresses 104.18.24.46 not simply be excepted from rule 4 of allow-egress.yaml", "path": "docs/runbooks/typesafe-egress.md", "heading": "What it does not do: the gap, stated plainly", "line": 54}
+{"q": "how do pods go back to the key file when typesafe_forwarder.enabled is set to false", "path": "docs/runbooks/typesafe-forwarder.md", "heading": "Roll back", "line": 108}
+{"q": "what is lost if previous_version is cleared before the attest-grants route has been run", "path": "docs/runbooks/workspace-grant-attestation.md", "heading": "Rotate the key", "line": 102}
+{"q": "which swarm-api variables, including GRANT_ATTESTATION_REQUIRED, come from var.workspace_grant_attestation", "path": "docs/runbooks/workspace-grant-attestation.md", "heading": "Where each piece lives", "line": 24}
+{"q": "does a third-party analytics request ever carry the header that skips the CAPTCHA and who never receives its value", "path": "docs/runbooks/qa-challenge-bypass.md", "heading": "What SwarmCloud does with it", "line": 110}
+{"q": "can the vendors' always-pass test keys be used on a production site", "path": "docs/runbooks/qa-challenge-bypass.md", "heading": "Choose one route per environment", "line": 23}
+{"q": "which two request headers carry the client id and client secret for a Service Auth rule", "path": "docs/runbooks/cf-access-service-token.md", "heading": "Why it exists", "line": 15}
+{"q": "how long does the previous credential keep working after Refresh in Cloudflare and what actually stops it opening the site", "path": "docs/runbooks/cf-access-service-token.md", "heading": "Rotate, change the hosts, or remove", "line": 190}
+{"q": "when a firing fails where does the next one start and how far back can it reach, 48 hours", "path": "docs/design/failure-review.md", "heading": "2. Window and skip rules", "line": 64}
+{"q": "what are the per_run_usd and per_day_usd tripwire values and what still bounds a runaway", "path": "docs/design/failure-review.md", "heading": "7. Budget", "line": 345}
+{"q": "what does one 24-hour task with 16 vCPU and 64 GiB come to at Autopilot list price", "path": "docs/design/recording-runner.md", "heading": "8. Cost", "line": 480}
+{"q": "which Terraform variable defaulting to empty limits the 24-hour daemon profile to named tenants", "path": "docs/design/recording-runner.md", "heading": "9.1 Which tenants, behind which switch", "line": 516}
+{"q": "what message does the agent get when the shim cannot connect for more than 10 s, and why never an empty list", "path": "docs/design/graph-service.md", "heading": "10. Failure modes: told plainly, never silently wrong", "line": 1028}
+{"q": "may a variant read GCS directly or use a signed URL, and what does an agent whose push was refused for a credential show", "path": "docs/design/diff-viewer.md", "heading": "4. Tenant isolation and redaction", "line": 257}
+{"q": "which rented Apple silicon option is hourly, API-creatable and cheapest, M4-M 32 GB", "path": "docs/design/outside-runners.md", "heading": "6. Fork 4: the provider for the rented Mac", "line": 462}
+{"q": "where does an Anthropic API key live today when the broker answers no_accounts_registered", "path": "docs/design/llm-providers.md", "heading": "1. Why, in one paragraph", "line": 28}

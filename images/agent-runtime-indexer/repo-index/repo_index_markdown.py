@@ -30,7 +30,7 @@ THE INPUT.
             > 0` (the design's shared rules, which this image does not install,
             so they are injected rather than restated here).
 
-THE OUTPUT: {"sections", "edges", "truncated", "dropped"}.
+THE OUTPUT: {"sections", "edges", "terms", "truncated", "dropped"}.
 
   A section row, the design's table: `id` (`<path>#<slug path>`), `path`,
   `heading` (outermost first, each part clipped to MAX_HEADING_CHARS), `level`
@@ -42,6 +42,11 @@ THE OUTPUT: {"sections", "edges", "truncated", "dropped"}.
   model-written summary is produced).
 
   An edge row: `kind`, `from`, `to`, `line`, `evidence`, `confidence`.
+
+  A terms row (added 2026-12-08): `id` (the section's) and `terms`, the
+  section's body terms best first (`_body_terms`; "Body terms" below
+  says how they are chosen). A section with no term has no row. They are
+  single tokens, never text, and the lookup never prints them.
 
     kind           from         to                     evidence (confidence)
     links_file     section id   tracked file or dir    link (1.0)
@@ -167,6 +172,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import math
 import posixpath
 import re
 from bisect import bisect_right
@@ -752,6 +758,203 @@ def _lead(doc: _Doc, first: int, last: int, withhold: Withhold | None) -> str:
     return lead
 
 
+# --- body terms -------------------------------------------------------------------
+#
+# A section's BODY TERMS (added after the document layer's third measurement,
+# 2026-12-08): a short list of the words and identifiers that set its own body
+# apart from every other section of the same build, so doc-search can rank a
+# section whose body explains a question above one whose heading merely repeats
+# its words. They are never printed (the lookup only orders rows by them) and
+# no body text is stored: only these single tokens.
+#
+#   * Tokens are lower-cased runs of letters, digits and `_`, kept whole across
+#     `.`, `/` and `-` (`kubectl_bin`, `scripts/lib/common.sh`,
+#     `swarm_redaction.rules`); a token with such a separator, or with `_` or
+#     a case change inside, is counted whole AND as its parts.
+#   * The section's OWN text only: the lines from just after its heading to the
+#     line before the next heading, so a sub-section's words are its own.
+#   * Prose and inline code count 1. Inside a fenced code block only the
+#     identifiers count (a token with `_`, `.`, `/`, `-` or a case change in
+#     it), at BODY_FENCE_WEIGHT: a fence's plain words are mostly a command's or
+#     a config's vocabulary (`run`, `set`, `echo`) and would outweigh the prose
+#     that explains it, while its identifiers are what an agent asks about.
+#   * BODY_STOPWORDS are never counted, nor a number of more than
+#     MAX_BODY_NUMBER_DIGITS digits, nor a token over MAX_BODY_TERM_CHARS.
+#   * NEVER A CREDENTIAL (`_secret_shaped`): a token holding a long hex or
+#     base64-like run, or one of the provider prefixes the shared redaction
+#     rules mask (`BODY_SECRET_PREFIXES`, mirrored from
+#     swarm_redaction.rules.RULES, which this image does not install; a test
+#     holds the two equal), is dropped, and so is every token after a
+#     credential keyword and `:` or `=` on its line (`_CREDENTIAL_ASSIGN`, the
+#     key/value rule's shape). When the writer passes `withhold`, a line it
+#     flags gives no token at all (`_body_bag`).
+#   * Ranked by TF-IDF over every section of the build: (1 + ln tf) times
+#     ln(N / df), N the sections and df the sections whose body holds the
+#     term; ties by the term, so two builds of one tree store the same list.
+#     A term no other section holds is kept like any other; a term in more than
+#     BODY_MAX_DF_SHARE of the sections is not distinctive and is dropped.
+#   * At most MAX_BODY_TERMS terms and MAX_BODY_TERM_BYTES bytes (each term and
+#     a separator) per section, best first.
+
+#: Terms kept per section, best first. Chosen on this repository's cost: the
+#: brief's ceiling is 20 % of the markdown layer's stored size (see
+#: docs/repo-index.md, "Body terms", for the measured numbers).
+MAX_BODY_TERMS = 16
+#: UTF-8 bytes of a section's terms, each counted with one separator byte.
+MAX_BODY_TERM_BYTES = 192
+#: A term longer than this is not stored (a path or a dotted name past it is
+#: still stored as its parts).
+MAX_BODY_TERM_CHARS = 48
+#: A number of more digits than this is an id or a value, not a term.
+MAX_BODY_NUMBER_DIGITS = 5
+#: The weight of an identifier inside a fenced code block (prose counts 1).
+BODY_FENCE_WEIGHT = 0.5
+#: A term in more than this share of the build's sections is dropped.
+BODY_MAX_DF_SHARE = 0.25
+#: The provider prefixes swarm_redaction.rules masks in one token, by rule
+#: name. Restated (the image does not install the rules); a test holds every
+#: single-token provider rule of `RULES` equal to this table and checks each
+#: shape both ways.
+BODY_SECRET_PREFIXES = (
+    ("openai_key", r"sk-"),
+    ("google_oauth_access_token", r"ya29\."),
+    ("jwt", r"eyj"),
+    ("google_api_key", r"aiza"),
+    ("github_token", r"gh[pousr]_"),
+    ("github_pat", r"github_pat_"),
+    ("slack_token", r"xox[abprs]-"),
+    ("aws_access_key_id", r"(?:akia|asia)"),
+)
+BODY_STOPWORDS = frozenset((
+    "a about above after again against all also am an and any are as at be because been "
+    "before being below between both but by can cannot could did do does doing done down "
+    "during each either else ever every few for from further had has have having he her here "
+    "hers him his how however i if in into is it its itself just let may me might more most "
+    "much must my no nor not now of off on once one only or other our ours out over own same "
+    "she should since so some still such than that the their theirs them then there these "
+    "they this those though through thus to too two under until up upon us very via was we "
+    "well were what when where whether which while who whom whose why will with within "
+    "without would yet you your e.g i.e etc see"
+).split())
+_BODY_TOKEN = re.compile(r"[A-Za-z0-9_]+(?:[./-][A-Za-z0-9_]+)*")
+_BODY_PART = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+_BODY_SEPARATOR = re.compile(r"[./_-]")
+_SECRET_PREFIX = re.compile("^(?:" + "|".join(p for _n, p in BODY_SECRET_PREFIXES) + ")")
+#: Opaque runs: 16 or more hex digits, or 20 or more base64 characters holding
+#: a digit and a letter (an identifier of words, `max_markdown_shard_bytes`,
+#: holds no digit run among letters this long and is kept).
+_HEX_RUN = re.compile(r"[0-9a-fA-F]{16,}")
+_BASE64_RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
+#: The key/value rule's shape: a credential word, then `:` or `=`.
+_CREDENTIAL_ASSIGN = re.compile(
+    r"(?i)(?:token|secret|password|passwd|credential|api[_-]?key|private[_-]?key|auth)s?"
+    r"[\"']?[ \t]*[:=]")
+
+
+def _secret_shaped(token: str) -> bool:
+    """Whether a token (as written, before lower-casing) may be a credential."""
+    if _SECRET_PREFIX.match(token.lower()) or _HEX_RUN.search(token):
+        return True
+    for run in _BASE64_RUN.findall(token):
+        if re.search(r"[0-9]", run) and re.search(r"[A-Za-z]", run):
+            return True
+    return False
+
+
+def _keep_term(term: str) -> bool:
+    if len(term) < 2 or len(term) > MAX_BODY_TERM_CHARS or term in BODY_STOPWORDS:
+        return False
+    if term.isdigit():
+        return len(term) <= MAX_BODY_NUMBER_DIGITS
+    return not term[0].isdigit() or any(c.isalpha() for c in term)
+
+
+def _token_terms(token: str, identifiers_only: bool) -> list[str]:
+    """A token's terms: itself lower-cased when it is kept, then its parts when
+    it is an identifier (a separator, `_` or a case change inside it)."""
+    parts = [p.lower() for piece in _BODY_SEPARATOR.split(token)
+             for p in _BODY_PART.findall(piece)]
+    compound = len(parts) > 1
+    if identifiers_only and not compound:
+        return []
+    whole = token.lower()
+    out = [whole] if _keep_term(whole) else []
+    if compound:
+        out.extend(p for p in parts if p != whole and _keep_term(p))
+    return out
+
+
+def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
+              ) -> dict[str, float]:
+    """{term: weighted count} of the section's own lines first..last (1-based).
+
+    With `withhold`, the body is checked once whole, and only a body it flags
+    line by line, so a flagged line gives no token and the rest still count.
+    """
+    bag: dict[str, float] = {}
+    texts: list[tuple[bool, str]] = []
+    for number in range(first, last + 1):
+        line = doc.lines[number - 1]
+        if line.kind not in ("text", "fence"):
+            continue
+        fenced = line.kind == "fence"
+        if fenced:
+            # A fence line keeps no text in the parse: its raw bytes are read.
+            raw = doc.data[doc.offsets[number - 1]:doc.offsets[number]]
+            text = raw.decode("utf-8", "replace")
+        else:
+            text = " ".join([line.prose, *line.codes])
+        if text.strip():
+            texts.append((fenced, text))
+    flagged = withhold is not None and bool(texts) and withhold(
+        "\n".join(text for _f, text in texts))
+    for fenced, text in texts:
+        if flagged and withhold is not None and withhold(text):
+            continue
+        assign = _CREDENTIAL_ASSIGN.search(text)
+        if assign is not None:
+            text = text[:assign.start()]
+        weight = BODY_FENCE_WEIGHT if fenced else 1.0
+        for token in _BODY_TOKEN.findall(text):
+            if _secret_shaped(token):
+                continue
+            for term in _token_terms(token, fenced):
+                bag[term] = bag.get(term, 0.0) + weight
+    return bag
+
+
+def _body_terms(bags: list[tuple[dict[str, Any], dict[str, float]]]
+                ) -> list[dict[str, Any]]:
+    """One `{id, terms}` row per section with a term, in the sections'
+    order: each section's best terms by TF-IDF over all of `bags`."""
+    count = len(bags)
+    df: dict[str, int] = {}
+    for _row, bag in bags:
+        for term in bag:
+            df[term] = df.get(term, 0) + 1
+    ceiling = max(1, int(count * BODY_MAX_DF_SHARE))
+    rows: list[dict[str, Any]] = []
+    for row, bag in bags:
+        ranked = sorted(((-(1.0 + math.log(tf)) * math.log(count / df[term]), term)
+                         for term, tf in bag.items() if df[term] <= ceiling),
+                        key=lambda pair: (round(pair[0], 9), pair[1]))
+        terms: list[str] = []
+        size = 0
+        for score, term in ranked:
+            if score >= 0.0:
+                break  # a term every section holds says nothing of this one
+            weight = len(term.encode("utf-8")) + 1
+            if size + weight > MAX_BODY_TERM_BYTES:
+                continue
+            terms.append(term)
+            size += weight
+            if len(terms) >= MAX_BODY_TERMS:
+                break
+        if terms:
+            rows.append({"id": row["id"], "terms": terms})
+    return rows
+
+
 def _is_changelog(path: str) -> bool:
     parts = path.lower().split("/")
     stem = posixpath.splitext(parts[-1])[0]
@@ -1169,6 +1372,7 @@ def extract(files: Mapping[str, bytes | None], *, symbols: Iterable[str] = (),
 
     # Pass 1: the sections of every doc, and the anchors and numbers they answer to.
     sections: list[dict[str, Any]] = []
+    bodies: dict[str, dict[str, float]] = {}
     parsed_ok: list[str] = []
     for path in docs:
         data = files.get(path) or b""
@@ -1177,7 +1381,13 @@ def extract(files: Mapping[str, bytes | None], *, symbols: Iterable[str] = (),
             truncated.add(f"markdown:file:{path}")
             continue
         try:
-            rows = _sections(_parse(path, data), withhold)
+            doc = _parse(path, data)
+            rows = _sections(doc, withhold)
+            for row in rows:
+                first, last = row["lines"]
+                # The heading's own line is not body (the preamble has none).
+                bodies[row["id"]] = _body_bag(doc, first + (1 if row["level"] else 0), last,
+                                              withhold)
         except _FILE_FAILURES:
             continue  # a file this pass cannot read gives no rows, never a failed index
         sections.extend(rows)
@@ -1232,7 +1442,9 @@ def extract(files: Mapping[str, bytes | None], *, symbols: Iterable[str] = (),
             row["counts"]["ambiguous"] = tally.ambiguous
             row["ambiguous"] = list(tally.names)
     sections.sort(key=lambda row: (row["path"], row["lines"][0]))
-    return {"sections": sections, "edges": edges, "truncated": sorted(truncated),
+    terms = _body_terms([(row, bodies.get(row["id"]) or {}) for row in sections])
+    return {"sections": sections, "edges": edges, "terms": terms,
+            "truncated": sorted(truncated),
             "dropped": {key: dropped[key] for key in sorted(dropped)}}
 
 

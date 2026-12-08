@@ -1549,13 +1549,24 @@ DOC_COVERAGE = 0.5
 #: those rows every remaining section follows in score order.
 DOC_FIRST_PER_DOCUMENT = 3
 DOC_DIVERSE_ROWS = 10
+#: The weight of the fifth field, the section's stored body terms (added
+#: 2026-12-08): below a heading's 1.0, so a heading that names the question
+#: still wins a tie, and above nothing, so a section whose body is about the
+#: question is found when no heading names it. Its `b` is BM25's usual 0.75.
+DOC_BODY_WEIGHT = 0.5
+DOC_BODY_B = 0.75
 
 
-def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
+def _doc_rank(sections: list[dict], words: str,
+              body: Mapping[str, list[str]] | None = None) -> list[tuple[float, dict]]:
     """(score, section) for every section any query term matches, in the order
     doc-search prints them. Every row is tokenized once (a document's path and
     title and a run of ancestor headings once for all the rows sharing them);
-    only a row holding a query term is scored."""
+    only a row holding a query term is scored. `body` is {section id: its
+    stored body terms}: with any, they are a fifth field (`DOC_BODY_WEIGHT`);
+    without, the four fields rank exactly as they did before body terms."""
+    weights = DOC_FIELD_WEIGHT + ((DOC_BODY_WEIGHT,) if body else ())
+    bs = DOC_FIELD_B + ((DOC_BODY_B,) if body else ())
     wanted = set(tokenize(words))
     titles: dict[str, tuple[int, str]] = {}
     for row in sections:
@@ -1566,7 +1577,7 @@ def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
                 titles[path] = (start, heading[0])
     documents: dict[str, list[str]] = {}
     ancestors: dict[tuple[str, ...], list[str]] = {}
-    lengths = [0, 0, 0, 0]
+    lengths = [0] * len(weights)
     found: list[tuple[dict, tuple[list[str], ...], set[str]]] = []
     frequency: dict[str, int] = {}
     for row in sections:
@@ -1581,13 +1592,17 @@ def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
         above = ancestors.get(parts[:-1])
         if above is None:
             above = ancestors[parts[:-1]] = tokenize(" ".join(parts[:-1]))
-        fields = (tokenize(parts[-1]) if parts else [], above,
-                  tokenize(str(row.get("lead") or "")), document)
+        fields: tuple[list[str], ...] = (tokenize(parts[-1]) if parts else [], above,
+                                         tokenize(str(row.get("lead") or "")), document)
+        if body:
+            # Each stored term once: an identifier and its parts are stored
+            # side by side and tokenize to the same words.
+            fields += (list(dict.fromkeys(tokenize(" ".join(body.get(str(row.get("id")))
+                                                               or [])))),)
         for i, field in enumerate(fields):
             lengths[i] += len(field)
         present = wanted.intersection(fields[0]).union(
-            wanted.intersection(fields[1]), wanted.intersection(fields[2]),
-            wanted.intersection(fields[3]))
+            *(wanted.intersection(field) for field in fields[1:]))
         if present:
             found.append((row, fields, present))
             for term in present:
@@ -1599,12 +1614,12 @@ def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
     total = sum(idf.values()) or 1.0
     scored: list[tuple[float, dict]] = []
     for row, fields, present in found:
-        norms = [1.0 - DOC_FIELD_B[i] + DOC_FIELD_B[i] * len(fields[i]) / average[i]
-                 for i in range(4)]
+        norms = [1.0 - bs[i] + bs[i] * len(fields[i]) / average[i]
+                 for i in range(len(weights))]
         score = 0.0
         for term in present:
-            weighted = sum(DOC_FIELD_WEIGHT[i] * fields[i].count(term) / norms[i]
-                           for i in range(4))
+            weighted = sum(weights[i] * fields[i].count(term) / norms[i]
+                           for i in range(len(weights)))
             score += idf[term] * weighted * (BM25_K1 + 1.0) / (weighted + BM25_K1)
         score *= (sum(idf[term] for term in present) / total) ** DOC_COVERAGE
         scored.append((round(score, 3), row))
@@ -1622,6 +1637,22 @@ def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
     return first + later
 
 
+def _body_terms(graph: Graph) -> dict[str, list[str]]:
+    """{section id: its stored body terms} from the staged snapshot, read
+    directly and never through the `index` tool, so no answer can print one;
+    `{}` from a served graph (the tool does not page them) or a snapshot
+    without the layer: doc-search then ranks exactly as before body terms. A
+    store fault is said, never an empty layer."""
+    snapshot = getattr(getattr(graph, "server", None), "snapshot", None)
+    if not isinstance(snapshot, Snapshot):
+        return {}
+    try:
+        return snapshot.body_terms()
+    except SnapshotError as exc:
+        raise Unavailable(f"the sections' body terms could not be read: {str(exc)[:200]}") \
+            from None
+
+
 def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: Emit,
                 note: Emit) -> int:
     words = " ".join(args.words)
@@ -1629,8 +1660,11 @@ def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: 
     if not wanted:
         raise Usage("doc-search takes words the index's tokenizer keeps (not only stopwords)")
     block, keys = _layer(graph, "sections")
-    sections, _ = _all_rows(graph, "sections", keys, SEARCH_FIELDS)
-    scored = _doc_rank(sections, words)
+    body = _body_terms(graph)
+    # A section's id joins it to its terms; without terms it is not asked for.
+    sections, _ = _all_rows(graph, "sections", keys,
+                            SEARCH_FIELDS + (("id",) if body else ()))
+    scored = _doc_rank(sections, words, body)
     rows = []
     for score, row in scored:
         first, last = _span(row)

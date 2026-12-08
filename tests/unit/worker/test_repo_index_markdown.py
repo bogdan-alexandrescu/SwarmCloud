@@ -892,7 +892,7 @@ def test_the_same_input_gives_identical_rows_in_identical_order(md):
         (s["path"], s["lines"][0]) for s in first["sections"])
     keys = [(e["to"], e["from"], e["line"], e["kind"], e["evidence"]) for e in first["edges"]]
     assert keys == sorted(keys)
-    assert set(first) == {"sections", "edges", "truncated", "dropped"}
+    assert set(first) == {"sections", "edges", "terms", "truncated", "dropped"}
     for edge in first["edges"]:
         assert set(edge) == {"kind", "from", "to", "line", "evidence", "confidence"}
 
@@ -933,3 +933,117 @@ def test_the_history_miner_resolves_through_the_shared_resolver(md):
     assert index.resolve("b/c.md", "docs/a.md", modules=False) == (
         "docs/b/c.md", "file", "relative")
     assert index.resolve("swarm_api.refusals", "x", modules=False) is None
+
+
+# --- body terms (added 2026-12-08, after the document layer's third measurement) ---
+
+#: Filler sections, so a term of one section is rare across the build.
+_FILLER = "".join(f"## Filler {n}\n\nOrdinary prose number {n} about nothing much.\n\n"
+                  for n in range(12))
+
+
+def _terms(result: dict[str, Any]) -> dict[str, list[str]]:
+    return {row["id"]: row["terms"] for row in result["terms"]}
+
+
+def test_body_terms_come_from_the_sections_own_body_and_keep_identifiers_whole(md):
+    doc = ("# Tools\n\n## Resolving kubectl\n\n"
+           "Every script calls `kubectl_bin` from scripts/lib/common.sh, and "
+           "swarm_redaction.rules masks the rest.\n\n"
+           "## Fenced\n\nPlainword.\n\n```bash\nrun echo apply_manifest\n```\n\n"
+           "### Child\n\nThe child talks about tapioca.\n\n" + _FILLER)
+    terms = _terms(_run(md, {"docs/tools.md": doc.encode()}))
+    parent = terms["docs/tools.md#tools/resolving-kubectl"]
+    for term in ("kubectl_bin", "kubectl", "bin", "scripts/lib/common.sh", "common",
+                 "swarm_redaction.rules", "redaction"):
+        assert term in parent, (term, parent)
+    # A fence's plain words do not count; only its identifiers do, whole and split.
+    fenced = terms["docs/tools.md#tools/fenced"]
+    assert {"apply_manifest", "apply", "manifest", "plainword"} <= set(fenced), fenced
+    assert "echo" not in fenced and "run" not in fenced
+    # A sub-section's words are its own, not its parent's.
+    assert "tapioca" not in parent
+    assert "tapioca" in terms["docs/tools.md#tools/fenced/child"]
+    # The heading's own words are not body.
+    assert "resolving" not in parent
+
+
+def test_body_terms_are_deterministic_ranked_and_capped(md):
+    words = " ".join(f"word{chr(97 + a)}{chr(97 + b)}" for a in range(26) for b in range(26))
+    doc = f"# Big\n\n## Many\n\n{words}\n\nwordaa wordaa wordab.\n\n" + _FILLER
+    files = {"docs/big.md": doc.encode(), "docs/other.md": (
+        "# Other\n\n## Shares\n\nwordab and wordac again.\n").encode()}
+    first, second = _run(md, files), _run(md, dict(reversed(list(files.items()))))
+    assert first["terms"] == second["terms"]
+    many = _terms(first)["docs/big.md#big/many"]
+    assert len(many) <= md.MAX_BODY_TERMS
+    assert sum(len(t.encode()) + 1 for t in many) <= md.MAX_BODY_TERM_BYTES
+    # Said twice here and nowhere else: first; twice here and once elsewhere:
+    # second; once here and once elsewhere: under every term only here. Ties
+    # go by the term.
+    assert many[:2] == ["wordaa", "wordab"], many
+    assert many[2:] == sorted(many[2:]) and "wordac" not in many
+    # Every row is one section's, in the sections' order.
+    ids = [row["id"] for row in first["sections"]]
+    assert [row["id"] for row in first["terms"]] == [i for i in ids if i in _terms(first)]
+
+
+def _secrets_now() -> dict[str, str]:
+    """Credential-shaped values built at runtime, never one literal."""
+    import secrets as random_secrets
+    hexes = random_secrets.token_hex(20)
+    return {
+        "hex": hexes,
+        "base64": random_secrets.token_urlsafe(24) + "Q9",
+        "github": "gh" + "p_" + random_secrets.token_hex(12),
+        "aws": "AK" + "IA" + random_secrets.token_hex(8).upper(),
+        "google": "AI" + "za" + random_secrets.token_hex(12),
+        "assigned": "hunter" + random_secrets.token_hex(2),
+    }
+
+
+@pytest.mark.parametrize("withhold", ["none", "never"])
+def test_a_credential_shaped_token_in_a_body_is_never_stored(md, withhold):
+    shaped = _secrets_now()
+    doc = ("# Keys\n\n## Rotation\n\n"
+           f"The old value {shaped['hex']} and {shaped['base64']} went.\n"
+           f"A pasted `{shaped['github']}` and {shaped['aws']} and {shaped['google']}.\n"
+           f"password = {shaped['assigned']} is wrong.\n\n"
+           f"```\nexport API_TOKEN={shaped['hex']}\n```\n\nRotation happens weekly.\n\n"
+           + _FILLER)
+    result = md.extract({"docs/keys.md": doc.encode()},
+                        withhold=None if withhold == "none" else _never)
+    stored = [t for row in result["terms"] for t in row["terms"]]
+    assert "rotation" in stored or "weekly" in stored, stored
+    for name, value in shaped.items():
+        pieces = {value[i:i + 6].lower() for i in range(len(value) - 5)}
+        assert not [t for t in stored if any(p in t for p in pieces)], (name, stored)
+
+
+def test_a_line_the_credential_check_flags_gives_no_term(md):
+    doc = "# Notes\n\n## Odd\n\nplainword here.\nflaggedword here.\n\n" + _FILLER
+    result = md.extract({"docs/notes.md": doc.encode()},
+                        withhold=lambda text: "flaggedword" in text)
+    terms = _terms(result)["docs/notes.md#notes/odd"]
+    assert "plainword" in terms and "flaggedword" not in terms
+
+
+def test_the_secret_prefixes_mirror_the_shared_redaction_rules(md):
+    """Every single-token provider rule of swarm_redaction.rules.RULES is in
+    BODY_SECRET_PREFIXES and no other: the rules the extractor's image does not
+    install, held equal here. Each shape is flagged by both."""
+    rules = pytest.importorskip("swarm_redaction.rules")
+    line_rules = {"private_key_block", "http_authorization", "http_authorization_scheme",
+                  "key_value_assignment"}
+    names = {rule.name for rule in rules.RULES} - line_rules
+    assert names == {name for name, _prefix in md.BODY_SECRET_PREFIXES}
+    import secrets as random_secrets
+    tail = random_secrets.token_hex(12)
+    samples = {"openai_key": "sk-" + "proj-" + tail, "google_oauth_access_token": "ya29." + tail,
+               "jwt": "ey" + "J" + tail + tail, "google_api_key": "AI" + "za" + tail,
+               "github_token": "gh" + "p_" + tail, "github_pat": "github" + "_pat_" + tail,
+               "slack_token": "xo" + "xb-" + tail, "aws_access_key_id": "AK" + "IA" + tail.upper()}
+    assert set(samples) == names
+    for name, sample in samples.items():
+        assert rules.redact(f"value {sample}").count > 0, name
+        assert md._secret_shaped(sample), name
