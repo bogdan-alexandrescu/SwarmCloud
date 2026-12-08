@@ -49,9 +49,12 @@ THE OUTPUT: {"sections", "edges", "truncated", "dropped"}.
     names_file     section id   tracked file or dir    code-path (0.95 file, 0.8 dir),
                                                        code-relative (0.85),
                                                        bare-path (0.8),
+                                                       code-path-suffix (0.75),
                                                        code-basename (0.5)
     names_symbol   section id   symbol id              code-symbol-id (0.95),
                                                        code-qualname (0.75),
+                                                       code-path-symbol (0.75),
+                                                       code-qualname-tail (0.6),
                                                        code-name (0.5)
     names_doc      source file  Markdown file          code-text (0.9)
     names_section  source file  section id             code-text-section (0.8)
@@ -131,6 +134,19 @@ DETAILS THE DESIGN LEAVES OPEN, decided the stricter way:
     the symbol's qualname, or it prefixed by a dotted module name of its `.py`
     file (`util.helper`, `pkg.util.helper`). An ambiguous match is counted on
     every occurrence and listed once.
+  * Where those find nothing, three later rungs, each with its own evidence
+    kind so the exact kinds keep their precision: inline code with a `/` that
+    is a proper suffix of exactly one tracked file, at a `/` boundary and two
+    segments or more (`livegate/qatarget.py`), is `code-path-suffix`; a dotted
+    name that no qualified name equals but exactly one symbol's qualname ends
+    with, at a dot boundary (`Inner.run` of `Outer.Inner.run`), is
+    `code-qualname-tail`; `path::name` whose path is a tracked file, a path
+    relative to the doc, a unique basename or a unique suffix, and whose name is
+    no symbol id there but is the qualname, or the end of the qualname, of
+    exactly one symbol of that file, is `code-path-symbol` (the exact path
+    keeps its `code-path` file edge; a suffix path adds a `code-path-suffix`
+    one). More than one match makes no edge and is counted as ambiguous. Prose
+    is not widened: a bare path is still exact or nothing.
   * A bare path in prose must contain `/` and be exactly a tracked file or
     directory; URLs, code spans and link syntax are removed first.
   * Code that names a doc: a tracked text file that is not Markdown (no NUL
@@ -197,6 +213,14 @@ CONFIDENCE = {
     "code-relative": 0.85, "bare-path": 0.8, "code-basename": 0.5,
     "code-symbol-id": 0.95, "code-qualname": 0.75, "code-name": 0.5,
     "code-text": 0.9, "code-text-section": 0.8,
+    # Shapes added after the first recall measurement. Each is unmeasured, so
+    # each starts under the context pack's 0.8 and is reachable only through the
+    # lookup, labelled heuristic, until the edge-precision sample clears it:
+    # a unique path suffix is more specific than a unique basename (0.5) and
+    # less than a path relative to the doc (0.85); `path::name` reached through
+    # one is as sure as a unique qualified name (0.75); a qualified-name tail
+    # drops the leading parts that made code-qualname unique, so it sits under it.
+    "code-path-suffix": 0.75, "code-path-symbol": 0.75, "code-qualname-tail": 0.6,
 }
 
 _DOTTED = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$")
@@ -287,6 +311,32 @@ class PathIndex:
                 parts = path[:-3].split("/")
                 for start in range(len(parts) - 2, -1, -1):
                     self.modules.setdefault(".".join(parts[start:]), []).append(path)
+        # Built on the first `suffix` call: only the document layer asks.
+        self._suffixes: dict[str, list[str]] | None = None
+
+    def suffix(self, token: str) -> list[str]:
+        """The tracked files `token` is a proper path suffix of, at a `/` boundary.
+
+        At least two segments (`livegate/qatarget.py`), none of them `.`, `..`
+        or empty, so a suffix never climbs out of the tree or names a directory.
+        Not a rung of `resolve`, whose answers the rules layer shares unchanged:
+        the document layer asks it only when `resolve` found nothing.
+        """
+        token = _LINE_SUFFIX.sub("", token.strip().strip("'\"()[]{}<>,;").rstrip(".:"))
+        if token.startswith("./"):
+            token = token[2:]
+        parts = token.split("/")
+        if len(parts) < 2 or len(token) > MAX_TOKEN_CHARS \
+                or any(part in ("", ".", "..") for part in parts):
+            return []
+        if self._suffixes is None:
+            table: dict[str, list[str]] = {}
+            for path in self.files:
+                segments = path.split("/")
+                for start in range(1, len(segments) - 1):
+                    table.setdefault("/".join(segments[start:]), []).append(path)
+            self._suffixes = table
+        return self._suffixes.get(token) or []
 
     def resolve(self, token: str, near: str, *, modules: bool = True,
                 generic: frozenset[str] = frozenset()) -> tuple[str, str, str] | None:
@@ -806,12 +856,23 @@ class _Symbols:
         self.ids: set[str] = set()
         self.qualified: dict[str, set[str]] = {}
         self.names: dict[str, set[str]] = {}
+        #: A strict tail of a qualname, two parts or more (`Inner.run` of
+        #: `Outer.Inner.run`): what `qualified` has no key for.
+        self.tails: dict[str, set[str]] = {}
+        #: path -> [(qualname, symbol id)], for `path::name` in that file.
+        self.by_path: dict[str, list[tuple[str, str]]] = {}
         for symbol in ids:
             path, sep, qual = str(symbol).partition("#")
             if not sep or not path or not qual:
                 continue
             self.ids.add(symbol)
             qual = re.sub(r"@\d+$", "", qual)
+            self.by_path.setdefault(path, []).append((qual, symbol))
+            # Only a qualname of identifiers: a test named by a sentence
+            # (`f (6:...) as a.b.c`) has dots that are no member access.
+            quals = qual.split(".") if _DOTTED.match(qual) else []
+            for start in range(1, len(quals) - 1):
+                self.tails.setdefault(".".join(quals[start:]), set()).add(symbol)
             keys = [qual] if "." in qual else []
             if path.endswith(".py"):
                 parts = path[:-3].split("/")
@@ -822,6 +883,12 @@ class _Symbols:
             for key in keys:
                 self.qualified.setdefault(key, set()).add(symbol)
             self.names.setdefault(qual.rsplit(".", 1)[-1], set()).add(symbol)
+
+    def in_file(self, path: str, name: str) -> set[str]:
+        """The symbols of `path` whose qualname is `name` or ends with `.name`."""
+        tail = "." + name
+        return {symbol for qual, symbol in self.by_path.get(path, ())
+                if qual == name or qual.endswith(tail)}
 
 
 # --- edges ------------------------------------------------------------------------
@@ -903,8 +970,18 @@ class _Extractor:
                 self.add("names_symbol", section, f"{path}#{qual}", line, "code-symbol-id")
             elif path in self.index.file_set:
                 self.add("names_file", section, path, line, "code-path")
+                self.member(section, line, path, qual, code, tally)
+            else:
+                self.qualified_path(doc, section, line, path, qual, code, tally)
             return
         found = self.index.resolve(code, doc, modules=False, generic=DOC_GENERIC_BASENAMES)
+        if found is None and "/" in code:
+            hits = self.index.suffix(code)
+            if len(hits) == 1:
+                self.add("names_file", section, hits[0], line, "code-path-suffix")
+            elif len(hits) > 1:
+                tally.ambiguity(code)
+            return
         if found is not None:
             path, target, how = found
             if how == "basename":
@@ -920,6 +997,9 @@ class _Extractor:
         if _DOTTED.match(name):
             hits = self.symbols.qualified.get(name) or set()
             evidence = "code-qualname"
+            if not hits:
+                hits = self.symbols.tails.get(name) or set()
+                evidence = "code-qualname-tail"
         elif _IDENT.match(name) and len(name) >= MIN_NAME_CHARS:
             hits = self.symbols.names.get(name) or set()
             evidence = "code-name"
@@ -929,6 +1009,42 @@ class _Extractor:
             self.add("names_symbol", section, next(iter(hits)), line, evidence)
         elif len(hits) > 1:
             tally.ambiguity(name)
+
+    def member(self, section: str, line: int, path: str, name: str, code: str,
+               tally: _Tally) -> None:
+        """`path::name` that is no symbol id: the one symbol of `path` it names."""
+        if not name:
+            return
+        hits = self.symbols.in_file(path, name)
+        if len(hits) == 1:
+            self.add("names_symbol", section, next(iter(hits)), line, "code-path-symbol")
+        elif len(hits) > 1:
+            tally.ambiguity(code)
+
+    def qualified_path(self, doc: str, section: str, line: int, path: str, name: str,
+                       code: str, tally: _Tally) -> None:
+        """`path::name` whose path is not a tracked path as written.
+
+        The path resolves as inline code would (relative to the doc, a unique
+        basename) or as a unique suffix; only the suffix adds a file edge, so
+        no existing kind reaches further than it did.
+        """
+        found = self.index.resolve(path, doc, modules=False, generic=DOC_GENERIC_BASENAMES)
+        if found is not None:
+            target, kind, how = found
+            if kind != "file" or (how == "basename"
+                                  and len(posixpath.basename(target)) < MIN_NAME_CHARS):
+                return
+            self.member(section, line, target, name, code, tally)
+            return
+        if "/" not in path:
+            return
+        hits = self.index.suffix(path)
+        if len(hits) > 1:
+            tally.ambiguity(code)
+        elif hits:
+            self.add("names_file", section, hits[0], line, "code-path-suffix")
+            self.member(section, line, hits[0], name, code, tally)
 
     def prose(self, doc: str, section: str, line: int, text: str,
               definitions: dict[str, str], tally: _Tally) -> None:
