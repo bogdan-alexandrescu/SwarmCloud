@@ -6,8 +6,8 @@
 It carries out METHOD.md as written, with no judgement during the run and no
 language model anywhere:
 
-  1. a detached worktree of the gold commit README.md names, in a scratch
-     directory outside the repository;
+  1. a standalone clone of the gold commit README.md names, holding its whole
+     ancestry, in a scratch directory outside the repository (see `clone`);
   2. the REAL indexer on it (repo_index_extract.py, then repo_graph_shards.py
      write, which runs the markdown extractor and the overview renderer);
   3. the written snapshot staged and read through the REAL worker reader by
@@ -108,15 +108,36 @@ def ensure_commit(sha: str) -> None:
         must(["git", "-C", str(REPO), "fetch", "--depth=1", "origin", sha])
 
 
-def add_worktree(tree: Path, sha: str) -> None:
-    run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(tree)])
-    run(["git", "-C", str(REPO), "worktree", "prune"])
-    must(["git", "-C", str(REPO), "worktree", "add", "--detach", str(tree), sha])
+def _is_shallow(repo: Path) -> bool:
+    done = must(["git", "-C", str(repo), "rev-parse", "--is-shallow-repository"])
+    return done.stdout.strip() == "true"
 
 
-def remove_worktree(tree: Path) -> None:
-    run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(tree)])
-    run(["git", "-C", str(REPO), "worktree", "prune"])
+def clone(tree: Path, sha: str) -> dict:
+    """A standalone clone of `sha` with its WHOLE ancestry, checked out detached.
+
+    The writer's history and rules layers (repo_index_history: `git log` over
+    the 90 days before the indexed commit) feed the overview and the context
+    shards. Indexed from a worktree of the running clone, they depended on how
+    deep that clone's history happened to be (a `--depth=1` clone gives one
+    commit, a full one gives the window), so the overview rows and the graph's
+    bytes changed from one clone to another. A commit's ancestry is fixed by
+    its sha, so a clone holding all of it makes the build a function of the
+    gold commit alone. Objects come from the running clone when it is complete
+    (not shallow) and holds the commit, else from its `origin`.
+    """
+    local = (not _is_shallow(REPO)
+             and run(["git", "-C", str(REPO), "cat-file", "-e", f"{sha}^{{commit}}"]).returncode == 0)
+    source = str(REPO) if local else must(["git", "-C", str(REPO), "remote", "get-url", "origin"]).stdout.strip()
+    must(["git", "init", "-q", str(tree)])
+    must(["git", "-C", str(tree), "fetch", "-q", "--no-tags", source, sha])
+    must(["git", "-C", str(tree), "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", sha])
+    if _is_shallow(tree):
+        raise SystemExit("run.py: the clone of the gold commit is shallow; its history layers would vary")
+    commits = int(must(["git", "-C", str(tree), "rev-list", "--count", sha]).stdout.strip())
+    # The source is recorded as a kind, never as a URL or a path.
+    return {"shallow": False, "ancestor_commits": commits,
+            "objects_from": "the running clone" if local else "its origin remote"}
 
 
 _MARKDOWN_ALONE = """
@@ -577,13 +598,14 @@ def main(argv: list[str] | None = None) -> int:
     if scratch == REPO or REPO in scratch.parents:
         raise SystemExit("run.py: the scratch directory must be outside the repository")
     tree = scratch / "tree"
+    # score.py reads the gold commit's files from this repository (`git show`).
     ensure_commit(sha)
-    remove_worktree(tree)
     shutil.rmtree(scratch, ignore_errors=True)
     scratch.mkdir(parents=True)
-    add_worktree(tree, sha)
     try:
+        history = clone(tree, sha)
         built = build(args.python, scratch, tree, sha)
+        built["clone"] = history
         launcher = Path(must([args.python, "-c", _LAUNCHER, str(scratch / "agent"),
                               str(scratch / "snapshot"), str(tree)]).stdout.strip())
         questions = [json.loads(line) for line in QUESTIONS.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -638,7 +660,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"overview: {ov['map_tokens']} tokens (bar {OVERVIEW_TOKENS}); "
               f"{len(ov['names'])} page names, {len(ov['names_not_paths'])} not a path")
     finally:
-        remove_worktree(tree)
         if not args.keep:
             shutil.rmtree(scratch, ignore_errors=True)
     return 0

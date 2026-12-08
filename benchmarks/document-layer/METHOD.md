@@ -208,3 +208,19 @@ Committed: `run.py`, `answers-layer.jsonl`, `answers-baseline.jsonl`,
 (every command run per question and what it printed), `edge-sample.tsv`, `RESULTS.md`. Scratch (the tree, graph,
 store, snapshot, launcher) stays under the scratch directory and is removed
 unless `--keep` is given.
+
+## Amendment, 2026-12-08: the tree (after review; nothing above changed)
+
+Step 1 of section 1 as written above indexed a `git worktree` of the running
+clone. The writer's history and rules layers (`repo_index_history.py`, a
+`git log` over the 90 days before the indexed commit) read that clone's
+history, and a worktree shares it, so the overview rows and the graph's bytes
+depended on how deep the running clone happened to be: a review re-run in
+another clone got 2,701 stored overview rows where the first run got 2,513.
+From this amendment on, `run.py` (`clone`) indexes a standalone clone of the
+gold commit in `<scratch>/tree` that holds the commit's **whole ancestry**
+(fetched from the running clone when that is complete, else from its `origin`;
+it stops if the result is shallow), so the build depends on the gold commit
+alone. The running clone still gets `git fetch --depth=1 origin <sha>` when it
+lacks the commit, because `score.py` reads the gold files from it. No question,
+gold pointer, bar, lookup argument or scoring rule changed.

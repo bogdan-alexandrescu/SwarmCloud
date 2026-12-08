@@ -1,9 +1,14 @@
 {
+  "clone": {
+    "ancestor_commits": 205,
+    "objects_from": "its origin remote",
+    "shallow": false
+  },
   "commit": "9b2d6f9d18f362830bc6cb330908dcf541237b2e",
-  "extract_seconds": 46.7,
+  "extract_seconds": 45.3,
   "graph_bytes": {
-    "raw": 265213820,
-    "stored": 21820353
+    "raw": 268081974,
+    "stored": 22122692
   },
   "line_checks": {
     "says-01": {
@@ -70,18 +75,18 @@
   "lookup_seconds": {
     "doc-search": {
       "calls": 28,
-      "max": 39.5,
-      "median": 36.09
+      "max": 48.33,
+      "median": 46.69
     },
     "docs-for": {
       "calls": 21,
-      "max": 29.96,
-      "median": 15.44
+      "max": 42.58,
+      "median": 22.67
     },
     "section": {
       "calls": 20,
-      "max": 12.78,
-      "median": 11.36
+      "max": 15.42,
+      "median": 14.95
     }
   },
   "lsp": "off (--no-lsp)",
@@ -95,18 +100,18 @@
       "stability": null,
       "truncated": []
     },
-    "seconds": 7.61
+    "seconds": 7.43
   },
   "markdown_block": {
     "available": true,
     "counts": {
       "doc_edges": 28649,
       "doc_out": 19095,
-      "overview": 2513,
+      "overview": 2701,
       "sections": 4512
     },
     "dropped": {
-      "markdown:overview:budget": 39,
+      "markdown:overview:budget": 59,
       "markdown:shard:doc_edges/apps/swarm-api/swarm_api": 168,
       "markdown:shard:doc_out/docs": 4915,
       "markdown:shard:doc_out/docs/design": 4807,
@@ -140,8 +145,8 @@
     },
     "overview": {
       "blobs": 49,
-      "raw_bytes": 289194,
-      "stored_bytes": 76865
+      "raw_bytes": 306079,
+      "stored_bytes": 78822
     },
     "sections": {
       "blobs": 37,
@@ -150,8 +155,8 @@
     },
     "total": {
       "blobs": 481,
-      "raw_bytes": 16420114,
-      "stored_bytes": 1996056
+      "raw_bytes": 16436999,
+      "stored_bytes": 1998013
     }
   },
   "overview": {
@@ -273,7 +278,7 @@
     "sections": 4512,
     "sections_omitted": 0
   },
-  "write_seconds": 40.4,
+  "write_seconds": 37.4,
   "writer_report_markdown": {
     "available": true,
     "reason": null

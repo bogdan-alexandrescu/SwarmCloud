@@ -11,6 +11,24 @@ fixed it before the first run. The question set, gold answers, bars and
 * Run on 2026-12-07 with one command:
   `python3 benchmarks/document-layer/run.py`. It was run three times with the
   same method; the answers files were byte-identical each time.
+* Re-run on 2026-12-08, twice, after a review found that the build figures
+  did not reproduce (see "Build of the markdown layer" below). Every answer,
+  score, diagnosis and edge-sample file came out byte-identical to the
+  2026-12-07 run; only the build figures and the timings changed.
+* **The method was committed before the harness and the results.** On this
+  branch, `10fd9a2dd5203872ca170a34c8ccfabd228c05bc` ("fix the method before
+  the first run", parent `96ba24d` on `main`) adds `METHOD.md` alone;
+  `eaaa1774dba63f620acd0e7afc1c02909b7f1558` adds `run.py` alone; and
+  `9648d5cba638644ce8bd5b532a33727af41db16e` adds every result file. A
+  `--depth=1` clone shows only the last of these; `git fetch --unshallow`
+  shows all three. All three carry the same commit time, so the order is
+  their parentage, not their clocks. `METHOD.md`, `questions.jsonl` and
+  `score.py` are identical between `10fd9a2d` and `9648d5c`
+  (`git diff --stat 10fd9a2d 9648d5c -- <those three>` prints nothing).
+  `9648d5c` added 115 lines to `run.py`: the `diagnose` step, the map-name
+  check in `measure_overview` and the call that writes `diagnosis.json`; no
+  line that answers or scores a question. After that, `METHOD.md` changed
+  only by the appended, dated amendment on the tree (2026-12-08).
 * No language model answered or judged any question, in either arm.
 
 **Outcome: three of the four bars the scorer applies are missed, and the
@@ -55,12 +73,14 @@ token bar together with the three misses above, never on its own.
 
 | measure | value |
 |---|---|
-| extractor (`repo_index_extract.py --no-lsp`), whole tree | 46.7 s |
-| writer (`repo_graph_shards.py write`: shards, context layers, markdown layer, overview) | 40.4 s |
-| markdown layer alone (one `mine_markdown` call on the same tree and graph) | 7.6 s |
-| markdown layer stored (gzip), in 481 blobs | 1,996,056 bytes (1.9 MiB) |
-| markdown layer raw | 16,420,114 bytes (15.7 MiB): `doc_edges` 7.9 MB, `doc_out` 5.0 MB, `sections` 3.3 MB, `overview` 0.3 MB |
-| whole graph, for scale | 265,213,820 raw bytes, 21,820,353 stored |
+| extractor (`repo_index_extract.py --no-lsp`), whole tree | 45.3 s |
+| writer (`repo_graph_shards.py write`: shards, context layers, markdown layer, overview) | 37.4 s |
+| markdown layer alone (one `mine_markdown` call on the same tree and graph) | 7.4 s |
+| markdown layer stored (gzip), in 481 blobs | 1,998,013 bytes (1.9 MiB) |
+| markdown layer raw | 16,436,999 bytes (15.7 MiB): `doc_edges` 7.9 MB, `doc_out` 5.0 MB, `sections` 3.3 MB, `overview` 0.3 MB |
+| whole graph, for scale | 268,081,974 raw bytes, 22,122,692 stored |
+| overview rows stored | 2,701 (`markdown:overview:budget` dropped 59) |
+| history the tree was indexed with | the gold commit's whole ancestry, 205 commits, not shallow |
 | sections extracted / stored | 5,958 / **4,512** (1,446 cut by the writer) |
 | edges extracted / stored in `doc_edges` | 28,817 / 28,649 (168 cut) |
 | edges stored in `doc_out` | 19,095 (9,722 cut) |
@@ -74,6 +94,24 @@ Stored edges by evidence kind: `code-path` 8,149, `code-name` 6,140,
 
 All figures are from [`build.json`](build.json). Times are wall clock in this
 container, one run each.
+
+**Why these differ from the 2026-12-07 figures.** The first run reported a
+whole graph of 265,213,820 raw / 21,820,353 stored bytes, 2,513 overview rows,
+39 rows dropped by the overview budget, 289,194 raw overview bytes and a
+16,420,114-byte markdown layer. A review re-run in another clone got the
+figures above. The cause: the writer's history and rules layers
+(`repo_index_history.py`, a `git log` over the 90 days before the indexed
+commit) feed the overview and the context shards, and `run.py` indexed a
+`git worktree` of the running clone, which shares that clone's history. A
+`--depth=1` clone (what `run.py` fetches when the gold commit is missing)
+gives one commit; a deeper clone gives the window. So the build depended on
+the clone, not on the gold commit. `run.py` now indexes a standalone clone of
+the gold commit holding its whole ancestry and stops if that clone is shallow
+([METHOD.md](METHOD.md), amendment of 2026-12-08). The section, edge and
+`doc_out` rows, the answers and the map as printed (1,764 tokens; 1,497 in
+its rows) did not change: the dropped overview rows were all past the map's
+budget. Two runs on 2026-12-08 from fresh clones printed the same build
+figures, and they equal the review's re-run.
 
 ## The misses, and their likely causes in the product
 
@@ -187,7 +225,7 @@ found it.
 ### The overview
 
 * **Size.** The map's own rows are 5,988 bytes, 1,497 tokens: the renderer
-  keeps its budget (`markdown:overview:budget` dropped 39 rows to do so). As
+  keeps its budget (`markdown:overview:budget` dropped 59 rows to do so). As
   `swarm-lookup overview` prints it, the map does not fit one 4 KiB answer
   (`DOC_CAP`, `lookup.py`). The command prints it in two pages, and each page
   repeats the snapshot header and the repository-text frame. Together that is
@@ -219,12 +257,14 @@ found it.
 
 Median wall time of one `swarm-lookup` call on this snapshot was:
 
-* `doc-search`: 36.1 s (28 calls, max 39.5 s);
-* `docs-for`: 15.4 s (21 calls);
-* `section`: 11.4 s (20 calls).
+* `doc-search`: 46.7 s (28 calls, max 48.3 s);
+* `docs-for`: 22.7 s (21 calls);
+* `section`: 15.0 s (20 calls).
 
-That is with four lookups at a time; a single `doc-search` alone took 27-31 s.
-A profile of one `doc-search` showed:
+That is with four lookups at a time, in the 2026-12-08 run whose files are
+committed (the 2026-12-07 run measured 36.1, 15.4 and 11.4 s; wall times vary
+from run to run). On 2026-12-07 a single `doc-search` alone took 27-31 s, and
+a profile of one `doc-search` showed:
 
 * it asks the graph server for 978 pages of 4 KiB (`_all_rows` over every
   `sections` shard);
@@ -279,13 +319,14 @@ are still wrong for the question asked.
 ## Reproducing
 
 ```bash
-python3 benchmarks/document-layer/run.py            # about 10 minutes here
+python3 benchmarks/document-layer/run.py            # over 10 minutes here
 python3 benchmarks/document-layer/score.py score \
   --answers benchmarks/document-layer/answers-layer.jsonl \
   --baseline benchmarks/document-layer/answers-baseline.jsonl
 ```
 
-`run.py` fetches the gold commit if the clone lacks it (`git fetch --depth=1`).
-It indexes a temporary `git worktree` under `$TMPDIR/doc-layer-bench` and
-removes both the worktree and that directory at the end (`--keep` keeps the
-directory).
+`run.py` fetches the gold commit into the running clone if it lacks it
+(`git fetch --depth=1`), for `score.py`. It indexes a standalone clone of the
+gold commit with its whole ancestry under `$TMPDIR/doc-layer-bench/tree`
+(objects from the running clone when that is complete, else from its
+`origin`) and removes that directory at the end (`--keep` keeps it).
