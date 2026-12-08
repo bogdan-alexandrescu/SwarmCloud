@@ -618,10 +618,21 @@ under a sixth manifest key, `markdown_terms_shards`, with a `markdown_terms`
 block beside it. They are single tokens, never text. They come from
 `repo_index_markdown._body_terms`, which uses the section's own lines,
 lower-cased words and identifiers, and identifiers whole and split. In a fence
-only identifiers count, at half weight. Stop words and anything
-credential-shaped are dropped (the shared redaction rules' provider prefixes,
-mirrored and held equal by a test, plus long hex and base64-like runs and
-values after a credential keyword). They are ranked by TF-IDF over the
+only identifiers count, at half weight. Stop words are dropped, and so are
+these credential shapes: a token, or a whitespace-delimited word as written
+(`+`, `/` and `=` kept, so a base64 value is not cut into short pieces), that
+holds 16 or more hex digits, 20 or more base64 characters with a letter and a
+digit, `+` or `=`, or one of the shared redaction rules' provider prefixes (mirrored and
+held equal by a test); every line of a PEM block, `-----BEGIN` to `-----END`,
+fenced or not; and the rest of a line after a credential keyword and `:` or
+`=`, an Authorization header or a `Bearer` scheme. The shared rules' line
+check, which drops every token of a line it flags, runs only where
+`swarm_redaction` is installed; the indexer image does not install it, so in
+production these shape checks are the whole filter. A lead is stored empty
+without that check, because a sentence can hold a shape no token check sees;
+a term is one token that passed every check above, so terms are still stored.
+A secret under those lengths, or a run of only letters, `/`, `_` and `-`,
+with no known prefix and after no keyword, is not recognised. They are ranked by TF-IDF over the
 build's sections, with ties broken by the term. The cap is 16 terms and 192
 bytes per section. The key is not `markdown_shards` because an older image's
 checker refuses an unknown layer there. Under its own key, an older reader
@@ -1424,24 +1435,34 @@ which search ran: "no heading or lead" without terms, and "no heading, lead
 or stored body term" with them.
 
 On the development set (now 64 questions, 26 of them added for this change:
-sections whose body, not their heading, answers the question, none a target
-the benchmark's results name), on a real index of this repository built with
-the real indexer, first-three hits are:
+sections whose body, not their heading, answers the question), on a real index
+of this repository built with the real indexer (the tree without
+`benchmarks/document-layer`), first-three hits are:
 
 | ranking | the first 38 | the 26 added | all 64 |
 |---|---|---|---|
-| origin/main | 15 | 9 | 24 |
-| with body terms | 19 | 19 | 38 |
+| origin/main (61bc233) | 15 | 9 | 24 |
+| with body terms | 19 | 20 | 39 |
+
+A review found that one of the 26 added rows targeted a benchmark gold
+section (docs/design/failure-review.md, heading line 64). It was replaced by a
+question on docs/design/graph-answer-cache.md, heading line 483, and the old
+target joined `BENCHMARK_TARGETS`, so no development row may use it again. The
+replacement was chosen without reading the benchmark, so as with the earlier
+ten, the stored list guards only against the targets the reviews named; it does
+not show that no other added row is a benchmark target. The numbers above were
+measured again after the replacement and after the extractor's credential
+checks were tightened (2026-12-08); before, the table read 19, 19 and 38.
 
 The per-document limit and the coverage scaling were judged again on the 64,
-one constant at a time. Three sections per document scores 38, and so do 2,
-4 and 10, so the limit stays at 3. A document's fourth section follows the
-first ten rows in score order, on later rows. A coverage exponent of 0.5
-scores 38, 1.0 also scores 38, and 0.25 and 0 score 36. It stays at 0.5,
-which keeps long questions from favouring rows that match only filler words.
-A body weight of 0.5 scores 38, 0.75 and 1.0 also score 38, and 0.3 scores
-35. It stays at 0.5, the lowest of the best, below the heading. Medians of
-three runs on that index, before and after: `doc-search` 2.06 s and 2.49 s
+one constant at a time, on that index. Three sections per document scores 39,
+and so do 2, 4 and 10, so the limit stays at 3. A document's fourth section
+follows the first ten rows in score order, on later rows. A coverage exponent
+of 0.5 scores 39, 1.0 also scores 39, 0.25 scores 37 and 0 scores 38. It stays
+at 0.5, which keeps long questions from favouring rows that match only
+filler words. A body weight of 0.5 scores 39, 0.75 and 1.0 also score 39, and
+0.3 scores 36. It stays at 0.5, the lowest of the best, below the heading.
+Medians of three runs on the index before the replacement, before and after: `doc-search` 2.06 s and 2.49 s
 (1.21 times), `docs-for` 1.76 s and 1.70 s, and `section` 1.33 s and 1.32 s.
 
 The constants were judged on a development set of 38 questions over this

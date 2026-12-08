@@ -990,11 +990,18 @@ def test_body_terms_are_deterministic_ranked_and_capped(md):
 
 def _secrets_now() -> dict[str, str]:
     """Credential-shaped values built at runtime, never one literal."""
+    import base64
     import secrets as random_secrets
     hexes = random_secrets.token_hex(20)
+    standard = base64.b64encode(random_secrets.token_bytes(30)).decode()
+    pem = base64.b64encode(random_secrets.token_bytes(144)).decode()
     return {
         "hex": hexes,
         "base64": random_secrets.token_urlsafe(24) + "Q9",
+        # Standard base64 with `+`, `/` and `=` inside, each piece under 20.
+        "standard": standard[:12] + "+" + standard[12:24] + "/" + standard[24:36] + "=" + "==",
+        "pem1": pem[:64], "pem2": pem[64:128], "pem3": pem[128:],
+        "bearer": "tk" + random_secrets.token_hex(4),
         "github": "gh" + "p_" + random_secrets.token_hex(12),
         "aws": "AK" + "IA" + random_secrets.token_hex(8).upper(),
         "google": "AI" + "za" + random_secrets.token_hex(12),
@@ -1005,19 +1012,26 @@ def _secrets_now() -> dict[str, str]:
 @pytest.mark.parametrize("withhold", ["none", "never"])
 def test_a_credential_shaped_token_in_a_body_is_never_stored(md, withhold):
     shaped = _secrets_now()
+    marker = "PRIVATE " + "KEY-----"
+    begin, end = "-----BEGIN " + marker, "-----END " + marker
     doc = ("# Keys\n\n## Rotation\n\n"
            f"The old value {shaped['hex']} and {shaped['base64']} went.\n"
            f"A pasted `{shaped['github']}` and {shaped['aws']} and {shaped['google']}.\n"
-           f"password = {shaped['assigned']} is wrong.\n\n"
-           f"```\nexport API_TOKEN={shaped['hex']}\n```\n\nRotation happens weekly.\n\n"
+           f"password = {shaped['assigned']} is wrong.\n"
+           f"A standard value {shaped['standard']} went too.\n"
+           f"Authorization: Bearer {shaped['bearer']}\n\n"
+           f"```\nexport API_TOKEN={shaped['hex']}\n```\n\n"
+           f"{begin}\n{shaped['pem1']}\n{shaped['pem2']}\n{shaped['pem3']}\n{end}\n\n"
+           f"```\n{begin}\n{shaped['pem2']}\n{shaped['pem1']}\n{end}\n```\n\n"
+           "Rotation happens weekly.\n\n"
            + _FILLER)
     result = md.extract({"docs/keys.md": doc.encode()},
                         withhold=None if withhold == "none" else _never)
     stored = [t for row in result["terms"] for t in row["terms"]]
-    assert "rotation" in stored or "weekly" in stored, stored
     for name, value in shaped.items():
         pieces = {value[i:i + 6].lower() for i in range(len(value) - 5)}
-        assert not [t for t in stored if any(p in t for p in pieces)], (name, stored)
+        assert not [t for t in stored if any(p in t for p in pieces)], name
+    assert "rotation" in stored or "weekly" in stored, stored
 
 
 def test_a_line_the_credential_check_flags_gives_no_term(md):

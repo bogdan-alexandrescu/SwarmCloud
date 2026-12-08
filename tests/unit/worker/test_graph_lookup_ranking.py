@@ -16,7 +16,9 @@ ranking was judged on (a question an engineer would ask, the section judged to
 answer it). Its first version shared nine target sections with the benchmark's
 questions, and a later review named a tenth (docs/notifications.md:32); those
 rows were replaced, and `BENCHMARK_TARGETS` below keeps the ten (path, heading
-line) pairs so that none comes back. The list is stored here, never read from
+line) pairs so that none comes back. The body-terms review (2026-12-08) named
+an eleventh among the rows added for body terms (docs/design/failure-review.md:64);
+it was replaced too and is kept with them. The list is stored here, never read from
 the benchmark, and holds only the targets the overlap reviews named: it guards
 against those, not against every benchmark target, so it does not show that no
 other overlap remains. The
@@ -57,6 +59,7 @@ BENCHMARK_TARGETS = frozenset({
     ("docs/runbooks/quota-throttled-tenant.md", 37),
     ("docs/runbooks/quota-throttled-tenant.md", 139),
     ("docs/notifications.md", 32),
+    ("docs/design/failure-review.md", 64),
 })
 
 SHOP = "src/shop/cart.py"

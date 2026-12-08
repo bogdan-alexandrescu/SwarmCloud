@@ -785,10 +785,21 @@ def _lead(doc: _Doc, first: int, last: int, withhold: Withhold | None) -> str:
 #     base64-like run, or one of the provider prefixes the shared redaction
 #     rules mask (`BODY_SECRET_PREFIXES`, mirrored from
 #     swarm_redaction.rules.RULES, which this image does not install; a test
-#     holds the two equal), is dropped, and so is every token after a
-#     credential keyword and `:` or `=` on its line (`_CREDENTIAL_ASSIGN`, the
-#     key/value rule's shape). When the writer passes `withhold`, a line it
-#     flags gives no token at all (`_body_bag`).
+#     holds the two equal), is dropped. The same check runs first on every
+#     whitespace-delimited word as written, `+`, `/` and `=` kept, and drops
+#     the whole word, so a standard base64 value is not cut into pieces under
+#     the run lengths. Every line of a PEM block (`-----BEGIN` to `-----END`,
+#     fenced or not) gives no token, and neither does any text after a
+#     credential keyword and `:` or `=`, an Authorization header or a
+#     `Bearer` scheme on its line (`_CREDENTIAL_ASSIGN`). When the writer passes
+#     `withhold` (only where swarm_redaction is installed: the indexer image
+#     does not install it, so in production these token checks are the whole
+#     filter), a line it flags gives no token at all (`_body_bag`). Unlike a
+#     lead, which is stored empty without `withhold` because a sentence can
+#     hold a shape no token check sees, terms are single tokens, each passed
+#     through these checks; a secret shorter than the runs (under 16 hex
+#     digits, or under 20 base64 characters, or a run of only letters, `/`,
+#     `_` and `-`) and without a known prefix or keyword is not recognised.
 #   * Ranked by TF-IDF over every section of the build: (1 + ln tf) times
 #     ln(N / df), N the sections and df the sections whose body holds the
 #     term; ties by the term, so two builds of one tree store the same list.
@@ -842,14 +853,21 @@ _BODY_PART = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 _BODY_SEPARATOR = re.compile(r"[./_-]")
 _SECRET_PREFIX = re.compile("^(?:" + "|".join(p for _n, p in BODY_SECRET_PREFIXES) + ")")
 #: Opaque runs: 16 or more hex digits, or 20 or more base64 characters holding
-#: a digit and a letter (an identifier of words, `max_markdown_shard_bytes`,
-#: holds no digit run among letters this long and is kept).
+#: a letter and a digit, `+` or `=` (an identifier of words,
+#: `max_markdown_shard_bytes`, holds none of those among letters this long and
+#: is kept).
 _HEX_RUN = re.compile(r"[0-9a-fA-F]{16,}")
 _BASE64_RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
-#: The key/value rule's shape: a credential word, then `:` or `=`.
+#: The key/value rule's shape: a credential word, then `:` or `=`; and an
+#: Authorization header or a Bearer scheme, whose value follows it.
 _CREDENTIAL_ASSIGN = re.compile(
-    r"(?i)(?:token|secret|password|passwd|credential|api[_-]?key|private[_-]?key|auth)s?"
-    r"[\"']?[ \t]*[:=]")
+    r"(?i)(?:(?:token|secret|password|passwd|credential|api[_-]?key|private[_-]?key|auth"
+    r"|authorization)s?[\"']?[ \t]*[:=]|\bbearer[ \t]+)")
+#: A PEM block's armour lines: every line from BEGIN to END is skipped.
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*-----")
+_PEM_END = re.compile(r"-----END [A-Z0-9 ]*-----")
+#: What surrounds a word in markdown and is not part of it.
+_WORD_TRIM = "`*_~\"'()[]{}<>,;:.!?|"
 
 
 #: A line the shared rules may flag for more than one token's shape: a
@@ -862,7 +880,9 @@ def _secret_shaped(token: str) -> bool:
     if _SECRET_PREFIX.match(token.lower()) or _HEX_RUN.search(token):
         return True
     for run in _BASE64_RUN.findall(token):
-        if re.search(r"[0-9]", run) and re.search(r"[A-Za-z]", run):
+        # A `+` or `=` inside the run (a word as written keeps them) is base64's
+        # own alphabet, so a value with no digit in it is caught too.
+        if re.search(r"[A-Za-z]", run) and re.search(r"[0-9+=]", run):
             return True
     return False
 
@@ -900,19 +920,26 @@ def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
     are checked together once, and only when it flags them, line by line, so
     a flagged line gives no token and the rest still count. A line without
     those is left to the token checks (`_secret_shaped`), which mirror the
-    rules' single-token shapes.
+    rules' single-token shapes, applied to each whitespace-delimited word whole
+    and then to each token. A PEM block's lines give no token at all.
     """
     bag: dict[str, float] = {}
     texts: list[tuple[bool, str]] = []
+    in_pem = False
     for number in range(first, last + 1):
         line = doc.lines[number - 1]
+        raw = doc.data[doc.offsets[number - 1]:doc.offsets[number]].decode("utf-8", "replace")
+        # A PEM block, fenced or not, gives no token: its body is base64 lines
+        # that a token split at `+`, `/` or `=` would cut under every length check.
+        if in_pem or _PEM_BEGIN.search(raw):
+            in_pem = not _PEM_END.search(raw)
+            continue
         if line.kind not in ("text", "fence"):
             continue
         fenced = line.kind == "fence"
         if fenced:
             # A fence line keeps no text in the parse: its raw bytes are read.
-            raw = doc.data[doc.offsets[number - 1]:doc.offsets[number]]
-            text = raw.decode("utf-8", "replace")
+            text = raw
         else:
             text = " ".join([line.prose, *line.codes])
         if text.strip():
@@ -926,6 +953,10 @@ def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
         assign = _CREDENTIAL_ASSIGN.search(text)
         if assign is not None:
             text = text[:assign.start()]
+        # A whitespace-delimited word that is credential-shaped as written
+        # (`+`, `/` and `=` kept) is dropped whole before it is split into tokens.
+        text = " ".join(word for word in text.split()
+                        if not _secret_shaped(word.strip(_WORD_TRIM)))
         weight = BODY_FENCE_WEIGHT if fenced else 1.0
         for token in _BODY_TOKEN.findall(text):
             for term in _token_terms(token, fenced):

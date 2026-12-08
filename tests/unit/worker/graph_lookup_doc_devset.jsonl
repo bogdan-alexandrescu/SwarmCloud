@@ -54,7 +54,7 @@
 {"q": "can the vendors' always-pass test keys be used on a production site", "path": "docs/runbooks/qa-challenge-bypass.md", "heading": "Choose one route per environment", "line": 23}
 {"q": "which two request headers carry the client id and client secret for a Service Auth rule", "path": "docs/runbooks/cf-access-service-token.md", "heading": "Why it exists", "line": 15}
 {"q": "how long does the previous credential keep working after Refresh in Cloudflare and what actually stops it opening the site", "path": "docs/runbooks/cf-access-service-token.md", "heading": "Rotate, change the hosts, or remove", "line": 190}
-{"q": "when a firing fails where does the next one start and how far back can it reach, 48 hours", "path": "docs/design/failure-review.md", "heading": "2. Window and skip rules", "line": 64}
+{"q": "why are the previous digest's cached answers moved to the least recently used end rather than removed when a ticket names a newer one", "path": "docs/design/graph-answer-cache.md", "heading": "(c) Demote, never delete, superseded digests", "line": 483}
 {"q": "what are the per_run_usd and per_day_usd tripwire values and what still bounds a runaway", "path": "docs/design/failure-review.md", "heading": "7. Budget", "line": 345}
 {"q": "what does one 24-hour task with 16 vCPU and 64 GiB come to at Autopilot list price", "path": "docs/design/recording-runner.md", "heading": "8. Cost", "line": 480}
 {"q": "which Terraform variable defaulting to empty limits the 24-hour daemon profile to named tenants", "path": "docs/design/recording-runner.md", "heading": "9.1 Which tenants, behind which switch", "line": 516}

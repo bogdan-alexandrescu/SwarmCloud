@@ -274,10 +274,21 @@ or a dotted or path-like name, is kept whole and also split into its parts.
 Prose counts 1. Inside a fenced block only identifiers count, at half weight,
 because a fence's ordinary words are a command's or a config's vocabulary.
 Stop words, numbers of more than five digits and tokens over 48 characters are
-never counted. Neither is anything credential-shaped: a long hex or base64-like
-run, a provider prefix the shared redaction rules mask, a token after a
-credential keyword and `:` or `=`, or any token on a line the writer's
-redaction flags. Terms are ranked by TF-IDF over every section of the same
+never counted. These credential shapes are dropped: a token or a
+whitespace-delimited word (with its `+`, `/` and `=`) holding a run of 16 or
+more hex digits or of 20 or more base64 characters with a letter and a digit,
+`+` or `=`, or starting with a provider prefix the shared redaction rules mask;
+every line of a PEM block, from `-----BEGIN` to `-----END`, fenced or not; and
+the rest of a line after a credential keyword and `:` or `=`, an
+Authorization header or a `Bearer` scheme. The shared rules' own line check
+drops every token of a line they flag, but it runs only where
+`swarm_redaction` is installed, and the indexer image does not install it, so
+in production the checks above are the whole filter. Terms are exempt from the
+rule that stores a lead empty without that check: a lead is a sentence, which
+can hold a shape no single-token check sees, while a term is one token that
+has passed every check above. What they do not catch is a secret under those
+lengths, or a run of letters, `/`, `_` and `-` alone, that carries no known prefix and
+follows no keyword. Terms are ranked by TF-IDF over every section of the same
 build. A term in more than a quarter of the sections is dropped, and ties are
 broken by the term itself, so two builds of one tree store the same list. A
 section keeps at most 16 terms and 192 bytes. They only order `doc-search`'s
