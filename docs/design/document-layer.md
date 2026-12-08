@@ -288,9 +288,12 @@ is turned on.
 | section names file | inline code that is exactly a tracked path, or a path in `path::qualname` or `path:N` form | `code-path` | 0.95 for a file, 0.8 for a directory |
 | section names file | inline code that is a path relative to the doc | `code-relative` | 0.85 |
 | section names file | a bare path with at least one `/` in prose that exists at the commit | `bare-path` | 0.8 |
+| section names file | inline code with a `/` that is a proper suffix of exactly one tracked file, at a `/` boundary and two segments or more | `code-path-suffix` | 0.75 |
 | section names file | inline code that is only a basename. Kept only when that basename is unique in the tree, at least 6 characters long and not in the generic-basename list `scripts/changed-guards.sh` keeps. | `code-basename` | 0.5 |
 | section names symbol | inline code `path::qualname` that is exactly an indexed symbol id (`path#qualname`) | `code-symbol-id` | 0.95 |
 | section names symbol | inline code `Name.member` or `module.name` whose qualified name matches exactly one indexed symbol | `code-qualname` | 0.75 |
+| section names symbol | inline code `path::name` whose path is a tracked file, a path relative to the doc, a unique basename or a unique suffix, and whose name is no symbol id there but is the qualname, or the end of the qualname, of exactly one symbol of that file | `code-path-symbol` | 0.75 |
+| section names symbol | inline code that is a dotted name no qualified name equals, but exactly one symbol's qualname ends with, at a dot boundary | `code-qualname-tail` | 0.6 |
 | section names symbol | inline code that is a bare identifier, at least 6 characters long, matching exactly one indexed symbol name | `code-name` | 0.5 |
 | file names doc | a source file line that names a tracked Markdown path | `code-text` | 0.9 |
 | file names section | the same, followed by a heading number (the form this repository's Python uses about 2,065 times) or a `#anchor` that resolves | `code-text-section` | 0.8 |
