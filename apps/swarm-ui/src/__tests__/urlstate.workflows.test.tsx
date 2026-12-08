@@ -1,3 +1,4 @@
+/* eslint-disable testing-library/no-node-access -- the grid's chips, the list's rows, the Changes matrix and the inspector dock are read by their classes, as workflow.page.split.test.tsx and changes.matrix.test.tsx do */
 /**
  * WORK › WORKFLOWS KEEPS WHAT THE READER IS LOOKING AT IN THE URL (issue 523,
  * epic 529). An opened item -- the Table at a stage from its tally, a picked
@@ -9,7 +10,8 @@
  * Mounted as the existing workflow.*.test.tsx files mount it: with a `view`
  * and a recording `onView(view, opts)`, App's router left out.
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Result } from '../fetch'
@@ -82,7 +84,7 @@ const PATCH = 'swarm-work.patch'
 function section(path: string, at: number): string {
   return [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, `@@ -${at},1 +${at},1 @@`, '-a', '+b'].join('\n') + '\n'
 }
-const fileRow = (path: string) => ({ path, old_path: null, status: 'M', insertions: 1, deletions: 1, binary: false })
+const fileRow = (path: string) => ({ path, old_path: null, status: 'M' as const, insertions: 1, deletions: 1, binary: false })
 const IMPL_GIT: GitSummary = { base: 'abc', patch: PATCH, files: [fileRow('src/one.ts'), fileRow('src/two.ts')] }
 const FIX_GIT: GitSummary = { base: 'def', patch: PATCH, files: [fileRow('src/one.ts')] }
 const PATCHES: Record<string, string> = { t_impl: section('src/one.ts', 1) + section('src/two.ts', 3), t_fix: section('src/one.ts', 5) }
@@ -123,19 +125,23 @@ function fixture(nextPageToken: string | null = null): WorkflowBoard {
   return { workflows: [build, chg], taskById: tasks, statesDetail: null, nextPageToken }
 }
 
+let clock: { mockRestore: () => void } | null = null
+
 beforeEach(() => {
-  vi.spyOn(Date, 'now').mockReturnValue(T0)
+  clock = vi.spyOn(Date, 'now').mockReturnValue(T0)
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   api.loadWorkflowBoard.mockResolvedValue({ status: 'ok', data: fixture(), fetchedAt: T0 } satisfies Result<WorkflowBoard>)
   api.loadWorkflow.mockImplementation(ownFromBoard(api.loadWorkflowBoard))
   api.loadWorkflowUsage.mockResolvedValue({ status: 'empty', fetchedAt: T0 } satisfies Result<WorkflowUsage>)
   api.loadAttempts.mockResolvedValue({ status: 'ok', data: { attempts: [attempt(1)] }, fetchedAt: T0 })
-  api.loadArtifactContent.mockImplementation(async (id: string) => ({ status: 'ok', data: served(id, PATCHES[id] ?? ''), fetchedAt: T0 }))
-  api.loadTask.mockImplementation(async (id: string) => {
+  api.loadArtifactContent.mockImplementation((id: string) => Promise.resolve({ status: 'ok', data: served(id, PATCHES[id] ?? ''), fetchedAt: T0 }))
+  api.loadTask.mockImplementation((id: string) => {
     const t = fixture().taskById?.get(id)
-    return t === undefined
-      ? { status: 'error', error: { kind: 'not_found', httpStatus: 404, code: null, message: 'no such task' } }
-      : { status: 'ok', data: t, fetchedAt: T0 }
+    return Promise.resolve(
+      t === undefined
+        ? { status: 'error', error: { kind: 'not_found', httpStatus: 404, code: null, message: 'no such task' } }
+        : { status: 'ok', data: t, fetchedAt: T0 },
+    )
   })
   api.loadTaskEventsPage.mockResolvedValue({ status: 'empty', fetchedAt: T0 })
   api.loadOlderWorkflows.mockReset()
@@ -147,8 +153,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  cleanup()
-  vi.restoreAllMocks()
+  // The screen is unmounted by the runner's own cleanup; only the clock is put back here.
+  clock?.mockRestore()
 })
 
 type Call = [string, { push?: boolean } | undefined]
@@ -163,6 +169,20 @@ async function pageOf(view: string, onView = vi.fn()) {
   render(<WorkflowsScreen view={view} onView={onView} />)
   await waitFor(() => expect(document.querySelector('.wi[data-screen="workflow"] .wi-main')).toBeTruthy())
   return onView
+}
+
+/** A router that keeps the view it is given, as App's does, and records every write. */
+function Routed({ initial, onView }: Readonly<{ initial: string; onView: (view: string, opts?: { push?: boolean }) => void }>) {
+  const [view, setView] = useState(initial)
+  return (
+    <WorkflowsScreen
+      view={view}
+      onView={(v, opts) => {
+        onView(v, opts)
+        setView(v)
+      }}
+    />
+  )
 }
 
 async function listOf(view: string, onView = vi.fn()) {
@@ -189,18 +209,18 @@ describe('row 1: a stage tally opens the Table at that stage as a pushed entry',
 
 describe('row 2: the picked step is ?pick=<step_id>, pushed', () => {
   it('a grid pick writes pick= with push, and closing removes it with push', async () => {
-    const onView = await pageOf('wf=wf_build')
+    const onView = vi.fn()
+    render(<Routed initial="wf=wf_build" onView={onView} />)
     await waitFor(() => expect(chip('build-login')).toBeTruthy())
     fireEvent.click(chip('build-login')!)
     const c = lastCall(onView)
     expect(pushed(c)).toBe(true)
     expect(params(c).get('pick')).toBe('build-login')
     expect(params(c).get('wf')).toBe('wf_build')
-    cleanup()
-    const again = await pageOf('wf=wf_build&pick=build-login')
+    // The view the router now holds opens the inspector on it.
     await waitFor(() => expect(dock()!.getAttribute('aria-label')).toBe('Step build-login'))
     fireEvent.click(within(dock()!).getByRole('button', { name: 'Close the inspector' }))
-    const closed = lastCall(again)
+    const closed = lastCall(onView)
     expect(pushed(closed)).toBe(true)
     expect(params(closed).get('pick')).toBeNull()
   })
@@ -255,7 +275,8 @@ describe('row 3: the row picked on the list is ?open=<wf_id>, pushed', () => {
 
 describe('row 4: on Changes, opening a file pushes and a step chip replaces', () => {
   it('pushes a file change and replaces a chip press', async () => {
-    const onView = await pageOf('wf=wf_chg&tab=changes')
+    const onView = vi.fn()
+    render(<Routed initial="wf=wf_chg&tab=changes" onView={onView} />)
     await waitFor(() => expect(document.querySelector('button.chg-mx-file')).toBeTruthy())
     const files = [...document.querySelectorAll<HTMLButtonElement>('button.chg-mx-file')]
     const two = files.find((b) => b.textContent?.includes('two.ts'))!
@@ -269,6 +290,7 @@ describe('row 4: on Changes, opening a file pushes and a step chip replaces', ()
     const s = lastCall(onView)
     expect(pushed(s)).toBe(false)
     expect(params(s).get('step')).toBe('fix')
+    expect(params(s).get('file')).toBe('src/two.ts')
   })
 })
 
@@ -308,13 +330,13 @@ describe('row 12: ?older=<n> is the number of older pages read, replaced', () =>
 
   it('a view with older=2 reads two older pages in turn, and Load 100 older writes older=3 with replace', async () => {
     api.loadWorkflowBoard.mockResolvedValue({ status: 'ok', data: fixture(cursor(1)), fetchedAt: T0 } satisfies Result<WorkflowBoard>)
-    api.loadOlderWorkflows.mockImplementation(async (token: string) => {
+    api.loadOlderWorkflows.mockImplementation((token: string) => {
       const n = Number(token.split('-')[1])
-      return { status: 'ok', data: { workflows: [older(`wf_older_${n}`, 90_000 + n * 1000)], next_page_token: cursor(n + 1) }, fetchedAt: T0 } satisfies Result<WorkflowPage>
+      return Promise.resolve({ status: 'ok', data: { workflows: [older(`wf_older_${n}`, 90_000 + n * 1000)], next_page_token: cursor(n + 1) }, fetchedAt: T0 } satisfies Result<WorkflowPage>)
     })
     const onView = await listOf('older=2')
     await waitFor(() => expect(document.querySelectorAll('.wfg-table tbody tr')).toHaveLength(4))
-    expect(api.loadOlderWorkflows.mock.calls.map((c) => c[0])).toEqual([cursor(1), cursor(2)])
+    expect(api.loadOlderWorkflows.mock.calls.map((c) => String(c[0]))).toEqual([cursor(1), cursor(2)])
     fireEvent.click(screen.getByRole('button', { name: 'Load 100 older' }))
     const c = lastCall(onView)
     expect(pushed(c)).toBe(false)

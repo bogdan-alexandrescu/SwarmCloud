@@ -31,7 +31,7 @@ import {
 import { workflowNeedItems } from './work/listNeeds'
 import { type NeedKind } from './work/NeedsYou'
 import { linkPath } from './paths'
-import { readParam } from './routeParams'
+import { readParam, refusedPairs } from './routeParams'
 
 /** The three buckets every workflow is in exactly one of: what polls, and what runs to now. */
 export type WorkflowBucket = 'running' | 'finished' | 'failed'
@@ -136,6 +136,24 @@ export function parseWorkflowQuery(view: string | null | undefined): WorkflowQue
     stage,
     stepState: stage === null || stepState === null || stepState === '' ? null : stepState,
   }
+}
+
+/**
+ * THE PAIRS `parseWorkflowQuery` READ AS THEIR DEFAULT (issue 523): a `tab`,
+ * `state` or `sort` the list and the page will not take, in the order the
+ * address wrote them, for the one 'Ignored x=y' notice. `state=finished` is
+ * Done's old name and is taken. Pure, over the shared `refusedPairs`.
+ */
+export function workflowQueryRefused(view: string | null | undefined): Array<[string, string]> {
+  return refusedPairs(
+    view,
+    {
+      tab: (v) => (WORKFLOW_TABS as readonly string[]).includes(v),
+      state: (v) => v === 'finished' || (BUCKET_FILTERS as readonly string[]).includes(v),
+      sort: (v) => (WORKFLOW_SORTS as readonly string[]).includes(v),
+    },
+    'work/workflows',
+  )
 }
 
 /**
