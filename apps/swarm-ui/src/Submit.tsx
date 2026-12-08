@@ -30,6 +30,8 @@ import { ContractRefusalPanel, contractRefusal, type ContractRefusal } from './C
 import { apiHeaders, chosenTenant, classifyFailure, dropRefusedTenant, isPaused, writeRefused, type ApiError, type Result } from './fetch'
 import { HelpCard } from './HelpCard'
 import { clearTaskPrefill, peekTaskPrefill } from './submitPrefill'
+import { LinkNotice, useRouteParam } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 import { ModelClassSelect, RoomFact, RunnerPicker, UnreadRoom, sentModelClass, useProviderKeys } from './RunnerPicker'
 import { useInView } from './useInView'
 import { AUTO, BROWSER_TOOL_KEY, BrowserToolPicker, declaredBrowserTools, jevAllowed, profileEgress, useJevJudgment, useTypesafeKey, withBrowserTool } from './BrowserToolPicker'
@@ -1119,6 +1121,9 @@ export function repositorySlug(url: string): string {
   return m?.[1] ?? sent
 }
 
+/** A link's `?profile=` the catalogue does not serve: one notice, and no runner chosen. */
+const PROFILE_NOT_FOUND: LinkNoticeData = { kind: 'not-found', thing: 'Runner profile' }
+
 function Form({ capacity }: { capacity: Capacity }) {
   // A tenant switch made with this form open keeps it, and its button then
   // names the tenant it will submit as (intake-tenants.html 2A).
@@ -1134,9 +1139,19 @@ function Form({ capacity }: { capacity: Capacity }) {
   // tokens page's "Run a test task"; submitPrefill.ts). It is a pick the
   // person made there, of a runner this catalogue serves; the button still
   // waits for their press here.
+  //
+  // THE RUNNER AND THE REPOSITORY ARE THE ROUTE'S (issue 523):
+  // `/submit/task?profile=<name>&repo=<url>` keeps them across a reload and in
+  // a copied link. A profile is only ever a name (invariant 10), and one the
+  // catalogue does not serve chooses nothing and says so once. The prompt
+  // never rides in the address: it is taken from the module (submitPrefill.ts).
+  const [routeProfile, setRouteProfile] = useRouteParam<string>('profile', { fallback: '' })
+  const [routeRepo, setRouteRepo] = useRouteParam<string>('repo', { fallback: '' })
   const [handed] = useState(() => peekTaskPrefill())
   useEffect(() => clearTaskPrefill(), [])
-  const handedProfile = handed !== null && capacity.runner_profiles[handed.profile] !== undefined ? handed.profile : ''
+  const asked = routeProfile !== '' ? routeProfile : handed?.profile ?? ''
+  const profileUnknown = routeProfile !== '' && capacity.runner_profiles[routeProfile] === undefined
+  const handedProfile = asked !== '' && capacity.runner_profiles[asked] !== undefined ? asked : ''
   const [chosen, setChosen] = useState(handedProfile)
   const [fields, setFields] = useState<InputField[]>(() =>
     handed === null || handed.prompt === ''
@@ -1148,7 +1163,7 @@ function Form({ capacity }: { capacity: Capacity }) {
   const [dispatch, setDispatch] = useState<DispatchDraft>({
     strategy: DEFAULT_STRATEGY,
     carrier: DEFAULT_CARRIER,
-    repositoryUrl: handed?.repositoryUrl ?? '',
+    repositoryUrl: routeRepo !== '' ? routeRepo : handed?.repositoryUrl ?? '',
   })
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' })
   // A SUBMIT WAS ATTEMPTED (visual QA run 6, QA-103), by Enter or the button,
@@ -1274,6 +1289,9 @@ function Form({ capacity }: { capacity: Capacity }) {
     const card = runnerCard(formRef.current, name)
     pickedAt.current = card === null ? null : { name, top: card.getBoundingClientRect().top }
     setChosen(name)
+    // A link's profile the reader changed: the address follows the pick
+    // (replace), so a reload does not bring the handed one back.
+    if (routeProfile !== '') setRouteProfile(name)
     setBrowserTool(AUTO)
     setQaOn(false)
     setModelClass(null)
@@ -1379,6 +1397,9 @@ function Form({ capacity }: { capacity: Capacity }) {
   // away from its own card until then.
   const another = () => {
     setChosen('')
+    // A blank form: the link's runner and repository leave the address too.
+    setRouteProfile(null)
+    setRouteRepo(null)
     setBrowserTool(AUTO)
     setQaOn(false)
     setModelClass(null)
@@ -1581,6 +1602,7 @@ function Form({ capacity }: { capacity: Capacity }) {
               image, command, resource spec or backend -- and a `<select>` hid
               the very thing that makes that safe. `RunnerPicker` is the one
               control both Submit forms draw. */}
+          {profileUnknown && <LinkNotice notice={PROFILE_NOT_FOUND} />}
           <RunnerPicker group="runner-profile" label="runner" profiles={catalogue} chosen={chosen}
             keys={keys} onPick={pick} invalid={runnerMissing}
             describedBy={runnerMissing && bad.runner_profile ? refusedSayId('runner_profile') : undefined} />

@@ -13,7 +13,7 @@
 // Stubbed fetch; no network, no credentials.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { serve } from './repofixture'
 
 const WAIT = { timeout: 6000 }
@@ -86,15 +86,31 @@ async function mountRun(view: string, go = vi.fn(), onView = vi.fn()) {
       <QaRunGroupScreen groupId={GROUP} go={go} />
     </RouteParamsProvider>,
   )
-  await waitFor(() => expect(document.querySelectorAll('.qa-leg').length).toBe(2), WAIT)
+  await waitFor(() => expect(legs()).toHaveLength(2), WAIT)
   return { go, onView }
 }
 
-const shownLeg = () => Array.from(document.querySelectorAll<HTMLElement>('.qa-leg')).filter((l) => !l.classList.contains('is-off')).map((l) => l.dataset.environment)
-const switchButton = (env: string) => screen.getByRole('group', { name: 'Environment' }).querySelector<HTMLButtonElement>(`button:nth-child(${env === 'staging' ? 1 : 2})`)!
+// One column per leg; on a desktop every column is drawn, and `is-off` marks
+// the ones a phone hides behind the switch (qarungroup.css), so hidden ones count.
+const legs = () => screen.queryAllByRole('region', { name: / leg$/, hidden: true })
+const shownLeg = () => legs().filter((l) => !l.classList.contains('is-off')).map((l) => l.getAttribute('aria-label')?.replace(/ leg$/, ''))
+// The switch is drawn on a phone only, so it is found among hidden elements too.
+// (A hidden element's accessible name is empty, so it is found by its text.)
+const switchButton = (env: string) => screen.getByText(env, { selector: '[aria-label="Environment"] button' })
+
+/** Click as a browser would; true when the click was left to the browser (no preventDefault), which jsdom then does not navigate. */
+function clickLeftToBrowser(el: Element, init: MouseEventInit = {}): boolean {
+  let left = false
+  const after = (e: Event) => {
+    left = !e.defaultPrevented
+    e.preventDefault()
+  }
+  window.addEventListener('click', after, { once: true })
+  fireEvent.click(el, init)
+  return left
+}
 
 afterEach(() => {
-  cleanup()
   globalThis.fetch = realFetch
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
@@ -138,7 +154,7 @@ describe('the lead banner’s controls are links drawn as buttons', () => {
     const link = await screen.findByRole('link', { name: 'Open QA targets' }, WAIT)
     expect(link.getAttribute('href')).toMatch(/^\/config\/repositories/)
     expect(link.className).toMatch(/c-btn/)
-    expect(fireEvent.click(link)).toBe(false)
+    expect(clickLeftToBrowser(link)).toBe(false)
     expect(go).toHaveBeenCalledTimes(1)
   })
 
@@ -151,7 +167,7 @@ describe('the lead banner’s controls are links drawn as buttons', () => {
     const link = await screen.findByRole('link', { name: 'Open its workflow' }, WAIT)
     expect(link.getAttribute('href')).toBe(`/workflows/${WF_PRODUCTION}`)
     expect(link.className).toMatch(/c-btn/)
-    expect(fireEvent.click(link, { ctrlKey: true })).toBe(true)
+    expect(clickLeftToBrowser(link, { ctrlKey: true })).toBe(true)
     expect(go).not.toHaveBeenCalled()
   })
 
@@ -171,7 +187,7 @@ describe('the interview’s Back to Needs you', () => {
     const link = screen.getByRole('link', { name: 'Back to Needs you' })
     expect(link.getAttribute('href')).toBe('/agents/live')
     expect(link.className).toMatch(/c-btn/)
-    expect(fireEvent.click(link)).toBe(false)
+    expect(clickLeftToBrowser(link)).toBe(false)
     expect(go).toHaveBeenCalledWith('work/running/live')
   })
 })

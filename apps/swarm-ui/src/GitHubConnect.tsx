@@ -5,7 +5,7 @@ import { errorHeading, type ApiError, type Result } from './fetch'
 import { indexCredentialWords, type RepoRecord } from './RepositoriesData'
 import { GT_PAGE, UrNavButton, UrRefresh, UrRegion, useUrRead, type UrRead } from './RepositoriesParts'
 import { PageHead, useClaimPageAge } from './Shell'
-import { prefillTask } from './submitPrefill'
+import { prefillTask, taskPrefillAddress } from './submitPrefill'
 import type {
   AccessVerifyResponse,
   AppInstalledEvidence,
@@ -181,7 +181,6 @@ const REACH_WORD: Record<string, string> = {
 export const ACCESS_PAGE = 'config/github'
 /** The page's name wherever a line sends the person there. */
 const ACCESS_LABEL = 'Config › GitHub access'
-const SUBMIT_TASK = 'work/new'
 
 function str(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null
@@ -664,8 +663,10 @@ function TryStep({ doc, read, go }: { doc: OnboardingDoc; read: UrRead<Onboardin
 
   function runTestTask() {
     if (repo === null || !OWNER_REPO.test(repo.repository)) return
-    prefillTask({ profile: 'claude-code', prompt: TEST_TASK_PROMPT, repositoryUrl: `https://github.com/${repo.repository}.git` })
-    go(SUBMIT_TASK)
+    const handed = { profile: 'claude-code', prompt: TEST_TASK_PROMPT, repositoryUrl: `https://github.com/${repo.repository}.git` }
+    prefillTask(handed)
+    // The runner and the repository ride on the address; the prompt does not (submitPrefill.ts).
+    go(taskPrefillAddress(handed))
   }
 
   const rows = Array.isArray(ev.repositories) ? (ev.repositories as Record<string, unknown>[]) : []

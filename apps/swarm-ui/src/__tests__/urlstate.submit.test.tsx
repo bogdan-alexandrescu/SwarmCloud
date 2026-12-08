@@ -18,18 +18,29 @@
 // network, no credentials.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 const WAIT = { timeout: 8000 }
 const JSON_HEADERS = { 'content-type': 'application/json' }
 
 afterEach(() => {
-  cleanup()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
   localStorage.clear()
   sessionStorage.clear()
 })
+
+/** Click as a browser would; true when the click was left to the browser (no preventDefault), which jsdom then does not navigate. */
+function clickLeftToBrowser(el: Element, init: MouseEventInit = {}): boolean {
+  let left = false
+  const after = (e: Event) => {
+    left = !e.defaultPrevented
+    e.preventDefault()
+  }
+  window.addEventListener('click', after, { once: true })
+  fireEvent.click(el, init)
+  return left
+}
 
 describe('the chooser: three links drawn as buttons', () => {
   it('each choice is an anchor with its form path; a plain click goes, a modified one is the browser’s', async () => {
@@ -47,12 +58,10 @@ describe('the chooser: three links drawn as buttons', () => {
       expect(link.getAttribute('href')).toBe(href)
       expect(link.className).toMatch(/c-btn/)
       go.mockClear()
-      const plain = fireEvent.click(link)
-      expect(plain, 'a plain click is not left to the browser').toBe(false)
+      expect(clickLeftToBrowser(link), 'a plain click is not left to the browser').toBe(false)
       expect(go).toHaveBeenCalledWith(address)
       go.mockClear()
-      const modified = fireEvent.click(link, { metaKey: true })
-      expect(modified, 'a cmd-click is the browser’s').toBe(true)
+      expect(clickLeftToBrowser(link, { metaKey: true }), 'a cmd-click is the browser’s').toBe(true)
       expect(go).not.toHaveBeenCalled()
     }
   })
@@ -88,17 +97,18 @@ const PREVIEW = {
 
 function serveIssue() {
   const calls: { method: string; url: string }[] = []
-  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
+  const stub = (input: string, init?: RequestInit): Promise<Response> => {
+    const url = input
     const method = init?.method ?? 'GET'
     calls.push({ method, url })
-    const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: JSON_HEADERS })
+    const reply = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: JSON_HEADERS }))
     if (url.startsWith('/v1/capacity')) return reply(200, CAPACITY)
     if (url.startsWith('/v1/providers')) return reply(200, { tenant_id: 'eng', providers: [{ provider: 'anthropic', credential_registered: true }], generated_at: '2026-10-02T10:00:00Z' })
     if (url.startsWith('/v1/issues/preview')) return reply(200, PREVIEW)
     if (url.startsWith('/v1/runs') && method === 'POST') return reply(201, { run: { id: 'run_new' } })
     return reply(404, { code: 'not_found', message: `no stub for ${url}` })
-  }) as unknown as typeof fetch
+  }
+  globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => stub(input instanceof Request ? input.url : input.toString(), init))
   return calls
 }
 
@@ -124,8 +134,8 @@ describe('/submit/issue?issue=: the reference is the route’s', () => {
     expect(box.value).toBe('example-org/infra#12')
     await waitFor(() => expect(calls.some((c) => c.url.startsWith('/v1/issues/preview'))).toBe(true), WAIT)
     const asked = calls.find((c) => c.url.startsWith('/v1/issues/preview'))!
-    expect(new URL(asked.url, 'http://x').searchParams.get('issue')).toBe('example-org/infra#12')
-    await waitFor(() => expect(document.querySelector('.in-preview')).not.toBeNull(), WAIT)
+    expect(new URL(asked.url, 'https://console.example.test').searchParams.get('issue')).toBe('example-org/infra#12')
+    await screen.findByText('The list shows no cost column', {}, WAIT)
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
   })
 
@@ -152,6 +162,10 @@ describe('/submit/issue?issue=: the reference is the route’s', () => {
 
 describe('/submit/task?profile=&repo=: the handed runner and repository ride the route, the prompt never', () => {
   const REPO = 'https://github.com/example-org/example-web.git'
+  /** The runner radios, by the profile name each one picks. */
+  const runners = () => within(screen.getByRole('radiogroup', { name: 'runner' })).getAllByRole<HTMLInputElement>('radio')
+  const picked = () => runners().filter((r) => r.checked).map((r) => r.value)
+  const repoBox = () => screen.getByRole<HTMLInputElement>('textbox', { name: /^Repository url/ })
   const PROMPT = 'List the top-level files. Do not change anything.'
 
   it('preselects the route’s profile and repository and takes the prompt from memory only', async () => {
@@ -162,14 +176,14 @@ describe('/submit/task?profile=&repo=: the handed runner and repository ride the
     prefillTask({ profile: 'claude-code', prompt: PROMPT, repositoryUrl: REPO })
     const onView = vi.fn()
     const view = new URLSearchParams({ profile: 'claude-code', repo: REPO }).toString()
-    const { container } = render(
+    render(
       <Provider value={{ routeKey: 'work/new', view, onView, notice: null }}>
         <SubmitScreen />
       </Provider>,
     )
-    await waitFor(() => expect(container.querySelector<HTMLInputElement>('input[name="runner-profile"][value="claude-code"]')?.checked).toBe(true), WAIT)
-    expect(container.querySelector<HTMLInputElement>('#dsp-repo')!.value).toBe(REPO)
-    expect(Array.from(container.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>('textarea, input')).some((e) => e.value === PROMPT)).toBe(true)
+    await waitFor(() => expect(picked()).toEqual(['claude-code']), WAIT)
+    expect(repoBox().value).toBe(REPO)
+    expect(screen.getByDisplayValue(PROMPT)).toBeTruthy()
     for (const [written] of onView.mock.calls as [string][]) {
       expect(written).not.toContain('prompt')
       expect(decodeURIComponent(written)).not.toContain(PROMPT)
@@ -182,26 +196,26 @@ describe('/submit/task?profile=&repo=: the handed runner and repository ride the
     const { SubmitScreen } = await import('../Submit')
     const { RouteParamsProvider: Provider } = await import('../routeParam')
     const view = new URLSearchParams({ profile: 'claude-code', repo: REPO }).toString()
-    const { container } = render(
+    render(
       <Provider value={{ routeKey: 'work/new', view, onView: vi.fn(), notice: null }}>
         <SubmitScreen />
       </Provider>,
     )
-    await waitFor(() => expect(container.querySelector<HTMLInputElement>('input[name="runner-profile"][value="claude-code"]')?.checked).toBe(true), WAIT)
-    expect(container.querySelector<HTMLInputElement>('#dsp-repo')!.value).toBe(REPO)
+    await waitFor(() => expect(picked()).toEqual(['claude-code']), WAIT)
+    expect(repoBox().value).toBe(REPO)
   })
 
   it('a profile the catalogue does not serve says so once and chooses nothing', async () => {
     vi.resetModules()
     const { SubmitScreen } = await import('../Submit')
     const { RouteParamsProvider: Provider } = await import('../routeParam')
-    const { container } = render(
+    render(
       <Provider value={{ routeKey: 'work/new', view: 'profile=no-such-runner', onView: vi.fn(), notice: null }}>
         <SubmitScreen />
       </Provider>,
     )
-    await waitFor(() => expect(container.querySelector('input[name="runner-profile"]')).not.toBeNull(), WAIT)
+    await waitFor(() => expect(runners().length).toBeGreaterThan(0), WAIT)
     expect(screen.getAllByText('Runner profile in this link not found.')).toHaveLength(1)
-    expect(container.querySelectorAll<HTMLInputElement>('input[name="runner-profile"]:checked')).toHaveLength(0)
+    expect(picked()).toEqual([])
   })
 })
