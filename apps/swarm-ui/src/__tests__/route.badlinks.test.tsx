@@ -310,7 +310,9 @@ describe('sign-in and one-time link keys stay outside the helper', () => {
     const t = fake('t')
     await mountApp(`/config/secrets?scope=workspace&runner_key=anthropic&t=${t}`)
     await waitFor(() => expect(window.location.pathname).toBe('/config/secrets'))
-    await waitFor(() => expect(window.location.search).toBe('?scope=workspace&runner_key=anthropic'))
+    // t leaves the bar on App's first commit; the default workspace (`me` names eng) is written in later,
+    // once /v1/tenants/me answers, so wait for that end state: every ordering of the two writes reaches it.
+    await waitFor(() => expect(window.location.search).toBe('?scope=workspace&runner_key=anthropic&workspace=eng'))
     expect(window.location.href).not.toContain(t)
     expect(notices()).toEqual([])
     expect(stored()).not.toContain(t)
