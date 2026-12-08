@@ -1329,6 +1329,70 @@ line by line:
     swarm-lookup doc-search WORDS...
     swarm-lookup overview [PAGE NAME] [--all]
 
+**The edges a document answer shows, by evidence kind.** The Markdown pass
+(`images/agent-runtime-indexer/repo-index/repo_index_markdown.py`, its
+`CONFIDENCE` table) emits these evidence kinds, each with one declared
+confidence:
+
+| edge | evidence | confidence |
+|---|---|---|
+| section links to a file or directory | `link` | 1.0 |
+| section links to a section | `link-anchor` | 1.0 |
+| section names a file (inline code that is a tracked path) | `code-path` | 0.95; 0.8 for a directory |
+| section names a file (a path relative to the doc) | `code-relative` | 0.85 |
+| section names a file (a bare path with a `/` in prose) | `bare-path` | 0.8 |
+| section names a file (a unique path suffix, two segments or more) | `code-path-suffix` | 0.75 |
+| section names a file (a unique basename) | `code-basename` | 0.5 |
+| section names a symbol (`path::qualname` that is a symbol id) | `code-symbol-id` | 0.95 |
+| section names a symbol (a unique qualified name) | `code-qualname` | 0.75 |
+| section names a symbol (`path::name` reached through a suffix, a basename or the end of a qualname) | `code-path-symbol` | 0.75 |
+| section names a symbol (the unique tail of a qualified name) | `code-qualname-tail` | 0.6 |
+| section names a symbol (a bare identifier) | `code-name` | 0.5 |
+| source file names a doc | `code-text` | 0.9 |
+| source file names a section | `code-text-section` | 0.8 |
+
+**`docs-for`** lists the edges the context pack would show: confidence at
+least `DOC_MIN_CONFIDENCE` (0.8, imported from `contextpack.retrieve`, never
+restated in the lookup). The weaker ones are counted on one line per answer,
+by evidence kind, for example `not shown: 4 weaker mentions under confidence
+0.8: 3 code-qualname, 1 code-path-symbol`. Since the extractor added the path
+suffix and qualified-name shapes, a hidden edge is not always a guess from a
+bare word, so the line names what each one is. A subject that is a file
+counts every symbol of the file. A subject that is a class (a `def` kind in
+`MEMBER_KINDS`) also counts the edges to its members, `path#Class.member`:
+a section that names two methods of a class names the class. Each row
+prints the member it links to, and the same confidence gate applies. A
+function or method subject counts only itself. `def` is asked for the kind
+only when the edge shard holds an edge to such a dotted name, so an answer
+with nothing to count costs no extra question.
+
+**`doc-search`** ranks a section by BM25F over what its row already stores,
+with no body text: its own heading (weight 3), the headings above it,
+including the document's title (1), its 200-character lead (1.5), and its
+document's path and title (1). A heading is a few words, so the length
+normalisation of the heading and path fields is mild (`b` 0.3; 0.75 for the
+lead). Otherwise a two-word heading that repeats one word of the question
+would outrank the section that names the behaviour. A score is also scaled by
+the share of the question's idf the row matches, so a row that repeats one
+common word ranks under one that matches several. The first ten rows hold at
+most two sections of one document (`DOC_FIRST_PER_DOCUMENT`,
+`DOC_DIVERSE_ROWS`). The measurement found one document taking every first
+row while the right section sat at rank 5. The document's other sections
+follow in score order on later rows and pages, so every match is still
+reachable. A document-level lift, from the headings of the whole document,
+was tried and left out: on a development set of 38 questions over this
+repository's docs (`tests/unit/worker/graph_lookup_doc_devset.jsonl`), it
+lowered the first-three hits from 15 to 11. The weighted fields, the share
+scaling and the diversity took them from 12 to 15. The remaining misses
+mostly ask in words that only a section's body holds, and the index stores
+no body text.
+
+**`overview --all`** prints a community's name in the command column only
+when the redaction rules find nothing in that printed command. Otherwise, and
+for namesakes, the row opens the page by its id. An ambiguous page name is
+answered through the same page helper as every other list, with the 4 KiB cap
+and the `cut` trailer.
+
 Every answer comes from the graph tool server's own handler,
 `tools.HANDLERS["lookup"]`, over the same delivery as the MCP tools: the
 staged snapshot, or the shared graph service with the step's own ticket
