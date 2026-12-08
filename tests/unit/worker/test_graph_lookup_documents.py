@@ -935,3 +935,53 @@ def test_the_index_tool_pages_inside_a_row_over_the_cap(huge):
         text, failed = tools.call(snap, obs, "index",
                                   {"layer": "communities", "key": "*", **wrong})
         assert failed and "error" in json.loads(text), wrong
+
+
+#: Two communities labelled `src/co` told apart by their next directory, so
+#: one is named `src/co/sub`, and a third labelled `src/co/sub` itself: the
+#: map names two communities alike, as it did this repository's
+#: `apps/swarm-ui/src/voice` (2026-12-08).
+CLASH = {
+    "src/co/a_hub.py": "def a_hub():\n    return 1\n",
+    **{f"src/co/a{n}.py": f"from .a_hub import a_hub\n\n\ndef a_{n}():\n    return a_hub()\n"
+       for n in range(3)},
+    "src/co/sub/a_deep.py": "from ..a_hub import a_hub\n\n\ndef a_deep():\n    return a_hub()\n",
+    "src/co/b_hub.py": "def b_hub():\n    return 1\n",
+    "src/co/b1.py": "from .b_hub import b_hub\n\n\ndef b_1():\n    return b_hub()\n",
+    "src/co/sub/c_hub.py": "def c_hub():\n    return 1\n",
+    **{f"src/co/sub/c{n}.py": f"from .c_hub import c_hub\n\n\ndef c_{n}():\n    return c_hub()\n"
+       for n in range(2)},
+    "docs/co.md": "# Co\n\nThe hub is `src/co/a_hub.py`.\n",
+}
+
+
+@pytest.fixture(scope="module")
+def clash(tmp_path_factory) -> dict:
+    root = tmp_path_factory.mktemp("lookup-clash")
+    repo = fx.build_repo(root / "repo", CLASH)
+    manifest, blobs = _index(repo, CLASH)
+    return {"repo": repo, "snapshot": _write(root / "snapshot", manifest, blobs)}
+
+
+def test_a_name_two_communities_share_lists_them_by_id(tmp_path, clash):
+    names = retrieve.community_names(Snapshot(clash["snapshot"]).shard("communities", "*").rows)
+    alike = sorted(ident for ident, name in names.items() if name == "src/co/sub")
+    assert len(alike) == 2, names
+    delivery = _deliver(tmp_path, clash["snapshot"], clash["repo"])
+    head, notes, code = _apart(delivery, "overview", "src/co/sub")
+    assert code == lookup.EXIT_AMBIGUOUS
+    assert notes == ["ambiguous: 2 communities are named 'src/co/sub'; open one by its id"]
+    assert [line.split("  ")[0] for line in head[2:]] == \
+        [f"{lookup.COMMAND} overview {ident}" for ident in alike]
+    rows, _texts = _all_pages(delivery, "overview", "--all")
+    assert len(rows) == len(names)
+    for row in rows:
+        words = shlex.split(row.split("  ", 1)[0])
+        ident = row.split("  ")[1]
+        page, _texts = _all_pages(delivery, *words[1:])
+        assert page and all(line.startswith(f"overview/{ident}:") for line in page), row
+        if ident in alike:
+            assert words[2:] == [ident]
+            assert row.endswith("named src/co/sub as 1 other is: open it by its id")
+        else:
+            assert " ".join(words[2:]) == names[ident]

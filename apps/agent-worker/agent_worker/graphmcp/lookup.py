@@ -1403,9 +1403,13 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
         if label:
             raise Usage("overview takes a page name or --all, not both")
         files = {str(r.get("id")): r.get("files") for r in communities}
-        rows = [(f"{COMMAND} overview {shlex.quote(visible(name))}",
+        shared = _shared(names)
+        rows = [(f"{COMMAND} overview {ident if name in shared else shlex.quote(visible(name))}",
                  f"{ident}  {len(files.get(ident) or [])} files"
-                 + ("" if ident in keys else "  no page"))
+                 + ("" if ident in keys else "  no page")
+                 + (f"  named {shlex.quote(visible(name))} as {shared[name] - 1} other"
+                    f"{'s are' if shared[name] > 2 else ' is'}: open it by its id"
+                    if name in shared else ""))
                 for ident, name in sorted(names.items(), key=lambda p: (p[1], p[0]))]
         unread = [f"not listed: {lost} communit{'y' if lost == 1 else 'ies'} this graph "
                   "server could not read whole"] if lost else []
@@ -1417,6 +1421,19 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
                          if label in (name, printable(name), visible(name)))
         if not matches and label in keys and label != WHOLE:
             matches = [label]
+        if len(matches) > 1:
+            # Two communities the map names alike (a directory and its
+            # namesake's next directory): each is opened by its id.
+            for line in top:
+                write(line + "\n")
+            note(visible(f"ambiguous: {len(matches)} communities are named {label!r}; open "
+                         "one by its id") + "\n")
+            files = {str(r.get("id")): r.get("files") for r in communities}
+            for line in _rows_shown([(f"{COMMAND} overview {ident}",
+                                      f"{ident}  {len(files.get(ident) or [])} files")
+                                     for ident in matches]):
+                write(line + "\n")
+            return EXIT_AMBIGUOUS
         if len(matches) != 1:
             for line in top:
                 write(line + "\n")
@@ -1430,6 +1447,15 @@ def _overview(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
              f"unknown: this snapshot stores no map at `{_sha(block)}`")
     return _doc_page(write, note, top, _rows_shown(rows), argv, args.offset, args.limit, [],
                      empty)
+
+
+def _shared(names: Mapping[str, str]) -> dict[str, int]:
+    """name -> how many communities go by it, for each name more than one
+    does (`community_names` tells namesakes apart by label, not across)."""
+    counts: dict[str, int] = {}
+    for name in names.values():
+        counts[name] = counts.get(name, 0) + 1
+    return {name: count for name, count in counts.items() if count > 1}
 
 
 def _moved(block: Mapping[str, Any]) -> bool:
