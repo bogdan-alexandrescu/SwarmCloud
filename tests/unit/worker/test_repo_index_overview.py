@@ -307,10 +307,10 @@ def test_the_map_holds_1500_tokens_and_names_what_it_cut(ov):
         "0 small communities: overview --all)" in over
     for lines in (whole, over):
         assert _bytes(lines) <= ov.MAX_PAGE_BYTES
-        assert math.ceil(_bytes(lines) / 4) <= 1500
+        assert math.ceil(_printed_estimate(ov, lines) / 4) <= 1500
     # Far over: still inside the bound, and the footer names the cut.
     far, cut = _map_cut(ov, 2000)
-    assert _bytes(far) <= ov.MAX_PAGE_BYTES and cut > 0
+    assert _printed_estimate(ov, far) <= ov.MAX_PAGE_BYTES and cut > 0
     assert far[-1] == f"Cut to stay within 1,500 tokens: communities {cut}"
 
 
@@ -452,7 +452,7 @@ def test_nothing_to_say_is_no_rows(ov):
 # names: from the directories, disambiguated, never from a model
 # --------------------------------------------------------------------------
 
-def test_two_communities_with_one_label_get_the_next_component_then_a_number(ov):
+def test_namesakes_get_a_deeper_directory_or_a_file_never_a_number(ov):
     rows = [
         {"id": "c0001", "label": "src", "files": ["src/api/a.py", "src/api/b.py", "src/x.py"]},
         {"id": "c0002", "label": "src", "files": ["src/db/a.py", "src/db/b.py", "src/y.py"]},
@@ -462,8 +462,186 @@ def test_two_communities_with_one_label_get_the_next_component_then_a_number(ov)
         {"id": "c0006", "label": ".", "files": ["a.py", "b.py"]},
     ]
     assert ov.community_names(rows) == {
-        "c0001": "src/api", "c0002": "src/db", "c0003": "lib", "c0004": "lib (2)",
-        "c0005": "tools", "c0006": "."}
+        "c0001": "src/api", "c0002": "src/db", "c0003": "lib/a.py", "c0004": "lib/c.py",
+        "c0005": "tools", "c0006": "a.py"}
+    assert ov.community_names(rows[::-1]) == ov.community_names(rows)
+
+
+# --- namesakes in a real tree, built by the real extractor -------------------
+
+def _pair(first: str, second: str, caller: str, callee: str) -> dict[str, str]:
+    """Two files of one directory that only call each other: one community."""
+    return {first: (f"from .{Path(second).stem} import {callee}\n\n\n"
+                    f"def {caller}():\n    return {callee}()\n"),
+            second: f"def {callee}():\n    return 1\n"}
+
+
+#: Three communities whose label is `app` (two pairs and one whose files are
+#: mostly under `app/sub`), and two whose label is `lib`.
+NAMESAKES: dict[str, str] = {
+    **_pair("app/a_one.py", "app/a_two.py", "a_one", "a_two"),
+    **_pair("app/b_one.py", "app/b_two.py", "b_one", "b_two"),
+    "app/c_main.py": ("from .sub.x.c_x import cx\nfrom .sub.y.c_y import cy\n\n\n"
+                      "def c_main():\n    return cx() + cy()\n"),
+    "app/sub/x/c_x.py": "def cx():\n    return 1\n",
+    "app/sub/y/c_y.py": "def cy():\n    return 2\n",
+    **_pair("lib/p_one.py", "lib/p_two.py", "p_one", "p_two"),
+    **_pair("lib/q_one.py", "lib/q_two.py", "q_one", "q_two"),
+}
+#: The name each namesake gets: a deeper directory holding most of its files
+#: (`app/sub`), else its first file in path order.
+NAMESAKE_NAMES = {"app/a_one.py": "app/a_one.py", "app/b_one.py": "app/b_one.py",
+                  "app/c_main.py": "app/sub", "lib/p_one.py": "lib/p_one.py",
+                  "lib/q_one.py": "lib/q_one.py"}
+
+
+def _graph_of(root: Path, files: dict[str, str]) -> dict:
+    extractor = _load("repo_index_extract", EXTRACTOR)
+    repo = fx.build_repo(root / "repo", files)
+    out = root / "graph.json"
+    assert extractor.main(["--repo", str(repo), "--out", str(root / "index.json"),
+                           "--graph-out", str(out)]) == 0
+    return json.loads(out.read_text())
+
+
+def _tracked(paths: list[str]) -> set[str]:
+    """The tracked files and every directory holding one, `.` the root."""
+    out = {".", *paths}
+    for path in paths:
+        while "/" in path:
+            path = path.rsplit("/", 1)[0]
+            out.add(path)
+    return out
+
+
+def _named_by_member(ov: Any, graph: dict) -> dict[str, str]:
+    names = ov.community_names(graph["communities"])
+    return {member: names[c["id"]] for c in graph["communities"]
+            for member in c["files"] if member in NAMESAKE_NAMES}
+
+
+@pytest.fixture(scope="module")
+def namesakes(tmp_path_factory) -> dict:
+    return _graph_of(tmp_path_factory.mktemp("namesakes"), NAMESAKES)
+
+
+def test_communities_sharing_a_directory_are_named_by_tracked_paths(ov, namesakes):
+    labels = sorted(c["label"] for c in namesakes["communities"])
+    assert labels == ["app", "app", "app", "lib", "lib"], namesakes["communities"]
+    assert _named_by_member(ov, namesakes) == NAMESAKE_NAMES
+    names = ov.community_names(namesakes["communities"])
+    tracked = _tracked([f["path"] for f in namesakes["files"]])
+    assert len(set(names.values())) == len(names)
+    assert [n for n in names.values() if n not in tracked or "(" in n] == []
+    # The page and its map line carry that name.
+    pages = _pages(ov.render(repo=REPO, graph=namesakes))
+    for cid, name in names.items():
+        assert pages[cid][0].startswith(f"# Community `{name}` `{cid}`: "), pages[cid][0]
+
+
+def test_namesakes_keep_their_names_across_builds_and_unrelated_files(ov, namesakes,
+                                                                      tmp_path):
+    again = _graph_of(tmp_path / "again", NAMESAKES)
+    grown = _graph_of(tmp_path / "grown",
+                      {**NAMESAKES, **_pair("tools/t_one.py", "tools/t_two.py",
+                                            "t_one", "t_two")})
+    assert ov.community_names(again["communities"]) == \
+        ov.community_names(namesakes["communities"])
+    for graph in (namesakes, again, grown):
+        assert _named_by_member(ov, graph) == NAMESAKE_NAMES
+
+
+# --- this repository, built by the real extractor and writer -----------------
+
+@pytest.fixture(scope="module")
+def this_repository(ov, shards) -> dict:
+    """This checkout's rows as the index run makes them, and its overview."""
+    extractor = _load("repo_index_extract", EXTRACTOR)
+    facts = extractor.extract(REPO_ROOT, extractor.Budget())
+    graph = json.loads(extractor.dumps(extractor.graph_document(facts)))
+    index = extractor.index_document(facts)
+    context = shards.mine_context(REPO_ROOT, graph)
+    markdown = shards.mine_markdown(REPO_ROOT, graph)
+    sections = {name: index.get(name) or [] for name in shards.DOCUMENT_SECTIONS}
+    result = ov.render(repo=REPO, graph=graph, index=sections, context=context["layers"],
+                       markdown=markdown["rows"])
+    return {"graph": graph, "map": _pages(result)["*"]}
+
+
+def test_every_community_name_of_this_repository_is_a_path_in_its_tree(ov,
+                                                                        this_repository):
+    graph = this_repository["graph"]
+    names = ov.community_names(graph["communities"])
+    tracked = _tracked([f["path"] for f in graph["files"]])
+    missing = sorted(n for n in names.values()
+                     if n not in tracked or not (REPO_ROOT / n).exists())
+    print(f"{len(names)} community names, {len(names) - len(missing)} tracked paths")
+    assert len(names) == len(graph["communities"]) > 1
+    assert missing == []
+    assert len(set(names.values())) == len(names)
+
+
+def _printed_estimate(ov: Any, lines: list[str]) -> int:
+    """The map's printed bytes by the renderer's stated overhead."""
+    return (_bytes(lines) + ov.MAP_PRINT_ROW_BYTES * len(lines) + ov.MAP_PRINT_HEADER_BYTES
+            + ov.MAP_PRINT_PAGES * ov.MAP_PRINT_FRAME_BYTES + ov.MAP_PRINT_TRAILER_BYTES)
+
+
+def _printed_by_lookup(lines: list[str]) -> list[str]:
+    """`swarm-lookup overview` as printed, page after page, through lookup's
+    own `_doc_page`, with the snapshot header on the first page only."""
+    from agent_worker.graphmcp import lookup
+
+    block = {"index_sha": "0123456789abcdef", "behind_by": 0,
+             "changed_since_index": 0, "dirty": 0}
+    frame = lookup._frame(block, "the repository's overview")
+    rows = lookup._rows_shown([(f"overview/*:{n}", text)
+                               for n, text in enumerate(lines, start=1)])
+    out: list[str] = []
+    offset = 0
+    while True:
+        page: list[str] = []
+        top = [lookup.header(block), frame] if offset == 0 else [frame]
+        lookup._doc_page(page.append, page.append, top, rows, ["overview"], offset,
+                         lookup.DEFAULT_LIMIT, [], "")
+        out.extend(page)
+        shown = len(page) - len(top) - 1
+        assert shown > 0
+        offset += shown
+        if offset >= len(rows):
+            return out
+
+
+def test_the_map_as_printed_holds_1500_tokens_on_this_repository(ov, this_repository):
+    lines = this_repository["map"]
+    printed = _printed_by_lookup(lines)
+    size = sum(len(text.encode("utf-8")) for text in printed)
+    print(f"map: {len(lines)} lines, {_bytes(lines)} bytes stored, {size} printed by lookup "
+          f"({math.ceil(size / 4)} tokens)")
+    assert math.ceil(size / 4) <= 1500
+    estimate = _printed_estimate(ov, lines)
+    print(f"map: {estimate} bytes printed by the stated overhead")
+    assert len(lines) <= ov.MAP_MAX_LINES
+    assert math.ceil(estimate / 4) <= 1500
+    assert size <= estimate
+    assert math.ceil(size / 4) <= 1500
+
+
+def test_the_print_overheads_are_lookups_own(ov):
+    """Each overhead the map's budget subtracts, recomputed from lookup.py."""
+    from agent_worker.graphmcp import lookup
+
+    worst = {"index_sha": "0123456789abcdef", "behind_by": 99999,
+             "changed_since_index": 99999, "dirty": 99999}
+    assert len(lookup.header(worst)) + 1 <= ov.MAP_PRINT_HEADER_BYTES
+    assert len(lookup.header({})) + 1 <= ov.MAP_PRINT_HEADER_BYTES
+    assert len(lookup._frame(worst, "the repository's overview")) + 1 \
+        <= ov.MAP_PRINT_FRAME_BYTES
+    first = f"cut 999 of 999; next page: {lookup._next_command(['overview'], 999, 60)}"
+    assert len(first) + 1 + len("cut 0 of 999") + 1 <= ov.MAP_PRINT_TRAILER_BYTES
+    assert len("overview/*:999  ") <= ov.MAP_PRINT_ROW_BYTES
+    assert lookup.DEFAULT_LIMIT * ov.MAP_PRINT_PAGES == ov.MAP_MAX_LINES
+    assert ov.MAP_BYTES == 6000 - 104 - 2 * 210 - 75 == 5401
 
 
 # --------------------------------------------------------------------------

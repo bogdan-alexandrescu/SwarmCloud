@@ -582,7 +582,9 @@ def test_overview_prints_the_stored_map_line_by_line(staged, built):
 
 def test_overview_page_names_hold_spaces_parentheses_and_a_backtick(built):
     names = set(_names(built).values())
-    assert "src/pkg (2)" in names
+    # Two communities share `src/pkg`: each is named by its own tracked path, never a counter.
+    assert {"src/pkg/alpha.py", "src/pkg/store.py"} <= names, names
+    assert not any(name.endswith(" (2)") for name in names), names
     assert any("`" in name and " " in name for name in names), names
 
 
@@ -694,7 +696,7 @@ def test_every_command_the_pack_prints_answers(tmp_path, built):
     assert out.splitlines()[2].startswith(f"overview/{ident}:1  # Community ")
 
 
-@pytest.mark.parametrize("name", ["src/pkg (2)", "src/we`ird (x)", "a``b", "`edge`", "plain"])
+@pytest.mark.parametrize("name", ["src/pkg (x)", "src/we`ird (x)", "a``b", "`edge`", "plain"])
 def test_the_pack_prints_an_overview_command_safe_to_copy(name):
     cand = Candidate(kind="overview", ref="*", path="", extra={"community": name},
                      why="the repository's map")
@@ -858,8 +860,8 @@ def test_one_command_reads_the_tree_once_however_many_pages(tmp_path, built, mon
 
 # --- a community larger than one answer --------------------------------------------------------
 
-#: Two communities labelled `src/huge`, so the second is named `src/huge (2)`
-#: from the first: a star of leaves with long names around `hub_one`, whose
+#: Two communities labelled `src/huge`, so the map names them by
+#: a longer tracked path each (not a counter suffix): a star of leaves with long names around `hub_one`, whose
 #: stored row (its file list) is over the 4 KiB cap, and a small star.
 LEAF = "src/huge/a_module_name_long_enough_to_make_one_community_row_over_the_cap_{:02}.py"
 HUGE = {
@@ -887,7 +889,9 @@ def test_overview_all_lists_a_community_over_the_cap_by_the_maps_names(tmp_path,
     over = [r for r in stored if len(tools.dumps(r)) > tools.ANSWER_CAP]
     assert over, "the fixture must hold a community row over the 4 KiB cap"
     names = retrieve.community_names(stored)
-    assert sorted(names.values()) == ["src/huge", "src/huge (2)"], names
+    assert sorted(names.values()) == [
+        "src/huge/a_module_name_long_enough_to_make_one_community_row_over_the_cap_00.py",
+        "src/huge/hub_two.py"], names
     delivery = _deliver(tmp_path, huge["snapshot"], huge["repo"])
     rows, texts = _all_pages(delivery, "overview", "--all")
     assert all(len(t.encode()) <= tools.ANSWER_CAP for t in texts)
@@ -937,10 +941,10 @@ def test_the_index_tool_pages_inside_a_row_over_the_cap(huge):
         assert failed and "error" in json.loads(text), wrong
 
 
-#: Two communities labelled `src/co` told apart by their next directory, so
-#: one is named `src/co/sub`, and a third labelled `src/co/sub` itself: the
-#: map names two communities alike, as it did this repository's
-#: `apps/swarm-ui/src/voice` (2026-12-08).
+#: Two communities labelled `src/co` and a third labelled `src/co/sub`, the
+#: shape on which the map once named two communities alike (this repository's
+#: `apps/swarm-ui/src/voice`, 2026-12-08): the map now gives each its own
+#: tracked path, so no two share a name.
 CLASH = {
     "src/co/a_hub.py": "def a_hub():\n    return 1\n",
     **{f"src/co/a{n}.py": f"from .a_hub import a_hub\n\n\ndef a_{n}():\n    return a_hub()\n"
@@ -963,28 +967,21 @@ def clash(tmp_path_factory) -> dict:
     return {"repo": repo, "snapshot": _write(root / "snapshot", manifest, blobs)}
 
 
-def test_a_name_two_communities_share_lists_them_by_id(tmp_path, clash):
-    names = retrieve.community_names(Snapshot(clash["snapshot"]).shard("communities", "*").rows)
-    alike = sorted(ident for ident, name in names.items() if name == "src/co/sub")
-    assert len(alike) == 2, names
+def test_communities_that_shared_a_directory_each_open_by_their_own_name(tmp_path, clash):
+    stored = Snapshot(clash["snapshot"]).shard("communities", "*").rows
+    names = retrieve.community_names(stored)
+    assert len(stored) == 3 and len(set(names.values())) == len(names), names
+    assert not any(name.endswith(")") for name in names.values()), names
     delivery = _deliver(tmp_path, clash["snapshot"], clash["repo"])
-    head, notes, code = _apart(delivery, "overview", "src/co/sub")
-    assert code == lookup.EXIT_AMBIGUOUS
-    assert notes == ["ambiguous: 2 communities are named 'src/co/sub'; open one by its id"]
-    assert [line.split("  ")[0] for line in head[2:]] == \
-        [f"{lookup.COMMAND} overview {ident}" for ident in alike]
     rows, _texts = _all_pages(delivery, "overview", "--all")
     assert len(rows) == len(names)
     for row in rows:
         words = shlex.split(row.split("  ", 1)[0])
         ident = row.split("  ")[1]
+        assert " ".join(words[2:]) == names[ident]
+        assert "open it by its id" not in row
         page, _texts = _all_pages(delivery, *words[1:])
         assert page and all(line.startswith(f"overview/{ident}:") for line in page), row
-        if ident in alike:
-            assert words[2:] == [ident]
-            assert row.endswith("named src/co/sub as 1 other is: open it by its id")
-        else:
-            assert " ".join(words[2:]) == names[ident]
 
 
 # --- doc-search reads only the fields it ranks and prints ---------------------------------------
