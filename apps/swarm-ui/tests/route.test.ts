@@ -316,14 +316,20 @@ test('OV-10: an address under running/ never opens a drawer, and a mistyped one 
     assert.equal(r.sectionId, 'work', `${hash} left the Work section`)
     assert.equal(r.tab, 'running', `${hash} left the agent list`)
   }
-  for (const hash of [
-    '#work/running/bogus',
-    '#work/running/live/failed',
-    '#work/running/recent/faild',
-    '#work/running/recent/dead_lettered',
-  ]) {
+  for (const hash of ['#work/running/bogus', '#work/running/live/failed']) {
     assert.equal(listOf(hash), null, `${hash} carried a list state it does not name`)
     assert.equal(canonical(fromHash()), 'work/running', `${hash} is not the plain list`)
+  }
+  // A STATE RECENT DOES NOT HAVE OPENS RECENT, SAYING SO (issue 522, row 10):
+  // the tab is named plainly and only the filter wrongly, so the reader lands
+  // on Recent with no state and one 'Ignored state=<value>', not on Live.
+  for (const [hash, state] of [
+    ['#work/running/recent/faild', 'faild'],
+    ['#work/running/recent/dead_lettered', 'dead_lettered'],
+  ] as const) {
+    assert.deepEqual(listOf(hash), { tab: 'recent', state: null }, `${hash} did not open Recent with no state`)
+    assert.deepEqual(fromHash().notice, { kind: 'ignored', pairs: [['state', state]] }, `${hash} did not say what it ignored`)
+    assert.equal(canonical(fromHash()), 'work/running/recent', `${hash} is not written back as Recent`)
   }
   // The drawer's own address is untouched by any of this.
   at('#work/task/task_abc123')
@@ -357,7 +363,11 @@ test('#185: #work/timeline?… opens the Timeline with its view, never a drawer,
   at('#work/timeline')
   assert.equal(fromHash().view ?? null, null)
   assert.equal(canonical(fromHash()), 'work/timeline')
-  // And only the Timeline carries one: a query on any other route is dropped.
+  // A query on a route that does not carry it is dropped.
+  at('#capacity/holders?span=30d')
+  assert.equal(canonical(fromHash()), 'capacity/holders')
+  // The Agents route is OPEN (issue 522): its whole query rides in its view,
+  // a key it does not declare passing through, as on Workflows and Runs.
   at('#work/running?span=30d')
-  assert.equal(canonical(fromHash()), 'work/running')
+  assert.equal(canonical(fromHash()), 'work/running?span=30d')
 })

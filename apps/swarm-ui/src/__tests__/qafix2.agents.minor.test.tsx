@@ -121,7 +121,7 @@ describe('task-012: the open agent’s row is marked, to the eye and to a screen
   it('draws the selection on the open row and on no other', async () => {
     const c = await land([task(OTHER, 'RUNNING'), task(OPEN, 'RUNNING')], OPEN)
     // The opener says so, found by its role and its current state.
-    const opener = screen.getByRole('button', { current: true })
+    const opener = screen.getByRole('link', { current: true })
     // MUTATION: drop `aria-current` from the opener in CompactRow.
     expect(opener.closest('.row')?.getAttribute('data-task-id')).toBe(OPEN)
     for (const env of [WIDE, PHONE]) {

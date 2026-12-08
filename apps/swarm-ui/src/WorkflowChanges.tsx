@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { loadArtifactContent, loadAttempts, artifactRawUrl } from './api'
 import { patchWindow } from './ArtifactViewer'
@@ -31,6 +31,8 @@ import { SEVERITY_LABEL, placeFinding, reviewFindings, withVerdictTriage, type P
 import { TriageChip, useVerdictTriages } from './DecisionCard'
 import { InfoTip } from './InfoTip'
 import { readParam, writeParam } from './routeParams'
+import { RouteParamsContext, useRouteParam } from './routeParam'
+import { AgentRouteContext } from './agentRoute'
 import './styles/changes.css'
 
 /**
@@ -128,6 +130,17 @@ export function changesCount(task: Task | null): { count: number | string | null
  */
 export function AgentChangesPane({ task, file, onFile }: { task: Task; file: string | null; onFile: (path: string) => void }) {
   const [attempts, setAttempts] = useState<{ task: string; rows: AttemptRow[] | null } | null>(null)
+  // THE PANE'S ADDRESS (issue 522): the patch window is `?offset=<bytes>`,
+  // written with replace, and a file the patch does not hold is App's one
+  // not-found ('File in this link not found.', the bar rewritten to
+  // /changes). Outside App (no provider, no agent route) the window is the
+  // pane's own state and an unknown file opens the first, as before.
+  const routed = useContext(RouteParamsContext) !== null
+  const [linkedOffset, setLinkedOffset] = useRouteParam<number | null>('offset', { fallback: null, parse: byteOffset })
+  const agentRoute = useContext(AgentRouteContext)
+  const notFound = agentRoute?.notFound
+  const onMissingFile = useMemo(() => (notFound === undefined ? null : () => notFound('File')), [notFound])
+  const windowAt = routed ? { offset: linkedOffset, onOffset: setLinkedOffset } : null
   useEffect(() => {
     let live = true
     void loadAttempts(task.id).then((r) => {
@@ -149,7 +162,20 @@ export function AgentChangesPane({ task, file, onFile }: { task: Task; file: str
       </div>
     )
   }
-  return <AgentChanges task={task} attempts={attempts.rows} file={file} onFile={onFile} />
+  return <AgentChanges task={task} attempts={attempts.rows} file={file} onFile={onFile} windowAt={windowAt} onMissingFile={onMissingFile} />
+}
+
+/** `offset` as a byte offset: digits only, so a non-numeric or negative value reads as none. */
+function byteOffset(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null
+  const n = Number(raw)
+  return Number.isSafeInteger(n) ? n : null
+}
+
+/** The patch window held by the caller (the route's `offset`) instead of the patch's own state. */
+export interface PatchWindowAt {
+  offset: number | null
+  onOffset: (offset: number | null) => void
 }
 
 /** The tab's content once the attempts are known (null: their read failed). */
@@ -158,11 +184,15 @@ export function AgentChanges({
   attempts,
   file,
   onFile,
+  windowAt,
+  onMissingFile,
 }: {
   task: Task
   attempts: readonly AttemptRow[] | null
   file: string | null
   onFile: (path: string) => void
+  windowAt?: PatchWindowAt | null
+  onMissingFile?: (() => void) | null
 }) {
   const git = gitOf(task)
   const refused = publishRefusals(task, attempts).filter((r) => r.kind === 'credential')
@@ -227,6 +257,8 @@ export function AgentChanges({
         name={src.name}
         file={file}
         onFile={onFile}
+        windowAt={windowAt}
+        onMissingFile={onMissingFile}
         pullRequest={pr ? { url: pr.url, label: `#${pr.number}` } : undefined}
         lead={
           <>
@@ -262,6 +294,8 @@ export function PatchChanges({
   onFile,
   pullRequest,
   lead,
+  windowAt,
+  onMissingFile,
 }: {
   taskId: string
   name: string
@@ -270,8 +304,17 @@ export function PatchChanges({
   pullRequest?: { url: string; label?: string } | undefined
   /** The summary line's facts before the patch's own: the base, a handed-on mark. */
   lead?: ReactNode
+  /** The window's offset held by the route; absent, the patch keeps its own. */
+  windowAt?: PatchWindowAt | null
+  /**
+   * A `file` the WHOLE patch does not hold, once it is read. A window is not
+   * the whole patch, so a file outside it is not said to be missing.
+   */
+  onMissingFile?: (() => void) | null
 }) {
-  const [offset, setOffset] = useState<number | null>(null)
+  const [ownOffset, setOwnOffset] = useState<number | null>(null)
+  const offset = windowAt == null ? ownOffset : windowAt.offset
+  const setOffset = windowAt == null ? setOwnOffset : windowAt.onOffset
   const [state, setState] = useState<{ kind: 'loading' } | { kind: 'error'; error: ApiError } | { kind: 'ok'; data: ArtifactContent }>({
     kind: 'loading',
   })
@@ -390,6 +433,7 @@ export function PatchChanges({
     onFileChange: onFile,
     ...(pullRequest === undefined ? {} : { pullRequest }),
   }
+  const missing = w === null && onMissingFile != null ? { onMissingFile } : {}
   // THE OPEN FILE, RENDERED WHEN IT IS A PAGE, AN SVG OR AN IMAGE (owner,
   // 2026-11-06), as the matrix's file pane draws it; Diff is the viewer below.
   const rendered = file !== null && renderKind(file) !== null
@@ -397,7 +441,7 @@ export function PatchChanges({
   const viewer = (
       <div className="chg-diff">
         {w === null ? (
-          <DiffView patch={data.content} {...view} />
+          <DiffView patch={data.content} {...view} {...missing} />
         ) : (
           <DiffView
             patch={w.patch}

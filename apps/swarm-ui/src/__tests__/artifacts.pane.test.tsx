@@ -443,7 +443,12 @@ describe('Outputs: the answer first, then every file', () => {
     }
     for (const a of drawer().querySelectorAll<HTMLAnchorElement>('a[href]')) {
       const href = a.getAttribute('href') ?? ''
-      expect(href.startsWith('/v1/') || href.startsWith('#'), `a link leaves the API: ${href}`).toBe(true)
+      // The inspector's own pane tabs are links into the app (issue 522, row
+      // 12); every other link goes through the API, never to a bucket.
+      expect(
+        href.startsWith('/v1/') || href.startsWith('#') || href.startsWith('/agents/'),
+        `a link leaves the API: ${href}`,
+      ).toBe(true)
     }
   })
 
@@ -996,7 +1001,7 @@ describe('Inputs: the prompt, the repository, and every staged file', () => {
     expect(link?.textContent, 'the upstream run is not named by its step').toBe('scan')
     expect(link?.getAttribute('href')).toBe(`#work/task/${UP}/artifacts`)
     expect(r.querySelector<HTMLAnchorElement>('a[download]')?.getAttribute('href')).toBe(rawHref(UP, 'scan.md', 'attachment'))
-    fireEvent.click(r.querySelector('button.art-open')!)
+    fireEvent.click(r.querySelector('a.art-open')!)
     await waitFor(() => expect(inputs.querySelector('.art-viewer .art-md h4')?.textContent).toBe('Scan'))
     expect(api.count(`/v1/tasks/${UP}/artifacts/content`), 'the staged file was not read from its upstream run').toBe(1)
   })
@@ -1007,7 +1012,7 @@ describe('Inputs: the prompt, the repository, and every staged file', () => {
     const r = row(inputs, 'scan.md')
     expect(r.textContent).toMatch(/2 KiB/)
     expect(r.textContent, 'a staged size is drawn as zero').not.toMatch(/0 B/)
-    fireEvent.click(r.querySelector('button.art-open')!)
+    fireEvent.click(r.querySelector('a.art-open')!)
     await waitFor(() => expect(inputs.textContent).toMatch(/removed from the upstream run/))
   })
 })

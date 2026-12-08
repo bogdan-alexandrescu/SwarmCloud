@@ -385,7 +385,7 @@
       "count": 2
     },
     "sonarjs/no-nested-conditional": {
-      "count": 12
+      "count": 11
     },
     "sonarjs/no-nested-template-literals": {
       "count": 1
@@ -558,7 +558,7 @@
       "count": 1
     },
     "sonarjs/prefer-read-only-props": {
-      "count": 19
+      "count": 18
     },
     "sonarjs/regex-complexity": {
       "count": 1
@@ -2291,10 +2291,7 @@
       "count": 1
     },
     "sonarjs/no-nested-conditional": {
-      "count": 11
-    },
-    "sonarjs/no-nested-template-literals": {
-      "count": 1
+      "count": 10
     },
     "sonarjs/prefer-read-only-props": {
       "count": 3
