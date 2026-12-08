@@ -1,0 +1,38 @@
+{"q": "why did merge step pages need more detail than one stalled-on-CI line", "path": "docs/waiting.md", "heading": "Why it exists", "line": 8}
+{"q": "why is the window before an unreached execution is reclaimed 480 seconds not 300", "path": "docs/concurrency.md", "heading": "7. Timeouts that keep accounting honest", "line": 242}
+{"q": "how many rows does a judgement ledger keep per attempt and where is it written", "path": "docs/jev-data-flow.md", "heading": "What each audit line records", "line": 164}
+{"q": "what stops two scheduler ticks from firing the same scheduled run twice", "path": "docs/schedules.md", "heading": "2.2 Exactly once per slot", "line": 555}
+{"q": "what upper bound can the self-adjusting concurrency target never exceed", "path": "docs/quota-management.md", "heading": "The invariant that must never break", "line": 201}
+{"q": "which files count as a lane's territory for locking", "path": "docs/lane-queue.md", "heading": "4.1 Where the territory comes from", "line": 211}
+{"q": "how does a browser agent keep the same outbound IP address through a login", "path": "docs/browser-egress.md", "heading": "2.4 Sticky sessions: one IP for an attempt, and for a sign-in", "line": 283}
+{"q": "is raising pool limits enough to grow the fleet, or do services need more instances", "path": "docs/scaling.md", "heading": "1. Scale the pools, not the services", "line": 8}
+{"q": "how do I enable a new API refusal code in a deployment", "path": "docs/api-refusals.md", "heading": "Turning a refusal on", "line": 56}
+{"q": "can a request header make me act in a workspace I do not belong to", "path": "docs/multi-tenancy.md", "heading": "The tenant switcher: `X-Swarm-Tenant` selects, it never grants", "line": 228}
+{"q": "how many shards should the suite gate use given what each costs", "path": "docs/suite-gate.md", "heading": "4. What it costs, and how to pick N", "line": 113}
+{"q": "are cancelled runs counted in the success rate", "path": "docs/outcomes.md", "heading": "The rate excludes cancels (owner decision)", "line": 32}
+{"q": "why doesn't a live heartbeat show that a stuck Chromium agent is healthy", "path": "docs/runbooks/browser-eviction.md", "heading": "What \"no progress\" means, and what it does not", "line": 74}
+{"q": "how long does the merge queue wait to collect pull requests before it starts a run", "path": "docs/runbooks/merge-train.md", "heading": "Gathering a train: six ready or twenty minutes", "line": 310}
+{"q": "why can't tenant removal steps be reshuffled, like deleting the service account before draining", "path": "docs/runbooks/tenant-offboarding.md", "heading": "The order, and why it is this order", "line": 209}
+{"q": "why does a laptop not publish releases itself", "path": "docs/runbooks/release.md", "heading": "Why it is split this way", "line": 11}
+{"q": "why did pull requests merge unlabelled after a push when the label was removed", "path": "docs/runbooks/merge-app.md", "heading": "The App also turns auto-merge off", "line": 70}
+{"q": "why did the container image repository balloon in size", "path": "docs/runbooks/registry-cleanup.md", "heading": "Why", "line": 19}
+{"q": "why can't the vendor's controller provide private-network egress on our managed cluster", "path": "docs/runbooks/tailscale-egress.md", "heading": "Why not the Tailscale Kubernetes operator", "line": 29}
+{"q": "why was the CI deploy identity's trust narrowed from every workflow on main", "path": "docs/runbooks/deployer-trust-pin.md", "heading": "Why", "line": 11}
+{"q": "why do image builds copy outside dependencies into our own registry", "path": "docs/runbooks/build-mirror.md", "heading": "Why", "line": 12}
+{"q": "how do I interpret a failing probe run that says the grant was allowed", "path": "docs/runbooks/iam-refusal-probe.md", "heading": "What each outcome means", "line": 101}
+{"q": "how do I preview rendered manifests without changing the cluster", "path": "docs/runbooks/gke-dispatch-redispatch.md", "heading": "1. Look before you apply", "line": 61}
+{"q": "why can an agent in one tenant's pod reach another tenant's documents today", "path": "docs/runbooks/isolation-cutover.md", "heading": "1. What changes and why", "line": 44}
+{"q": "how do I roll the step spec signing key to a new version", "path": "docs/runbooks/spec-signing-rollout.md", "heading": "Rotation", "line": 215}
+{"q": "why is a step timeout not enough to limit an agent's spend", "path": "docs/design/agent-budget.md", "heading": "1. Why", "line": 6}
+{"q": "why can't a parent agent poll for its sub-task progress", "path": "docs/design/child-tasks.md", "heading": "Why not let the agent poll", "line": 52}
+{"q": "how does holding refused agents avoid creating infrastructure demand", "path": "docs/design/dispatch-refusals.md", "heading": "Why parking keeps invariant 1", "line": 105}
+{"q": "why can a workflow run just a single reviewed repair cycle", "path": "docs/design/fix-loop.md", "heading": "2.2 Why only one review-fix round compiles", "line": 84}
+{"q": "why can't the platform add someone to a group or enumerate groups", "path": "docs/design/join-requests.md", "heading": "1.2 The platform cannot write a group, and cannot list one", "line": 76}
+{"q": "is there a measured bill for running the largest model on trivial steps", "path": "docs/design/model-per-step.md", "heading": "1.2 What it costs", "line": 95}
+{"q": "what audit finding motivated skipping pods for repeat reviews after a merge verdict", "path": "docs/design/no-pod-rereview.md", "heading": "Why", "line": 10}
+{"q": "where is a caller's admin status computed rather than stored", "path": "docs/design/workspace-roles.md", "heading": "1.1 Roles today are derived, never stored", "line": 88}
+{"q": "why not just cancel a workflow when someone wants spending stopped temporarily", "path": "docs/design/workflow-pause.md", "heading": "0. Why pause, and why it is not cancel", "line": 35}
+{"q": "how are duplicate secret names across scopes resolved before release", "path": "docs/design/secrets-scopes.md", "heading": "2.4 One name in several scopes", "line": 222}
+{"q": "what permissions does a tenant's worker identity hold on the database", "path": "docs/design/tenant-settings-integrity.md", "heading": "1.1 Who can write what", "line": 58}
+{"q": "what does the agent get told when a fetch is refused for size", "path": "docs/design/git-fetch-shallow-clones.md", "heading": "2.3 too_large gives the agent no next step", "line": 150}
+{"q": "which follow-up commits are still rejected by the merge step", "path": "docs/design/merging-without-a-laptop.md", "heading": "3.3 What stays refused", "line": 194}
