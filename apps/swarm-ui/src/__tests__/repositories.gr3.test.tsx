@@ -29,7 +29,7 @@
 // worker case never sees its status, red).
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { repo, serve, sha, visible } from './repofixture'
@@ -423,11 +423,12 @@ describe('the graph after the live QA', () => {
     routes()
     await mount()
     await waitFor(() => expect(nodes()).toHaveLength(4), WAIT)
-    fireEvent.click(within(document.querySelector('.rg-tools')!).getByRole('radio', { name: 'Call graph' }))
-    expect(within(document.querySelector('.rg-tools')!).getByRole('radio', { name: 'Call graph' }).getAttribute('aria-checked')).toBe('true')
+    const views = screen.getByRole('radiogroup', { name: 'Graph view' })
+    fireEvent.click(within(views).getByRole('radio', { name: 'Call graph' }))
+    expect(within(views).getByRole('radio', { name: 'Call graph' }).getAttribute('aria-checked')).toBe('true')
     expect(window.location.search).toBe('')
-    fireEvent.click(within(document.querySelector('.rg-tools')!).getByRole('radio', { name: 'Modules' }))
-    expect(within(document.querySelector('.rg-tools')!).getByRole('radio', { name: 'Modules' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(within(views).getByRole('radio', { name: 'Modules' }))
+    expect(within(views).getByRole('radio', { name: 'Modules' }).getAttribute('aria-checked')).toBe('true')
     window.history.replaceState(null, '', '/')
   })
 

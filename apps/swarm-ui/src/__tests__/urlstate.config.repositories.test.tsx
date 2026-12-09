@@ -43,11 +43,13 @@ afterEach(() => {
 })
 
 const heading = () => screen.findByRole('heading', { level: 1, name: 'example-org/example-api' })
-const current = () => document.querySelector('nav[aria-label="Repository"] a[aria-current="page"]')?.textContent ?? null
-const impact = () => document.querySelector<HTMLElement>('.ri-impact')!
+const current = () =>
+  within(screen.getByRole('navigation', { name: 'Repository' })).getAllByRole('link').find((a) => a.getAttribute('aria-current') === 'page')?.textContent ?? null
+const impact = () => screen.getByRole('region', { name: 'Impact' })
+const selects = (calls: { method: string; url: string; body: unknown }[]) => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/tests:select')).map((c) => c.body)
 const posts = (calls: { method: string; url: string; body: unknown }[]) => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/impact')).map((c) => c.body)
 
-async function ask(kind: 'Pull request' | 'Commit', value: string) {
+function ask(kind: 'Pull request' | 'Commit', value: string) {
   fireEvent.click(within(impact()).getByRole('radio', { name: kind }))
   fireEvent.change(within(impact()).getByLabelText(kind === 'Commit' ? 'Commit sha' : 'Pull request number'), { target: { value } })
   fireEvent.click(within(impact()).getByRole('button', { name: 'Show impact' }))
@@ -109,19 +111,19 @@ describe('rows 15-17: the change Impact asks about is the address’s', () => {
     await mountApp(`/config/repositories/${ID}/impact`)
     await heading()
     const before = window.history.length
-    await ask('Pull request', '57')
+    ask('Pull request', '57')
     // MUTATION: keep the asked change in useState -> the bar stays bare.
     await waitFor(() => expect(bar()).toBe(`/config/repositories/${ID}/impact?pr=57`))
     expect(window.history).toHaveLength(before + 1)
     const commit = sha('9d8c7b6')
-    await ask('Commit', commit)
+    ask('Commit', commit)
     await waitFor(() => expect(barKey('commit')).toBe(commit))
     expect(barKey('pr')).toBeNull()
     expect(window.history).toHaveLength(before + 2)
     await waitFor(() => expect(posts(calls)).toEqual([{ pull_request: 57 }, { commit }]))
     window.history.back()
     await waitFor(() => expect(bar()).toBe(`/config/repositories/${ID}/impact?pr=57`))
-    await waitFor(() => expect((within(impact()).getByLabelText('Pull request number') as HTMLInputElement).value).toBe('57'))
+    await waitFor(() => expect(within(impact()).getByLabelText<HTMLInputElement>('Pull request number').value).toBe('57'))
   })
 
   it('opens a pasted ?commit= link on that commit', async () => {
@@ -141,7 +143,7 @@ describe('rows 15-17: the change Impact asks about is the address’s', () => {
     navigate(`/config/repositories/${ID}/impact?pr=58`)
     // MUTATION: copy `pr` into useState once -> 57 stays asked.
     await waitFor(() => expect(posts(calls)).toEqual([{ pull_request: 57 }, { pull_request: 58 }]))
-    await waitFor(() => expect((within(impact()).getByLabelText('Pull request number') as HTMLInputElement).value).toBe('58'))
+    await waitFor(() => expect(within(impact()).getByLabelText<HTMLInputElement>('Pull request number').value).toBe('58'))
   })
 
   it('says a ?pr= that is no number once, and asks nothing', async () => {
@@ -164,7 +166,7 @@ describe('row 24: the Test map’s filter and asked paths ride as ?q= and ?path=
     // MUTATION: keep the filter in useState('') -> the box is empty.
     expect((await filter()).value).toBe('common')
     // MUTATION: keep the asked paths in useState -> nothing is posted.
-    await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/tests:select')).map((c) => c.body)).toEqual([{ paths: ['src/a.py', 'src/b.py'] }]))
+    await waitFor(() => expect(selects(calls)).toEqual([{ paths: ['src/a.py', 'src/b.py'] }]))
     expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Paths to look up' }).value).toBe('src/a.py,src/b.py')
   })
 

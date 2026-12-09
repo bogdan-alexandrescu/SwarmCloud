@@ -59,7 +59,7 @@ export function api(extra: Handler = () => null): Call[] {
         },
       }
     }
-    const u = new URL(url, 'http://x')
+    const u = new URL(url, 'https://x')
     if (m === 'GET' && u.pathname === `/v1/repositories/${ID}`) return { status: 200, body: DETAIL }
     if (m === 'GET' && u.pathname === `/v1/repositories/${ID}/index`) return { status: 200, body: liveIndex(ID) }
     if (m === 'GET' && u.pathname === `/v1/repositories/${ID}/graph`) return { status: 200, body: GRAPH }
