@@ -136,7 +136,7 @@ describe('Platform people through App', () => {
     const row = grid()!.querySelector<HTMLElement>('tbody tr[data-email="carl@example.com"]')!
     fireEvent.click(within(row).getByRole('button', { name: 'Manage' }))
     await screen.findByRole('dialog', { name: 'Manage carl@example.com' }, WAIT)
-    await waitFor(() => expect(bar()).toBe('/admin/people?person=carl%40example.com&q=carl'))
+    await waitFor(() => expect(bar()).toBe('/admin/people?q=carl&person=carl%40example.com'))
     await settle()
     expect(window.history).toHaveLength(before + 1)
     await act(async () => {

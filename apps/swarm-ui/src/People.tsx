@@ -18,6 +18,8 @@ import { classifyFailure, route, TENANT_HEADER, write, type ApiError, type Error
 import { trapTab } from './focus'
 import { ApprovedWaiting, JobSteps, waitingOf } from './OnboardingWorkspace'
 import { PersonName } from './PersonName'
+import { LinkNotice, RouteParamsContext, useRouteParamOrLocal, useRouteWrite } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 import { groupWorkspaceName, useStoredRoles } from './Profile'
 import { Mark } from './primitives'
 import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
@@ -2618,6 +2620,8 @@ interface GridView<R> {
   typed: string
   setTyped: (v: string) => void
   choose: (key: string) => void
+  /** 'Workspace in this link not found.', once, when the address named one this read does not serve. */
+  notice: LinkNoticeData | null
 }
 
 /**
@@ -2626,9 +2630,34 @@ interface GridView<R> {
  * what was typed. Both read the list already loaded; neither asks the API.
  */
 function useGridView<R extends GridRow>(rows: readonly R[], columns: PeopleWorkspaceColumn[] | null): GridView<R> {
-  const [chosen, setChosen] = useState(rememberedWorkspace)
-  const [typed, setTyped] = useState('')
+  // THE WORKSPACE AND THE SEARCH RIDE ON THE ADDRESS (issue 527): `?workspace=`
+  // and `?q=`, each written in place. Mounted with no route, each is this
+  // component's own state, so the controls still work.
+  const routed = useContext(RouteParamsContext) !== null
+  const [addressed, setAddressed] = useRouteParamOrLocal<string | null>('workspace', { fallback: null })
+  const [typed, setTyped] = useRouteParamOrLocal<string>('q', { fallback: '' })
+  // The device's stored choice, read once: it serves only while the address
+  // names none. A link never overwrites it; only the reader's own choice does.
+  const [stored, setStored] = useState(rememberedWorkspace)
+  const [notice, setNotice] = useState<LinkNoticeData | null>(null)
+  const chosen = addressed ?? stored
   const column = columns?.find((c) => c.tenant_id === chosen) ?? null
+  useEffect(() => {
+    // Nothing is judged until the columns are read: an unread grid serves no workspace yet.
+    if (!routed || columns === null) return
+    const served = (key: string) => columns.some((c) => c.tenant_id === key)
+    if (addressed !== null) {
+      if (served(addressed)) return
+      // THE LINK NAMED A WORKSPACE THIS READ DOES NOT SERVE: every workspace,
+      // the key removed in place, said once; the stored choice does not step in.
+      setStored(EVERY)
+      setAddressed(null)
+      setNotice({ kind: 'not-found', thing: 'Workspace' })
+      return
+    }
+    // The address names none and storage holds one this read serves: the bar names what is shown, in place.
+    if (stored !== EVERY && served(stored)) setAddressed(stored)
+  }, [routed, columns, addressed, stored, setAddressed])
   const q = typed.trim().toLowerCase()
   const matches = (r: R) => q === '' || r.email.toLowerCase().includes(q) || (r.display_name ?? '').toLowerCase().includes(q)
   const held = rows.filter((r) => column === null || HOLDS_ROLE.has(r.roles?.[column.tenant_id] ?? null))
@@ -2640,9 +2669,11 @@ function useGridView<R extends GridRow>(rows: readonly R[], columns: PeopleWorks
     typed,
     setTyped,
     choose: (key) => {
-      setChosen(key)
+      setStored(key)
+      setAddressed(key === EVERY ? null : key)
       rememberWorkspace(key)
     },
+    notice,
   }
 }
 
@@ -2730,7 +2761,8 @@ function ScopedBody({ doc, reload }: { doc: ScopedPeopleDoc & JoinFields; reload
   const rows: ScopedPersonRow[] = Array.isArray(doc.people) ? doc.people : []
   const phone = usePhoneTables()
   const names = listed(columns.map((c) => c.display_name))
-  const view = useGridView(rows, columns)
+  // An unread workspaces list serves no workspace yet: the hook judges no address against it.
+  const view = useGridView(rows, Array.isArray(doc.workspaces) ? columns : null)
   const shown = view.columns ?? columns
   // JOIN-UI-ADMIN (S5f): the requests to join these workspaces are this reader's to decide.
   const joins = openJoins(doc)
@@ -2776,6 +2808,7 @@ function ScopedBody({ doc, reload }: { doc: ScopedPeopleDoc & JoinFields; reload
           </span>
         }
       >
+        <LinkNotice notice={view.notice} />
         {rows.length > 0 && <FindPerson view={view} />}
         <MembersUnread columns={columns} reads={members} />
         {rows.length === 0 ? (
@@ -2849,9 +2882,27 @@ function PeopleBody({ doc, reload, named = [] }: { doc: PeopleDoc & JoinFields; 
   const rows = pendingFirst(Array.isArray(doc.people) ? doc.people : [])
   const phone = usePhoneTables()
   // The drawer follows the person, not a snapshot of their row: each read
-  // redraws it from the list, so a decision made in it shows there.
-  const [managing, setManaging] = useState<string | null>(null)
+  // redraws it from the list, so a decision made in it shows there. WHO IS
+  // OPEN RIDES ON THE ADDRESS (issue 527): `?person=<email>`, the one id a
+  // person has in this API; opening pushes, so Back closes it, and the drawer
+  // follows the address across Back and Forward with no copy of its own.
+  const [managing, setManaging] = useRouteParamOrLocal<string | null>('person', { fallback: null })
   const managed = managing === null ? null : (rows.find((r) => r.email === managing) ?? null)
+  const routedPerson = useContext(RouteParamsContext) !== null
+  const routeWrite = useRouteWrite().write
+  const [personNotice, setPersonNotice] = useState<LinkNoticeData | null>(null)
+  useEffect(() => {
+    // This body draws only a read list, so a person no row holds is not one still loading.
+    if (managing === null || managed !== null) return
+    if (!routedPerson) {
+      // No route, so no link: the drawer was this page's own, and its row is gone.
+      setManaging(null)
+      return
+    }
+    // Removed in place, said once; nothing that was open closes.
+    routeWrite({ person: null }, false)
+    setPersonNotice({ kind: 'not-found', thing: 'Person' })
+  }, [managing, managed, routeWrite, routedPerson, setManaging])
   const all = gridColumns(doc)
   const view = useGridView(rows, all)
   const columns = view.columns
@@ -2898,6 +2949,8 @@ function PeopleBody({ doc, reload, named = [] }: { doc: PeopleDoc & JoinFields; 
         }
       >
         <SaidLine said={said} />
+        <LinkNotice notice={view.notice} />
+        <LinkNotice notice={personNotice} />
         {rows.length > 0 && <FindPerson view={view} />}
         {all !== null && <MembersUnread columns={all} reads={members} />}
         {rows.length === 0 ? (

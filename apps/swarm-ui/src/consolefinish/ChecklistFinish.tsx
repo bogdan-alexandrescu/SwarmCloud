@@ -30,7 +30,7 @@
  * takes is the route's `typical_s`, and without it the page says so rather
  * than guess.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CapacityCard,
   ConsoleChecks,
@@ -62,6 +62,8 @@ import {
 import { restartSetupSmoke, type SetupPluginsStep, type SetupState } from '../api'
 import { About, Explained } from '../AdminSetupHealth'
 import { Button, Chip, CodeBlock, Tag } from '../components'
+import { LinkNotice, RouteParamsContext, useRouteParamOrLocal } from '../routeParam'
+import { refusedPairs } from '../routeParams'
 import '../styles/admin-setup.css'
 import '../styles/console-finish.css'
 
@@ -87,6 +89,14 @@ interface Wait {
 }
 
 export type LineKey = 'cloud' | 'sign-in-client' | 'github' | 'team' | 'accounts' | 'smoke' | 'verify' | 'send' | 'plugins'
+
+/** Every line key, in the checklist's order: what `?step=` takes. */
+export const LINE_KEYS: readonly LineKey[] = ['cloud', 'sign-in-client', 'github', 'team', 'accounts', 'smoke', 'verify', 'send', 'plugins']
+
+/** `?step=`'s reading: a line key, else null (none named). */
+export function asLineKey(raw: string): LineKey | null {
+  return (LINE_KEYS as readonly string[]).includes(raw) ? (raw as LineKey) : null
+}
 
 /** One line of the compact checklist. */
 export interface Line {
@@ -793,7 +803,16 @@ export function ChecklistFinish({ state, now, onChanged, callback }: { state: Se
   const reread = useCallback(() => changed.current?.(), [])
   const githubAct = useAction(reread)
   useAutoSelfCheck(state, githubAct)
-  const [picked, setPicked] = useState<LineKey | null>(null)
+  // THE STEP PICKED RIDES ON THE ADDRESS (issue 527): `?step=<line key>`, a
+  // push, so Back undoes a pick and a link opens on it; a value that is no
+  // line key reads as none and is said once. NOT ON GITHUB'S CALLBACK PAGE:
+  // that route's view is GitHub's own query, so a pick there stays local.
+  const [addressed, setAddressed] = useRouteParamOrLocal<LineKey | null>('step', { fallback: null, parse: asLineKey })
+  const [own, setOwn] = useState<LineKey | null>(null)
+  const picked = callback === undefined ? addressed : own
+  const setPicked = callback === undefined ? setAddressed : setOwn
+  const route = useContext(RouteParamsContext)
+  const refused = callback === undefined ? refusedPairs(route?.view, { step: (raw) => asLineKey(raw) !== null }) : []
   const plug = usePluginsStep(state.steps?.plugins ?? null, reread)
   const flash = useUndoneFlash(plug.undone)
   const ls = finishLines(state, nowMs, plug.step).map((l) => (flash && l.key === 'plugins' ? { ...l, undone: true } : l))
@@ -805,7 +824,7 @@ export function ChecklistFinish({ state, now, onChanged, callback }: { state: Se
     if (k === null || typeof window.matchMedia !== 'function' || !window.matchMedia(NARROW).matches) return
     const el = right.current
     if (el !== null && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  }, [])
+  }, [setPicked])
   const following = picked === null && callback === undefined
   // A picked line a later read no longer draws (a route that stopped serving the plugin step) is followed past.
   const selected: LineKey = callback !== undefined ? 'github' : picked !== null && ls.some((l) => l.key === picked) ? picked : nextLineKey(ls)
@@ -821,6 +840,7 @@ export function ChecklistFinish({ state, now, onChanged, callback }: { state: Se
   return (
     <section className="cfc-finish" aria-label="Install setup">
       <TerminalLine state={state} ls={ls} nowMs={nowMs} />
+      <LinkNotice notice={refused.length > 0 ? { kind: 'ignored', pairs: refused } : null} />
       <div className="cfc-grid">
         <div className="cfc-left">
           <CompactList ls={ls} selected={selected} following={following} onPick={pick} nowMs={nowMs} onePerson={isOnePerson(state)} />

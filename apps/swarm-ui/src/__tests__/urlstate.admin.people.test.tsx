@@ -78,13 +78,13 @@ function api(held = false): { release: () => void } {
   let release = () => {}
   const gate = held ? new Promise<void>((resolve) => { release = resolve }) : Promise.resolve()
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input)
+    const url = input instanceof Request ? input.url : String(input)
     if (url === '/v1/admin/people') {
       await gate
       return json(DOC)
     }
     return json({ detail: 'Not Found' }, 404)
-  }) as unknown as typeof fetch
+  })
   return { release: () => release() }
 }
 
@@ -144,7 +144,7 @@ const heads = () => [...grid().querySelectorAll<HTMLElement>('thead th')].map((t
 const emails = () => [...grid().querySelectorAll<HTMLElement>('tbody tr')].map((tr) => tr.dataset.email)
 const filter = () => within(grid().querySelector<HTMLElement>('.c-card-h')!).getByRole('group', { name: 'Workspace' })
 const pressed = () => within(filter()).getAllByRole('button').find((b) => b.getAttribute('aria-pressed') === 'true')?.textContent
-const find = () => within(grid()).getByRole('searchbox', { name: 'Find a person' }) as HTMLInputElement
+const find = () => within(grid()).getByRole<HTMLInputElement>('searchbox', { name: 'Find a person' })
 const rowOf = (email: string) => grid().querySelector<HTMLElement>(`tbody tr[data-email="${email}"]`)!
 const notices = () => [...document.querySelectorAll('[role="status"]')].map((e) => (e.textContent ?? '').trim()).filter((t) => t.endsWith('in this link not found.'))
 const loaded = () => waitFor(() => expect(document.querySelector('.pp-people tbody tr')).not.toBeNull(), WAIT)
