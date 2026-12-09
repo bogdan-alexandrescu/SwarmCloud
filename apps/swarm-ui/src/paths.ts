@@ -61,6 +61,28 @@ const OLD_API_READS_PATHS: readonly string[] = ['/reference', '/api-reads']
 export const GITHUB_CALLBACK_ADDRESS = 'onboarding/github/callback'
 export const GITHUB_CALLBACK_PATH = '/onboarding/github/callback'
 
+/** The callback's `code`, `state` and `error` as the address carried them, each null when absent. */
+export interface GitHubCallbackParams {
+  readonly code: string | null
+  readonly state: string | null
+  readonly error: string | null
+}
+
+/**
+ * THE CALLBACK'S QUERY, READ BY APP AS IT FIRST RENDERS (issue 526), before
+ * its normalise effect rewrites the bar to the bare path: a page that mounts
+ * later (behind a takeover, after a suspension) is handed what the link
+ * carried instead of reading a bar already scrubbed. Null on any other path,
+ * so no other page's `code` or `state` is ever held. Never logged.
+ */
+export function githubCallbackFrom(pathname: string, search: string): GitHubCallbackParams | null {
+  let path = pathname
+  while (path.endsWith('/')) path = path.slice(0, -1)
+  if (path !== GITHUB_CALLBACK_PATH) return null
+  const q = new URLSearchParams(search)
+  return { code: q.get('code'), state: q.get('state'), error: q.get('error') }
+}
+
 /**
  * ADMIN › SETUP'S ONE-TIME LINK (DAYONE-SETUP-UI-5B; part of archived issue 2688): swarm-api
  * mints `/admin/setup/link/<token>` (`setup_links.LINK_FORM`) for a Claude

@@ -251,15 +251,19 @@ describe('Chosen is every grant under the owner (RSA-29)', () => {
 describe('the tab is in the address (RSA-28)', () => {
   // Members was the switch's second view until GA-MOVE-VIEWS moved it to
   // People and roles (ga.moveviews.test.tsx); the address now carries the tab.
-  it('writes ?view=choose, and a mount on it opens Choose repositories', async () => {
+  // The router writes it (issue 526; urlstate.config.github.test.tsx): mounted
+  // on its own the page links each tab's address and reads the one it opened on.
+  it('links ?view=choose, and a mount on it opens Choose repositories', async () => {
     api()
     const first = await mount()
-    fireEvent.click(screen.getByRole('tab', { name: 'Choose repositories' }))
-    expect(new URLSearchParams(window.location.search).get('view')).toBe('choose')
+    const choose = screen.getByRole('tab', { name: 'Choose repositories' })
+    expect(new URL(choose.getAttribute('href') ?? '', window.location.origin).searchParams.get('view')).toBe('choose')
+    fireEvent.click(choose)
+    expect(choose.getAttribute('aria-selected')).toBe('true')
     first.unmount()
-    await mount()
+    await mount('choose')
     expect(screen.getByRole('tab', { name: 'Choose repositories' }).getAttribute('aria-selected')).toBe('true')
     fireEvent.click(screen.getByRole('tab', { name: 'Connection' }))
-    expect(window.location.search).toBe('')
+    expect(screen.getByRole('tab', { name: 'Connection' }).getAttribute('aria-selected')).toBe('true')
   })
 })

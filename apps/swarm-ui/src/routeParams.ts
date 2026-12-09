@@ -111,6 +111,12 @@ export type PluginPageTab = (typeof PLUGIN_PAGE_TABS)[number]
 /** Config › Plugins' catalogue filter, its `?filter=` values (`all`: absent). */
 export const PLUGIN_FILTERS = ['all', 'built_in', 'platform', 'workspace'] as const
 export type PluginFilter = (typeof PLUGIN_FILTERS)[number]
+/** GitHub access' tabs as `?view=` names them: Choose repositories; Connection is the bare path. */
+export const GITHUB_ACCESS_VIEWS = ['choose'] as const
+export type GitHubAccessView = (typeof GITHUB_ACCESS_VIEWS)[number]
+/** The repository chooser's Show filter, its `?only=` values (`all`: absent). */
+export const GITHUB_CHOOSER_ONLY = ['all', 'chosen'] as const
+export type GitHubChooserOnly = (typeof GITHUB_CHOOSER_ONLY)[number]
 
 
 /** THE REGISTRY, keyed `<sectionId>/<tab>`: each route's keys, in the order canonical writes them. */
@@ -150,8 +156,18 @@ export const ROUTE_PARAMS = {
   'automate/pipeline': {
     params: { source: text('replace'), state: text('replace', { sharesReservedName: true }), waits: text('replace'), stage: text('replace') },
   },
-  // GitHub access' Choose repositories tab.
-  'config/github': { params: { view: text('push') } },
+  // GitHub access' Choose repositories tab (any other view opens Connection,
+  // said once), the owner picked there, and its repository list's search,
+  // page and All | Chosen filter (issue 526).
+  'config/github': {
+    params: {
+      view: oneOfOrNone<GitHubAccessView>(GITHUB_ACCESS_VIEWS, 'push'),
+      owner: text('replace'),
+      q: text('replace'),
+      page: { parse: (raw: string) => (/^[1-9]\d{0,4}$/.test(raw) ? Number(raw) : null), fallback: 1, history: 'replace' as const },
+      only: oneOf<GitHubChooserOnly>(GITHUB_CHOOSER_ONLY, 'all', 'replace'),
+    },
+  },
   // A Pools row a link named; Holders filtered by pool and tenant.
   'capacity/pools': { params: { pool: text('push') } },
   'capacity/holders': { params: { pool: text('replace'), tenant: text('replace') } },

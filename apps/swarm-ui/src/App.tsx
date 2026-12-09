@@ -36,7 +36,7 @@ import {
 } from './fetch'
 import { useCardBridge, useHelpDisclosure, useEdgeSafePlacement } from './HelpCard'
 import { HELP as HELP_TOPICS, HELP_GROUPS, HELP_ROUTE, TOPIC_IDS, type TopicId } from './help'
-import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, agentRouteView, bareAddressToPath, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress, withQuery } from './paths'
+import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, agentRouteView, bareAddressToPath, githubCallbackFrom, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress, withQuery, type GitHubCallbackParams } from './paths'
 import { GitHubCallbackScreen } from './GitHubConnect'
 import { ADMIN_PLUGINS_PATH, adminPluginPath, catalogueCards, configPluginPath, isBuiltInPluginId, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
 import { PluginSettingsForm } from './PluginSettingsForm'
@@ -50,7 +50,7 @@ import { NotificationBell } from './Notifications'
 import { routedClick, Segmented, ToneMark } from './components'
 import { LinkNotice, RouteParamsProvider } from './routeParam'
 import { readWorkspace, useWorkspaceAddress, writeWorkspace } from './workspaceRoute'
-import { REGISTRY, decodeSegment, readParam, routeKeys, splitQuery, type LinkNoticeData } from './routeParams'
+import { REGISTRY, decodeSegment, readParam, readParams, routeKeys, splitQuery, type LinkNoticeData } from './routeParams'
 import { Mark } from './primitives'
 import { helpPageOf } from './helpPage'
 import { SetupCard } from './Onboarding'
@@ -93,10 +93,11 @@ import { backLabel, filterQueryString, parseWorkflowQuery } from './workflowlist
  * from its helper module: in an import cycle, a name re-exported through a
  * screen that is still evaluating is undefined (a test holds this).
  *
- * THE GITHUB CALLBACK STAYS EAGER. `GitHubCallbackScreen` reads the code and
- * the state from the address as it mounts, and the router takes that query
- * out of the bar (`canonical`). Loaded lazily it mounts after the rewrite and
- * finds nothing to finish (a callback test covers the router case).
+ * THE GITHUB CALLBACK STAYS EAGER. App reads the code and the state off the
+ * address as it first renders (`githubCallback`, issue 526) and hands them to
+ * `GitHubCallbackScreen`, so a page mounted after the router took that query
+ * out of the bar (`canonical`) still finishes; eager, it needs no chunk read
+ * to do so (callback tests cover the router case and a later mount).
  */
 const ActivityScreen = lazy(() => import('./Activity').then((m) => ({ default: m.ActivityScreen })))
 const TenantsScreen = lazy(() => import('./Activity').then((m) => ({ default: m.TenantsScreen })))
@@ -1598,6 +1599,19 @@ export function canonical(r: Route): string {
     const filter = readParam('config/plugins', r.view, 'filter')
     if (filter !== 'all') return `${CONFIG}/${PLUGINS_TAB}?filter=${filter}`
   }
+  // GitHub access' tab, owner and chooser (issue 526): each through its
+  // reading, so a refused value (said by the page) and a default leave the bar.
+  if (r.sectionId === CONFIG && r.tab === 'github' && r.view) {
+    const v = readParams('config/github', r.view)
+    const q = new URLSearchParams()
+    if (v.view !== null) q.set('view', v.view)
+    if (v.owner !== null) q.set('owner', v.owner)
+    if (v.q !== null) q.set('q', v.q)
+    if (v.page !== 1) q.set('page', String(v.page))
+    if (v.only !== 'all') q.set('only', v.only)
+    const s = q.toString()
+    return s === '' ? `${CONFIG}/github` : `${CONFIG}/github?${s}`
+  }
   // One workspace's page: `admin/workspaces/<tenant>?tab=<tab>` (paths.ts).
   const wsPage = workspacePageOf(r)
   if (wsPage !== null) return workspacePageAddress(wsPage.tenant, wsPage.tab)
@@ -1691,6 +1705,24 @@ export function App() {
     if (onSecretsPage) secretsLinkShown.current = true
     else if (secretsLinkShown.current) secretsLink.current = null
   }, [onSecretsPage])
+  // THE GITHUB CALLBACK'S CODE, STATE AND ERROR
+  // (paths.ts `githubCallbackFrom`; issue 526), read here for the secrets link's
+  // reason: the normalise effect rewrites the bar to the bare callback path,
+  // and the page may mount later than this render. Held in this ref alone --
+  // never logged, never written into a route, a URL or storage -- and handed
+  // over once: `takeGithubCallback` returns it and forgets it, and leaving the
+  // page drops it unused.
+  const githubCallback = useRef<GitHubCallbackParams | null>(
+    typeof window === 'undefined' ? null : githubCallbackFrom(window.location.pathname, window.location.search))
+  const takeGithubCallback = useCallback((): GitHubCallbackParams | null => {
+    const held = githubCallback.current
+    githubCallback.current = null
+    return held
+  }, [])
+  const onGithubCallback = at.missing == null && at.taskId === null && at.sectionId === GITHUB_CALLBACK
+  useEffect(() => {
+    if (!onGithubCallback) githubCallback.current = null
+  }, [onGithubCallback])
   // THE QA CREDENTIAL LINK'S TARGET AND TOKEN (lane VQ6-ROUTE; paths.ts
   // `QA_LINK_ADDRESS`), read here for the key link's reason, before the
   // normalise effect rewrites the bar to `/config/repositories?page=qa-targets`.
@@ -2181,7 +2213,7 @@ export function App() {
                 ) : at.sectionId === SUBMIT ? (
                   <SubmitChooser go={go} />
                 ) : at.sectionId === GITHUB_CALLBACK ? (
-                  <GitHubCallbackScreen go={go} />
+                  <GitHubCallbackScreen go={go} take={takeGithubCallback} />
                 ) : at.sectionId === GUIDE ? (
                   <GuideScreen slug={at.tab} />
                 ) : at.sectionId === JOIN ? (

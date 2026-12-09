@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   disableAccessOwner, disconnectGitHub, enableAccessOwner, githubAppName, loadAccess, loadAccessOwners,
   loadAccessRepositories, putAccessGrant, requestAccessInstall, revokeAccessGrant, typedRepoId,
@@ -8,6 +8,8 @@ import { setupCount, setupNext, useSetupSteps } from './ConfigSetup'
 import type { ApiError, Result } from './fetch'
 import { ConnectButton, Refusal } from './GitHubConnect'
 import { WORKSPACE_SETUP_ADDRESS, addressToPath } from './paths'
+import { LinkNotice, RouteParamsContext, RouteParamsProvider } from './routeParam'
+import { readParams, refusedPairs, splitQuery, writeRaw } from './routeParams'
 import { UrCap, UrRadio, UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
 import { notServed, type CapCell } from './RepositoriesData'
 import { githubTokenState } from './githubTokenState'
@@ -95,37 +97,48 @@ type View = 'mine' | 'choose'
  * Their old `?view=` here lands there (paths.ts `MOVED_VIEWS`), so S2 draws no
  * switch in the head.
  */
-const GITHUB_TABS: readonly TabDef[] = [
-  { key: 'mine', label: 'Connection' },
-  { key: 'choose', label: 'Choose repositories' },
-]
+function githubTabs(): readonly TabDef[] {
+  return [
+    { key: 'mine', label: 'Connection', href: addressToPath('config/github') },
+    { key: 'choose', label: 'Choose repositories', href: addressToPath(ADD_REPOSITORY_ADDRESS) },
+  ]
+}
 
 /**
  * WHERE A NEW REPOSITORY IS ADDED: Choose repositories, opened directly.
  * Config › Repositories' "Choose more on GitHub" ("Choose on GitHub" while nothing is chosen) links here. It rides on `view`
- * because `view` is the one query key App's `keptKeys` keeps on GitHub
- * access; an `?add=1` would be cut off the address before the page read it.
+ * because the route carries only its registered keys (routeParams.ts
+ * `config/github`); an `?add=1` would be cut off the address before the page read it.
  */
 export const ADD_REPOSITORY_ADDRESS = 'config/github?view=choose'
 
 /** Config › Repositories, where the reach-as-you list is (CONFIG-NAV made the tab). */
 const REPOSITORIES_ADDRESS = 'config/repositories'
 
-/**
- * THE TAB IS IN THE ADDRESS (live QA RSA-28, 2026-10-11), so a reload or a
- * shared link returns to it: Choose repositories is `?view=choose`, Connection
- * the bare path. Any other value opens Connection.
- */
-function viewFromUrl(): View {
-  if (typeof window === 'undefined') return 'mine'
-  return new URLSearchParams(window.location.search).get('view') === 'choose' ? 'choose' : 'mine'
-}
+/** GitHub access' query keys (routeParams.ts `config/github`). */
+type AccessKey = 'view' | 'owner' | 'q' | 'page' | 'only'
 
-function writeViewToUrl(v: View): void {
-  const url = new URL(window.location.href)
-  if (v !== 'mine') url.searchParams.set('view', v)
-  else url.searchParams.delete('view')
-  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+/**
+ * THE PAGE'S STATE IS THE ROUTE'S QUERY (live QA RSA-28; issue 526): the tab
+ * (`?view=choose`; Connection is the bare path), the owner picked in the
+ * chooser, and its search, page and All | Chosen filter, read off the route
+ * App holds and written through its router -- never off or into the browser's
+ * bar here. `write` sets several keys in one step: `push` for a tab, so Back
+ * returns to the one before; replace for the owner, the search, the page and
+ * the filter. A null value removes its key.
+ */
+function useAccessQuery() {
+  const ctx = useContext(RouteParamsContext)
+  const raw = ctx?.view ?? ''
+  const values = readParams('config/github', raw)
+  const onView = ctx?.onView
+  function write(patch: Partial<Record<AccessKey, string | null>>, push: boolean): void {
+    if (onView === undefined) return
+    let next = raw
+    for (const [k, v] of Object.entries(patch)) next = writeRaw(next, k, v ?? null)
+    if (next !== raw) onView(next, { push })
+  }
+  return { raw, values, write }
 }
 
 /**
@@ -879,10 +892,16 @@ function grantAsRow(g: AccessGrant): AccessRepository {
  * and drops the pager, which pages GitHub's list, not the grants.
  */
 export function RepoChooser({ owner, chosen = [], onChange }: { owner: string; chosen?: AccessGrant[]; onChange: () => void }) {
-  const [page, setPage] = useState(1)
-  const [typed, setTyped] = useState('')
-  const [query, setQuery] = useState('')
-  const [only, setOnly] = useState<'all' | 'chosen'>('all')
+  // The search, page and filter ride on the address, written in place (issue 526).
+  const address = useAccessQuery()
+  const page = address.values.page
+  const query = address.values.q ?? ''
+  const only = address.values.only
+  const setPage = (n: number) => address.write({ page: n > 1 ? String(n) : null }, false)
+  const setOnly = (v: 'all' | 'chosen') => address.write({ only: v === 'all' ? null : v }, false)
+  const [typed, setTyped] = useState(query)
+  // A search the address changes (Back, a link) is the box's text too.
+  useEffect(() => setTyped(query), [query])
   const [nonce, setNonce] = useState(0)
   const [busy, setBusy] = useState<string | null>(null)
   const [refused, setRefused] = useState<{ repo: string; error: ApiError } | null>(null)
@@ -923,8 +942,8 @@ export function RepoChooser({ owner, chosen = [], onChange }: { owner: string; c
 
   function search(e: FormEvent) {
     e.preventDefault()
-    setPage(1)
-    setQuery(typed.trim())
+    const q = typed.trim()
+    address.write({ q: q === '' ? null : q, page: null }, false)
   }
 
   return (
@@ -1058,7 +1077,7 @@ export function RepoChooser({ owner, chosen = [], onChange }: { owner: string; c
                   {p.q !== null ? ` · matching “${p.q}”` : ''}
                 </span>
                 <span className="ur-acts">
-                  <Button size="sm" disabled={p.page <= 1} onClick={() => setPage((n) => Math.max(1, n - 1))}>
+                  <Button size="sm" disabled={p.page <= 1} onClick={() => setPage(Math.max(1, page - 1))}>
                     Previous
                   </Button>
                   <Button size="sm" disabled={p.next_page === null} onClick={() => p.next_page !== null && setPage(p.next_page)}>
@@ -1253,12 +1272,13 @@ export function NotInstalledNotice({
 }
 
 /**
- * THE PHONE CHOOSER'S OWNER SURVIVES A RELOAD in this tab's sessionStorage,
- * the way the tenant choice does (fetch.ts `TENANT_PREF`). Not the address:
- * App's `keptKeys` keeps only `view` on GitHub access, so an `?owner=` would
- * be cut off before the page read it, and `view=choose` stays the deep link.
- * Read and written at phone width only: desktop opens on the first enabled
- * owner, as it always has. Sign-out sweeps it with every `swarm.` session key
+ * THE PICKED OWNER RIDES ON THE ADDRESS as `?owner=` (issue 526), so a reload
+ * or a shared link opens the chooser on it, and the address wins. A phone
+ * also keeps it in this tab's sessionStorage, the way the tenant choice is
+ * kept (fetch.ts `TENANT_PREF`), for an address that names none: Choose
+ * repositories reached from the lead or the tab. Read and written at phone
+ * width only: desktop with no owner named opens on the first enabled owner,
+ * as it always has. Sign-out sweeps it with every `swarm.` session key
  * (signoutState.ts, where it is listed as per-user).
  */
 export const CHOSEN_OWNER_KEY = 'swarm.access.owner'
@@ -1304,15 +1324,19 @@ function SavedFoot({ saved, reading, onRefresh }: { saved: { n: number; at: numb
   )
 }
 
-function Choose({ overview, reloadOverview, startOwner = null }: { overview: AccessOverview; reloadOverview: () => void; startOwner?: string | null }) {
+function Choose({ overview, reloadOverview }: { overview: AccessOverview; reloadOverview: () => void }) {
   const owners = useUrRead(loadAccessOwners, 'access-owners')
   const phone = usePhoneTables()
-  // An owner named by Where the App is installed's Choose opens first.
-  const [picked, setPickedState] = useState<string | null>(() => startOwner ?? (phone ? storedOwner() : null))
+  // The address's owner (Where the App is installed's Choose names one), else
+  // on a phone the one this tab last picked.
+  const query = useAccessQuery()
+  const [stored] = useState<string | null>(() => (phone ? storedOwner() : null))
+  const picked = query.values.owner?.toLowerCase() ?? (phone ? stored : null)
   const [saved, setSaved] = useState<{ n: number; at: number } | null>(null)
   const noteSaved = () => setSaved((was) => ({ n: (was?.n ?? 0) + 1, at: Date.now() }))
+  // Another owner's list starts on its first page, unsearched, unfiltered.
   function setPicked(key: string) {
-    setPickedState(key)
+    if (key !== picked) query.write({ owner: key, q: null, page: null, only: null }, false)
     if (phone) storeOwner(key)
   }
   // Owners whose POST /v1/access/orgs answered while GET /v1/access has not
@@ -1860,7 +1884,7 @@ function Mine({ overview, reloadOverview, open }: { overview: AccessOverview; re
  * not mounted to be refused: the tab says to connect first, and opens
  * Connection.
  */
-function ChooseTab({ overview, reloadOverview, open, startOwner }: { overview: AccessOverview; reloadOverview: () => void; open: Open; startOwner: string | null }) {
+function ChooseTab({ overview, reloadOverview, open }: { overview: AccessOverview; reloadOverview: () => void; open: Open }) {
   const connected = overview.connection !== null && overview.connection.state === 'active'
   if (!connected) {
     return (
@@ -1879,7 +1903,7 @@ function ChooseTab({ overview, reloadOverview, open, startOwner }: { overview: A
   return (
     <>
       <GitHubLead view="choose" overview={overview} open={open} />
-      <Choose overview={overview} reloadOverview={reloadOverview} startOwner={startOwner} />
+      <Choose overview={overview} reloadOverview={reloadOverview} />
     </>
   )
 }
@@ -1898,20 +1922,35 @@ function accessLede(view: View, tenant: string | null): string {
   return `How SwarmCloud acts as you on GitHub${inTenant}: your connection through the GitHub App, and what it may do.`
 }
 
-/** Config › GitHub access (Work › Access until CONFIG-NAV). */
+/**
+ * Config › GitHub access (Work › Access until CONFIG-NAV). Under App it reads
+ * and writes the route; mounted on its own it holds the query it opened with
+ * as its own route, so its tabs and chooser still work.
+ */
 export function AccessScreen() {
+  const ctx = useContext(RouteParamsContext)
+  const [own, setOwn] = useState(() =>
+    typeof window === 'undefined' ? '' : splitQuery('config/github', window.location.search).kept)
+  if (ctx !== null) return <AccessPage />
+  return (
+    <RouteParamsProvider value={{ routeKey: 'config/github', view: own, onView: (v) => setOwn(v), notice: null }}>
+      <AccessPage />
+    </RouteParamsProvider>
+  )
+}
+
+function AccessPage() {
   const overview = useUrRead(loadAccess, 'access')
-  const [view, setViewState] = useState<View>(viewFromUrl)
-  // The owner Where the App is installed's Choose named, for the chooser to open on.
-  const [startOwner, setStartOwner] = useState<string | null>(null)
-  function setView(v: View) {
-    setViewState(v)
-    writeViewToUrl(v)
-  }
-  const open: Open = (v, owner) => {
-    setStartOwner(owner !== undefined ? owner.toLowerCase() : null)
-    setView(v)
-  }
+  // The tab is the route's (issue 526): a navigation to `?view=choose` while
+  // the page is open switches it; any other view opens Connection, said once.
+  const query = useAccessQuery()
+  const view: View = query.values.view === 'choose' ? 'choose' : 'mine'
+  const refused = refusedPairs(query.raw, { view: (v) => v === 'choose' })
+  const tabs = githubTabs()
+  // Choose repositories may open on one owner (Where the App is installed's
+  // Choose); a tab change leaves the chooser's owner, search, page and filter.
+  const open: Open = (v, owner) =>
+    query.write({ view: v === 'choose' ? 'choose' : null, owner: v === 'choose' && owner !== undefined ? owner.toLowerCase() : null, q: null, page: null, only: null }, true)
   const tenant = dataOf(overview.state)?.tenant_id ?? null
   return (
     <div className="ur-page ac-page">
@@ -1925,11 +1964,12 @@ export function AccessScreen() {
       {/* `cfg-parts` (config.css, imported with the setup strip) is the Config
           pages' tab strip layout: never shrunk, never a vertical scroller --
           the underline's -1px margin made a bare strip draw a scroll arrow. */}
-      <Tabs tabs={GITHUB_TABS} current={view} label="GitHub access" className="cfg-parts" onSelect={(k) => open(k === 'choose' ? 'choose' : 'mine')} />
+      {refused.length > 0 && <LinkNotice notice={{ kind: 'ignored', pairs: refused }} />}
+      <Tabs tabs={tabs} current={view} label="GitHub access" className="cfg-parts" onGo={(href) => open(href === tabs[1]!.href ? 'choose' : 'mine')} />
       <UrRegion state={overview.state} route="GET /v1/access" what="Your access" onRetry={overview.reload} lines={4}>
         {(o) =>
           view === 'choose' ? (
-            <ChooseTab overview={o} reloadOverview={overview.reload} open={open} startOwner={startOwner} />
+            <ChooseTab overview={o} reloadOverview={overview.reload} open={open} />
           ) : (
             <Mine overview={o} reloadOverview={overview.reload} open={open} />
           )
