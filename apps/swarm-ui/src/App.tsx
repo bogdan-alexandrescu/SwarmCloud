@@ -36,9 +36,9 @@ import {
 } from './fetch'
 import { useCardBridge, useHelpDisclosure, useEdgeSafePlacement } from './HelpCard'
 import { HELP as HELP_TOPICS, HELP_GROUPS, HELP_ROUTE, TOPIC_IDS, type TopicId } from './help'
-import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, agentRouteView, bareAddressToPath, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress, withQuery } from './paths'
+import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, agentRouteView, bareAddressToPath, githubCallbackFrom, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkRefused, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress, withQuery, type GitHubCallbackParams } from './paths'
 import { GitHubCallbackScreen } from './GitHubConnect'
-import { ADMIN_PLUGINS_PATH, catalogueCards, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
+import { ADMIN_PLUGINS_PATH, adminPluginPath, catalogueCards, configPluginPath, isBuiltInPluginId, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
 import { PluginSettingsForm } from './PluginSettingsForm'
 import { loadApproval, loadPluginCatalogue, loadWorkspacePlugins, PLATFORM_PLUGIN_CATALOGUE, pluginScopeOf } from './api'
 import { UrRegion, useUrRead } from './RepositoriesParts'
@@ -50,11 +50,11 @@ import { NotificationBell } from './Notifications'
 import { routedClick, Segmented, ToneMark } from './components'
 import { LinkNotice, RouteParamsProvider } from './routeParam'
 import { readWorkspace, useWorkspaceAddress, writeWorkspace } from './workspaceRoute'
-import { REGISTRY, decodeSegment, readParam, routeKeys, splitQuery, type LinkNoticeData } from './routeParams'
+import { REGISTRY, decodeSegment, readParam, readParams, routeKeys, splitQuery, type LinkNoticeData } from './routeParams'
 import { Mark } from './primitives'
 import { helpPageOf } from './helpPage'
 import { SetupCard } from './Onboarding'
-import { JOIN_PATH, joinCodeFrom, workspacePartOf, workspaceTabOf, type WorkspaceTab } from './workspacePaths'
+import { JOIN_PATH, joinCodeFrom, workspacePartOf, workspacePartRefused, workspaceTabOf, type WorkspaceTab } from './workspacePaths'
 import { guidePath, guideSlugFrom } from './guidePaths'
 import { tableMode, usePhoneTables } from './capacityPoll'
 import { LLM_PROVIDERS_TAB, isLlmSubPage, llmProvidersAddress, llmSubPage, type LlmSubPage } from './llmPaths'
@@ -93,10 +93,11 @@ import { backLabel, filterQueryString, parseWorkflowQuery } from './workflowlist
  * from its helper module: in an import cycle, a name re-exported through a
  * screen that is still evaluating is undefined (a test holds this).
  *
- * THE GITHUB CALLBACK STAYS EAGER. `GitHubCallbackScreen` reads the code and
- * the state from the address as it mounts, and the router takes that query
- * out of the bar (`canonical`). Loaded lazily it mounts after the rewrite and
- * finds nothing to finish (a callback test covers the router case).
+ * THE GITHUB CALLBACK STAYS EAGER. App reads the code and the state off the
+ * address as it first renders (`githubCallback`, issue 526) and hands them to
+ * `GitHubCallbackScreen`, so a page mounted after the router took that query
+ * out of the bar (`canonical`) still finishes; eager, it needs no chunk read
+ * to do so (callback tests cover the router case and a later mount).
  */
 const ActivityScreen = lazy(() => import('./Activity').then((m) => ({ default: m.ActivityScreen })))
 const TenantsScreen = lazy(() => import('./Activity').then((m) => ({ default: m.TenantsScreen })))
@@ -1187,7 +1188,7 @@ export function fromLocation(): Route {
   // never an old `#...` address, whatever it happens to spell.
   if (pathname === JOIN_PATH || pathname === `${JOIN_PATH}/`) return { sectionId: JOIN, tab: '', taskId: null, taskPane: 'detail' }
   const guide = guideSlugFrom(pathname)
-  if (guide !== null) return { sectionId: GUIDE, tab: guide, taskId: null, taskPane: 'detail' }
+  if (guide !== null) return { sectionId: GUIDE, tab: guide, taskId: null, taskPane: 'detail', ...searchView(search) }
   // Before pathToAddress: `/admin/setup/...` would otherwise read as Admin ›
   // Setup, the admin's page, with the token taken for a page of it.
   if (isSetupLinkPath(pathname)) return { sectionId: SETUP_LINK, tab: '', taskId: null, taskPane: 'detail' }
@@ -1231,7 +1232,12 @@ export function fromAddress(full: string): Route {
   if (movedTo !== null) return fromAddress(movedTo)
   // People and roles and Workspace Settings: the selected workspace's page.
   const toPage = movedToWorkspacePage(full)
-  if (toPage !== null) return fromAddress(toPage)
+  if (toPage !== null) {
+    // Workspace Settings' unknown `part` opens Settings, said once (issue 526).
+    const badPart = full.startsWith('config/workspace?') ? workspacePartRefused(full.slice(full.indexOf('?') + 1)) : null
+    const r = fromAddress(toPage)
+    return badPart === null ? r : { ...r, notice: { kind: 'ignored', pairs: [badPart] } }
+  }
   if (full === HOME) return HOME_ROUTE
   const queryAt = full.indexOf('?')
   const hash = queryAt === -1 ? full : full.slice(0, queryAt)
@@ -1283,7 +1289,9 @@ export function fromAddress(full: string): Route {
   if (hash === CONFIG_SECRETS_ADDRESS) {
     // The scope, the repository, the form and the link's names, never a token (`secretsLinkView`).
     const view = secretsLinkView(query)
-    return { sectionId: CONFIG, tab: CONFIG_SECRETS_TAB, ...blank, ...(view === '' ? {} : { view }) }
+    // A refused key is said once, by name only, never its value (`secretsLinkRefused`).
+    const notice = secretsLinkRefused(query)
+    return { sectionId: CONFIG, tab: CONFIG_SECRETS_TAB, ...blank, ...(view === '' ? {} : { view }), ...(notice === undefined ? {} : { notice }) }
   }
   // Workspace Settings' parts past Settings: Workspace setup (Work › Setup
   // until CONFIG-NAV) and a platform admin's Add a new workspace
@@ -1301,7 +1309,7 @@ export function fromAddress(full: string): Route {
   // does not have: HelpScreen says which topic was asked for and lists what it
   // does carry. Silently rewriting an unknown topic to the top of the page
   // would turn a stale link into a page that looks right and answers nothing.
-  if (head === HELP) return { sectionId: HELP, tab: tail.join('/'), ...blank }
+  if (head === HELP) return { sectionId: HELP, tab: tail.join('/'), ...blank, ...searchView(query) }
 
   // THE AGENT DRAWER, in its current form and its old one. `work/task/<id>`
   // is explicit so that a task whose id happens to spell a tab name cannot be
@@ -1395,11 +1403,19 @@ export function fromAddress(full: string): Route {
   }
 
   // A PLUGIN CATALOGUE'S PAGES (paths.ts `pluginPageSegments`):
-  // `admin/plugins/add`, `admin/plugins/<install_id>` and
-  // `config/plugins/<install_id>`, each riding in `view` on its tab.
+  // `<section>/plugins/add` and `<section>/plugins/<install_id>`, each riding
+  // in `view` on its tab; a plugin's page keeps its `?tab=` (issue 526).
   if ((head === ADMIN_SECTION || head === CONFIG) && tail[0] === PLUGINS_TAB && tail.length === 2 && tail[1] !== '') {
-    const add = head === ADMIN_SECTION && tail[1] === PLUGIN_ADD
-    return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: add ? `part=${PLUGIN_ADD}` : new URLSearchParams({ plugin: segmentAsWritten(tail[1]!) }).toString() }
+    if (tail[1] === PLUGIN_ADD) return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: `part=${PLUGIN_ADD}` }
+    const page = new URLSearchParams({ plugin: segmentAsWritten(tail[1]!) })
+    const pageTab = new URLSearchParams(query).get('tab')
+    if (pageTab !== null && pageTab !== '') page.set('tab', pageTab)
+    return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: page.toString() }
+  }
+  // Config › Plugins' catalogue keeps its `?filter=` (issue 526).
+  if (head === CONFIG && tail.length === 1 && tail[0] === PLUGINS_TAB && query !== '') {
+    const filter = new URLSearchParams(query).get('filter')
+    if (filter !== null && filter !== '') return { sectionId: CONFIG, tab: PLUGINS_TAB, ...blank, view: new URLSearchParams({ filter }).toString() }
   }
 
   const section = sectionOf(head)
@@ -1500,8 +1516,9 @@ const PLUGIN_ADD = 'add'
 /** A plugin catalogue's page off its route's `view`: Add plugin (Admin's), one plugin, or null for the catalogue. */
 export function pluginPageOf(r: Pick<Route, 'sectionId' | 'tab' | 'view'>): { kind: 'add' } | { kind: 'plugin'; installId: string } | null {
   if ((r.sectionId !== ADMIN_SECTION && r.sectionId !== CONFIG) || r.tab !== PLUGINS_TAB || !r.view) return null
-  if (r.sectionId === ADMIN_SECTION && readParam('admin/plugins', r.view, 'part') === PLUGIN_ADD) return { kind: 'add' }
-  const id = readParam(r.sectionId === ADMIN_SECTION ? 'admin/plugins' : 'config/plugins', r.view, 'plugin')
+  const routeKey = r.sectionId === ADMIN_SECTION ? 'admin/plugins' : 'config/plugins'
+  if (readParam(routeKey, r.view, 'part') === PLUGIN_ADD) return { kind: 'add' }
+  const id = readParam(routeKey, r.view, 'plugin')
   return id === null ? null : { kind: 'plugin', installId: id }
 }
 const AUTOMATE = 'automate'
@@ -1519,6 +1536,16 @@ const VOICE = 'voice'
 function keptKeys(sectionId: string, tab: string): readonly string[] {
   const key = `${sectionId}/${tab}`
   return REGISTRY.isOpen(key) ? [] : routeKeys(key)
+}
+
+/**
+ * HELP'S AND THE GUIDE'S SEARCH (issue 526): the one key either page carries,
+ * `q`, as the route's view; written in place as it is typed. A page change
+ * in the guide is a new path with no query, so the search clears with it.
+ */
+function searchView(query: string): { view?: string } {
+  const q = new URLSearchParams(query.replace(/^\?/, '')).get('q')
+  return q === null || q === '' ? {} : { view: new URLSearchParams({ q }).toString() }
 }
 
 /** The pairs a link carried that its route does not, as the route's notice (none: nothing). */
@@ -1546,7 +1573,7 @@ export function canonical(r: Route): string {
   if (r.sectionId === SETUP_LINK) return SETUP_LINK
   if (r.sectionId === HOME) return HOME
   if (r.sectionId === SETTINGS) return r.view ? `${SETTINGS}/${r.tab}?${r.view}` : `${SETTINGS}/${r.tab}`
-  if (r.sectionId === HELP) return r.tab === '' ? HELP : `${HELP}/${r.tab}`
+  if (r.sectionId === HELP) return (r.tab === '' ? HELP : `${HELP}/${r.tab}`) + (r.view ? `?${r.view}` : '')
   // A list address is written only while no drawer is open: the drawer's own
   // address wins above, and the list it was opened from is kept by App.
   if (r.sectionId === WORK && r.tab === 'running' && r.list) {
@@ -1574,9 +1601,34 @@ export function canonical(r: Route): string {
     const at = llmProvidersAddress(llmSubPage(r.page))
     return r.view ? `${at}?${r.view}` : at
   }
-  // A plugin catalogue's page: `admin/plugins/add`, `<section>/plugins/<install_id>`.
+  // A plugin catalogue's page: `<section>/plugins/add`, `<section>/plugins/<install_id>`,
+  // the plugin page's tab after it (issue 526; a refused one, said by the
+  // page, is left off the bar).
   const plugin = pluginPageOf(r)
-  if (plugin !== null) return `${r.sectionId}/${PLUGINS_TAB}/${plugin.kind === 'add' ? PLUGIN_ADD : encodeURIComponent(plugin.installId)}`
+  if (plugin !== null) {
+    if (plugin.kind === 'add') return `${r.sectionId}/${PLUGINS_TAB}/${PLUGIN_ADD}`
+    const pageTab = readParam(r.sectionId === ADMIN_SECTION ? 'admin/plugins' : 'config/plugins', r.view, 'tab')
+    const at = `${r.sectionId}/${PLUGINS_TAB}/${encodeURIComponent(plugin.installId)}`
+    return pageTab === null ? at : `${at}?tab=${pageTab}`
+  }
+  // Config › Plugins' catalogue filter (issue 526); All, or a refused one, is the bare address.
+  if (r.sectionId === CONFIG && r.tab === PLUGINS_TAB && r.view) {
+    const filter = readParam('config/plugins', r.view, 'filter')
+    if (filter !== 'all') return `${CONFIG}/${PLUGINS_TAB}?filter=${filter}`
+  }
+  // GitHub access' tab, owner and chooser (issue 526): each through its
+  // reading, so a refused value (said by the page) and a default leave the bar.
+  if (r.sectionId === CONFIG && r.tab === 'github' && r.view) {
+    const v = readParams('config/github', r.view)
+    const q = new URLSearchParams()
+    if (v.view !== null) q.set('view', v.view)
+    if (v.owner !== null) q.set('owner', v.owner)
+    if (v.q !== null) q.set('q', v.q)
+    if (v.page !== 1) q.set('page', String(v.page))
+    if (v.only !== 'all') q.set('only', v.only)
+    const s = q.toString()
+    return s === '' ? `${CONFIG}/github` : `${CONFIG}/github?${s}`
+  }
   // One workspace's page: `admin/workspaces/<tenant>?tab=<tab>` (paths.ts).
   const wsPage = workspacePageOf(r)
   if (wsPage !== null) return workspacePageAddress(wsPage.tenant, wsPage.tab)
@@ -1670,6 +1722,24 @@ export function App() {
     if (onSecretsPage) secretsLinkShown.current = true
     else if (secretsLinkShown.current) secretsLink.current = null
   }, [onSecretsPage])
+  // THE GITHUB CALLBACK'S CODE, STATE AND ERROR
+  // (paths.ts `githubCallbackFrom`; issue 526), read here for the secrets link's
+  // reason: the normalise effect rewrites the bar to the bare callback path,
+  // and the page may mount later than this render. Held in this ref alone --
+  // never logged, never written into a route, a URL or storage -- and handed
+  // over once: `takeGithubCallback` returns it and forgets it, and leaving the
+  // page drops it unused.
+  const githubCallback = useRef<GitHubCallbackParams | null>(
+    typeof window === 'undefined' ? null : githubCallbackFrom(window.location.pathname, window.location.search))
+  const takeGithubCallback = useCallback((): GitHubCallbackParams | null => {
+    const held = githubCallback.current
+    githubCallback.current = null
+    return held
+  }, [])
+  const onGithubCallback = at.missing == null && at.taskId === null && at.sectionId === GITHUB_CALLBACK
+  useEffect(() => {
+    if (!onGithubCallback) githubCallback.current = null
+  }, [onGithubCallback])
   // THE QA CREDENTIAL LINK'S TARGET AND TOKEN (lane VQ6-ROUTE; paths.ts
   // `QA_LINK_ADDRESS`), read here for the key link's reason, before the
   // normalise effect rewrites the bar to `/config/repositories?page=qa-targets`.
@@ -1721,7 +1791,9 @@ export function App() {
       // The fragment is a heading on the page, kept while the page is the one in the bar.
       if (r.sectionId === GUIDE) {
         const path = guidePath(r.tab)
-        return window.location.pathname === path ? path + window.location.hash : path
+        // The title search (`?q=`, issue 526) before the heading's fragment.
+        const q = r.view ? `?${r.view}` : ''
+        return window.location.pathname === path ? path + q + window.location.hash : path + q
       }
       if (r.sectionId === SETUP_LINK) return SETUP_LINK_PATH
       // HOME KEEPS ITS #SECTION (issue 522, row 31), as the guide keeps its
@@ -2156,13 +2228,17 @@ export function App() {
               <Suspense fallback={<ScreenLoading />}>
               {section === null ? (
                 at.sectionId === HELP ? (
-                  <HelpScreen topic={at.tab} />
+                  <RouteParamsProvider value={{ routeKey: HELP, view: at.view ?? '', onView: onRouteView, notice: null }}>
+                    <HelpScreen topic={at.tab} />
+                  </RouteParamsProvider>
                 ) : at.sectionId === SUBMIT ? (
                   <SubmitChooser go={go} />
                 ) : at.sectionId === GITHUB_CALLBACK ? (
-                  <GitHubCallbackScreen go={go} />
+                  <GitHubCallbackScreen go={go} take={takeGithubCallback} />
                 ) : at.sectionId === GUIDE ? (
-                  <GuideScreen slug={at.tab} />
+                  <RouteParamsProvider value={{ routeKey: GUIDE, view: at.view ?? '', onView: onRouteView, notice: null }}>
+                    <GuideScreen slug={at.tab} />
+                  </RouteParamsProvider>
                 ) : at.sectionId === JOIN ? (
                   // Keyed by the code, so a second link pasted into the tab asks afresh.
                   <JoinWorkspaceScreen key={joinCode ?? ''} code={joinCode} />
@@ -2918,8 +2994,10 @@ function SectionBody({
   // A plugin catalogue's pages: Admin's Add plugin, and one plugin's page from either catalogue.
   const pluginPage = pluginPageOf({ sectionId, tab, view })
   if (pluginPage !== null) {
-    if (pluginPage.kind === 'add') return <AdminPluginInstallScreen />
+    if (pluginPage.kind === 'add') return sectionId === ADMIN_SECTION ? <AdminPluginInstallScreen /> : <ConfigPluginsScreen page={{ kind: 'add' }} />
     if (sectionId === ADMIN_SECTION) return <AdminPluginRoute key={pluginPage.installId} installId={pluginPage.installId} />
+    // A built-in has no install to read: its page is the catalogue's own (issue 526).
+    if (isBuiltInPluginId(pluginPage.installId)) return <ConfigPluginsScreen key={pluginPage.installId} page={{ kind: 'plugin', id: pluginPage.installId }} />
     return <WorkspacePluginRoute key={pluginPage.installId} installId={pluginPage.installId} />
   }
   switch (`${sectionId}/${tab}`) {
@@ -3058,7 +3136,7 @@ export function AdminPluginRoute({ installId }: { installId: string }) {
     <ChunkBoundary resetKey={installId}>
     <Suspense fallback={<ScreenLoading />}>
       {pluginScopeOf(installId) === 'platform'
-        ? <PluginDetailScreen installId={installId} tenantId={null} backHref={ADMIN_PLUGINS_PATH} />
+        ? <PluginDetailScreen installId={installId} tenantId={null} backHref={ADMIN_PLUGINS_PATH} pageHref={adminPluginPath(installId)} />
         : <AdminWorkspacePluginRoute installId={installId} />}
     </Suspense>
     </ChunkBoundary>
@@ -3069,7 +3147,7 @@ function AdminWorkspacePluginRoute({ installId }: { installId: string }) {
   const read = useUrRead(() => loadPluginCatalogue(PLATFORM_PLUGIN_CATALOGUE), 'admin-plugins')
   return (
     <UrRegion state={read.state} route="GET /v1/admin/plugin-catalogue" what="The plugin catalogue" onRetry={read.reload}>
-      {(d) => <PluginDetailScreen installId={installId} tenantId={catalogueCards(d).find((e) => e.install_id === installId)?.tenant_id ?? null} backHref={ADMIN_PLUGINS_PATH} />}
+      {(d) => <PluginDetailScreen installId={installId} tenantId={catalogueCards(d).find((e) => e.install_id === installId)?.tenant_id ?? null} backHref={ADMIN_PLUGINS_PATH} pageHref={adminPluginPath(installId)} />}
     </UrRegion>
   )
 }
@@ -3088,7 +3166,7 @@ export function WorkspacePluginRoute({ installId }: { installId: string }) {
       {(d) => (
         <ChunkBoundary resetKey={installId}>
         <Suspense fallback={<ScreenLoading />}>
-          <PluginDetailScreen installId={installId} tenantId={d.tenant_id} backHref={addressToPath(`${CONFIG}/${PLUGINS_TAB}`)}
+          <PluginDetailScreen installId={installId} tenantId={d.tenant_id} backHref={addressToPath(`${CONFIG}/${PLUGINS_TAB}`)} pageHref={configPluginPath(installId)}
             settings={(name) => <PluginSettingsForm tenantId={d.tenant_id} installId={installId} name={name} />} />
         </Suspense>
         </ChunkBoundary>

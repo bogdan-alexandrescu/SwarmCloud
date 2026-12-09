@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { loadRepositoryGraph, loadSymbolGraph, loadSymbolTests, searchRepositorySymbols } from './api'
 import { Button, Card, Chip, Dash, EmptyState } from './components'
 import type { Result } from './fetch'
@@ -12,6 +12,8 @@ import {
 import type { LayoutPlan, LayoutRequest } from './RepoGraphLayout'
 import { repoName, type RepoRecord } from './RepositoriesData'
 import { UrRadio, UrRegion, useUrRead } from './RepositoriesParts'
+import { LinkNotice, RouteParamsContext, useRouteWrite } from './routeParam'
+import { REPO_GRAPH_COLOURS, REPO_GRAPH_DIRECTIONS, REPO_GRAPH_DRAWINGS, REPO_GRAPH_VIEWS, readParam, refusedPairs, repoGraphHeats, repoGraphZoom, writeRaw } from './routeParams'
 import './styles/repograph.css'
 
 /**
@@ -52,6 +54,21 @@ import './styles/repograph.css'
 
 type View = 'modules' | 'calls' | 'tests'
 type Direction = 'both' | 'callers' | 'callees'
+
+/** The route the graph's keys are registered on (routeParams.ts). */
+const GRAPH_ROUTE_KEY = 'config/repositories'
+const among = (values: readonly string[]) => (raw: string) => values.includes(raw)
+/** The graph's keys that take only some values: any other is said once ('Ignored view=x'). */
+const GRAPH_CHECKS: Readonly<Record<string, (raw: string) => boolean>> = {
+  view: among(REPO_GRAPH_VIEWS),
+  colour: among(REPO_GRAPH_COLOURS),
+  cluster: among(['on', 'off']),
+  depth: (raw) => /^[1-6]$/.test(raw),
+  dir: among(REPO_GRAPH_DIRECTIONS),
+  heat: (raw) => repoGraphHeats(raw) !== null,
+  zoom: (raw) => repoGraphZoom(raw) !== null,
+  drawing: among(REPO_GRAPH_DRAWINGS),
+}
 
 const GRAPH_ROUTE = 'GET /v1/repositories/{repo_id}/graph'
 const SYMBOLS_ROUTE = 'GET /v1/repositories/{repo_id}/symbols'
@@ -108,21 +125,72 @@ function GraphRegion({ state, onRetry, children }: { state: Result<ModuleGraph |
   )
 }
 
+/**
+ * THE GRAPH'S STATE IS THE ADDRESS'S (issue 526 rows 18-23). The view
+ * (`?view=`), the picked module and symbol (`?node=&symbol=`) are pushed, so
+ * Back undoes them; the symbol search (`?q=`, after its debounce), colour,
+ * cluster, open clusters, depth, direction, hidden heat bands and clusters,
+ * zoom and the drawing are replaced in place, ONE write per interaction
+ * (`useRouteWrite`). A value the registry does not take is said once and
+ * reads as its default. Drawn with no route (a screen mounted alone) the same
+ * keys live in the surface's own query, seeded from `open`.
+ *
+ * THE LAYOUT DOES NOT FOLLOW THE ADDRESS: `gv` is memoised on the graph, the
+ * open clusters' raw value and the cluster switch, so an address change that
+ * moves neither (a pick, a search, a zoom, a colour) re-renders the surface
+ * without laying the graph out again (urlstate.config.repositories.graph
+ * counts `layoutPlan` calls).
+ */
 function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; open: GraphOpen | null }) {
-  const [view, setView] = useState<View>(opened?.view === 'tests' ? 'tests' : opened?.view === 'calls' ? 'calls' : 'modules')
-  // The search a Test map row asked for; dropped once a module is picked on the canvas.
-  const [seed, setSeed] = useState<string | null>(opened?.q !== undefined && opened.q !== null && opened.q !== '' ? opened.q : null)
-  const [colour, setColour] = useState<ColourBy>('hot-spots')
-  const [cluster, setCluster] = useState(true)
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
-  const [picked, setPicked] = useState<string | null>(null)
-  const [symbol, setSymbol] = useState<SymbolRow | null>(null)
-  const [depth, setDepth] = useState(DEPTH_DEFAULT)
-  const [direction, setDirection] = useState<Direction>('both')
-  const [hiddenHeat, setHiddenHeat] = useState<ReadonlySet<Heat>>(new Set())
-  const [hiddenClusters, setHiddenClusters] = useState<ReadonlySet<string>>(new Set())
-  const [drawing, setDrawing] = useState<Drawing>(readDrawing)
+  const routed = useContext(RouteParamsContext) !== null
+  const route = useRouteWrite()
+  const [own, setOwn] = useState(() => {
+    const q = new URLSearchParams()
+    if (opened?.view) q.set('view', opened.view)
+    if (opened?.q) q.set('q', opened.q)
+    return q.toString()
+  })
+  const raw = routed ? route.view : own
+  const routeWrite = route.write
+  const write = useCallback(
+    (patch: Readonly<Record<string, string | null>>, push: boolean) => {
+      if (routed) routeWrite(patch, push)
+      else setOwn((v) => Object.entries(patch).reduce((acc, [k, x]) => writeRaw(acc, k, x === '' ? null : x), v))
+    },
+    [routed, routeWrite],
+  )
+  const given = new URLSearchParams(raw)
+  const param = <T,>(k: string): T => readParam(GRAPH_ROUTE_KEY, raw, k) as T
+  const viewRaw = given.get('view')
+  const view: View = viewRaw !== null && (REPO_GRAPH_VIEWS as readonly string[]).includes(viewRaw) ? (viewRaw as View) : 'modules'
+  const q = given.get('q')
+  const colour = param<ColourBy>('colour')
+  const cluster = param<string>('cluster') !== 'off'
+  const openRaw = given.get('open') ?? ''
+  const open = useMemo<ReadonlySet<string>>(() => new Set(openRaw.split(',').filter((c) => c !== '')), [openRaw])
+  const picked = given.get('node')
+  const symbolId = given.get('symbol')
+  const [symbolRow, setSymbolRow] = useState<SymbolRow | null>(null)
+  const symbol: SymbolRow | null =
+    symbolId === null || symbolId === ''
+      ? null
+      : symbolRow?.id === symbolId
+        ? symbolRow
+        : { id: symbolId, kind: null, path: null, start_line: null, end_line: null, language: null }
+  const depth = param<number>('depth')
+  const direction = param<Direction>('dir')
+  const heatRaw = given.get('heat') ?? ''
+  const hiddenHeat = useMemo<ReadonlySet<Heat>>(() => new Set(repoGraphHeats(heatRaw) ?? []), [heatRaw])
+  const hideRaw = given.get('hide') ?? ''
+  const hiddenClusters = useMemo<ReadonlySet<string>>(() => new Set(hideRaw.split(',').filter((c) => c !== '')), [hideRaw])
+  const zoomRaw = given.get('zoom')
+  // The drawing: the address's when it names one, else the one this browser remembers.
+  const [stored, setStored] = useState<Drawing>(readDrawing)
+  const drawingAsked = param<Drawing | null>('drawing') ?? stored
   const [net, setNet] = useState<{ mod: NetworkModule | null; failed: string | null }>({ mod: null, failed: null })
+  // A chunk that failed keeps the canvas on Structure; the remembered choice is kept.
+  const drawing: Drawing = net.failed !== null ? 'structure' : drawingAsked
+  const refused = refusedPairs(raw, GRAPH_CHECKS)
 
   const gv = useMemo(() => graphView(g, open, cluster), [g, open, cluster])
   const phone = usePhoneWidth()
@@ -131,6 +199,16 @@ function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; o
     () => new Set(gv.nodes.filter((n) => !hiddenHeat.has(heatOf(n, colour)) && !hiddenClusters.has(n.cluster)).map((n) => n.id)),
     [gv, colour, hiddenHeat, hiddenClusters],
   )
+
+  const setSymbol = (s: SymbolRow | null) => {
+    setSymbolRow(s)
+    write({ symbol: s === null ? null : s.id }, true)
+  }
+  const setQ = useCallback((next: string | null) => write({ q: next }, false), [write])
+  const search = useMemo(() => ({ q: q === '' ? null : q, setQ }), [q, setQ])
+  const setZoomWord = useCallback((z: string | null) => write({ zoom: z }, false), [write])
+  const setHiddenHeat = (h: ReadonlySet<Heat>) => write({ heat: [...h].join(',') }, false)
+  const setHiddenClusters = (c: ReadonlySet<string>) => write({ hide: [...c].join(',') }, false)
 
   // The Network view's chunk loads the first time it is opened, and only then.
   useEffect(() => {
@@ -143,7 +221,6 @@ function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; o
         // The switch says so in words and the canvas stays on Structure. The
         // remembered choice is kept: a chunk that failed once may load next visit.
         setNet({ mod: null, failed: e instanceof Error ? e.message : String(e) })
-        setDrawing('structure')
       },
     )
     return () => {
@@ -152,32 +229,29 @@ function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; o
   }, [view, drawing, net])
 
   function choose(d: Drawing) {
-    setDrawing(d)
+    setStored(d)
     rememberDrawing(d)
+    write({ drawing: d }, false)
   }
 
   function select(n: ViewNode) {
-    setPicked(n.id)
-    setSeed(null)
-    setSymbol(null)
+    setSymbolRow(null)
+    write({ node: n.id, q: null, symbol: null }, true)
   }
 
   function pick(n: ViewNode) {
     if (n.isPackage) {
       // Folded past COLLAPSE_AT: a cluster opens into its modules (or its own clusters) on click.
-      setOpen(new Set([...open, n.cluster]))
-      setPicked(null)
-      setSeed(null)
-      setSymbol(null)
+      setSymbolRow(null)
+      write({ open: [...open, n.cluster].join(','), node: null, q: null, symbol: null }, false)
     } else {
       select(n)
     }
   }
 
   function setColourBy(c: ColourBy) {
-    setColour(c)
     // The bands are the colouring's own: a band hidden under hot-spots means nothing under test reach.
-    setHiddenHeat(new Set())
+    write({ colour: c === 'hot-spots' ? null : c, heat: null }, false)
   }
 
   const tools = (
@@ -185,10 +259,7 @@ function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; o
       <UrRadio
         label="Graph view"
         value={view}
-        onChange={(v) => {
-          setView(v)
-          writeGraphView(v)
-        }}
+        onChange={(v) => write({ view: v === 'modules' ? null : v }, true)}
         options={[
           { key: 'modules', label: 'Modules' },
           { key: 'calls', label: 'Call graph' },
@@ -197,7 +268,7 @@ function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; o
       />
       {view === 'modules' && (
         <>
-          <Chip onClick={() => setCluster(!cluster)} pressed={cluster} title="Group modules by the directory they sit in, and fold a large repository into those groups">
+          <Chip onClick={() => write({ cluster: cluster ? 'off' : null }, false)} pressed={cluster} title="Group modules by the directory they sit in, and fold a large repository into those groups">
             Cluster: directory
           </Chip>
           <UrRadio
@@ -210,7 +281,7 @@ function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; o
             ]}
           />
           {open.size > 0 && (
-            <Button size="sm" onClick={() => setOpen(new Set())}>
+            <Button size="sm" onClick={() => write({ open: null }, false)}>
               Fold clusters
             </Button>
           )}
@@ -245,14 +316,11 @@ function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; o
       hiddenClusters={hiddenClusters}
       onHeat={(h) => setHiddenHeat(toggled(hiddenHeat, h))}
       onCluster={(c) => setHiddenClusters(toggled(hiddenClusters, c))}
-      onAll={() => {
-        setHiddenHeat(new Set())
-        setHiddenClusters(new Set())
-      }}
+      onAll={() => write({ heat: null, hide: null }, false)}
     />
   )
 
-  const depthControl = <DepthControl depth={depth} onDepth={(d) => setDepth(clampDepth(d))} />
+  const depthControl = <DepthControl depth={depth} onDepth={(d) => write({ depth: clampDepth(d) === DEPTH_DEFAULT ? null : String(clampDepth(d)) }, false)} />
 
   const canvas =
     drawing === 'network' && net.mod !== null ? (
@@ -266,11 +334,12 @@ function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; o
         {legend}
       </div>
     ) : (
-      <ModuleCanvas r={r} gv={gv} colour={colour} shown={shown} selected={selected?.id ?? null} onPick={pick} bar={bar} legend={legend} />
+      <ModuleCanvas r={r} gv={gv} colour={colour} shown={shown} selected={selected?.id ?? null} onPick={pick} bar={bar} legend={legend} zoomWord={zoomRaw} onZoomWord={setZoomWord} />
     )
 
   return (
-    <>
+    <GraphSearch.Provider value={search}>
+      {refused.length > 0 && <LinkNotice notice={{ kind: 'ignored', pairs: refused }} />}
       {tools}
       {view === 'modules' && (
         <div className="rg-split">
@@ -301,28 +370,13 @@ function GraphSurface({ r, g, open: opened }: { r: RepoRecord; g: ModuleGraph; o
           depth={depth}
           depthControl={depthControl}
           direction={direction}
-          onDirection={setDirection}
+          onDirection={(d) => write({ dir: d === 'both' ? null : d }, false)}
         />
       )}
-      {view === 'tests' && <TestView r={r} node={selected} seed={seed} symbol={symbol} onSymbol={setSymbol} />}
+      {view === 'tests' && <TestView r={r} node={selected} symbol={symbol} onSymbol={setSymbol} />}
       <GraphFoot r={r} g={g} />
-    </>
+    </GraphSearch.Provider>
   )
-}
-
-/**
- * THE GRAPH'S VIEW IS IN THE ADDRESS (live QA RSA-20, 2026-10-11). The address
- * already opened the tab on `?view=` (a Test map row's link) and the router
- * keeps that key on a repository tab (paths.ts REPO_TAB_QUERY), but switching
- * to Call graph wrote nothing, so a reload returned to Modules. Modules is the
- * bare tab. Written in place: a view switch adds no history entry.
- */
-function writeGraphView(v: View): void {
-  if (typeof window === 'undefined' || !/\/graph\/?$/.test(window.location.pathname)) return
-  const url = new URL(window.location.href)
-  if (v === 'modules') url.searchParams.delete('view')
-  else url.searchParams.set('view', v)
-  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
 }
 
 function toggled<T>(set: ReadonlySet<T>, v: T): ReadonlySet<T> {
@@ -404,6 +458,16 @@ export interface Zoom {
   ty: number
 }
 const FIT: Zoom = { k: 1, tx: 0, ty: 0 }
+/** How long the zoom rests before the address takes it: one write per wheel turn or key run. */
+const ZOOM_SETTLE_MS = 250
+
+/** `?zoom=k,tx,ty` for a zoom; null for Fit, the bare address. */
+export function zoomWordOf(z: Zoom): string | null {
+  const k = Number(z.k.toFixed(3))
+  const tx = Math.round(z.tx)
+  const ty = Math.round(z.ty)
+  return k === 1 && tx === 0 && ty === 0 ? null : `${k},${tx},${ty}`
+}
 /** One wheel notch: finer than a button press, so a trackpad's stream of small deltas stays usable. */
 const WHEEL_STEP = 1.1
 /** How far one arrow press pans, in canvas units. */
@@ -661,7 +725,7 @@ const EdgeChunk = memo(function EdgeChunk({ edges, plan, selected, maxWeight }: 
   )
 })
 
-function ModuleCanvas({ r, gv, colour, shown, selected, onPick, bar, legend }: {
+function ModuleCanvas({ r, gv, colour, shown, selected, onPick, bar, legend, zoomWord = null, onZoomWord }: {
   r: RepoRecord
   gv: GraphView
   colour: ColourBy
@@ -670,11 +734,36 @@ function ModuleCanvas({ r, gv, colour, shown, selected, onPick, bar, legend }: {
   onPick: (n: ViewNode) => void
   bar: ReactNode
   legend: ReactNode
+  /** The address's `?zoom=` (issue 526 row 21); absent: Fit. */
+  zoomWord?: string | null
+  /** Write the zoom in place: once per interaction, never per wheel notch or pointer move. */
+  onZoomWord?: (z: string | null) => void
 }) {
   const state = usePlan(gv)
   const plan = state.status === 'ready' ? state.plan : null
-  const [zoom, setZoom] = useState<Zoom>(FIT)
+  const [zoom, setZoom] = useState<Zoom>(() => (zoomWord === null ? null : repoGraphZoom(zoomWord)) ?? FIT)
   const drag = useRef<{ x: number; y: number; z: Zoom } | null>(null)
+  // THE ZOOM ON THE ADDRESS: drawn at once from local state, written ZOOM_SETTLE_MS
+  // after the last change (a wheel's notches, a key held down) or when a drag
+  // ends, so one interaction is one replace. Back or a link moves it here.
+  const latestZoomWrite = useRef(onZoomWord)
+  latestZoomWrite.current = onZoomWord
+  const routeZoom = zoomWord === null ? null : zoomWordOf(repoGraphZoom(zoomWord) ?? FIT)
+  const shownZoom = zoomWordOf(zoom)
+  const written = useRef(routeZoom)
+  useEffect(() => {
+    if (routeZoom === written.current) return
+    written.current = routeZoom
+    setZoom((routeZoom === null ? null : repoGraphZoom(routeZoom)) ?? FIT)
+  }, [routeZoom])
+  useEffect(() => {
+    if (drag.current !== null || shownZoom === written.current) return
+    const t = setTimeout(() => {
+      written.current = shownZoom
+      latestZoomWrite.current?.(shownZoom)
+    }, ZOOM_SETTLE_MS)
+    return () => clearTimeout(t)
+  }, [shownZoom])
   const drawnNodes = useMemo(() => (plan === null ? [] : gv.nodes.filter((n) => shown.has(n.id))), [plan, gv, shown])
   const drawnEdges = useMemo(() => (plan === null ? [] : gv.edges.filter((e) => shown.has(e.from) && shown.has(e.to))), [plan, gv, shown])
   const maxWeight = drawnEdges.reduce((m, e) => Math.max(m, e.weight), 1)
@@ -735,7 +824,12 @@ function ModuleCanvas({ r, gv, colour, shown, selected, onPick, bar, legend }: {
     setZoom({ k: d.z.k, tx: d.z.tx + (e.clientX - d.x), ty: d.z.ty + (e.clientY - d.y) })
   }
   const up = () => {
+    if (drag.current === null) return
     drag.current = null
+    if (shownZoom !== written.current) {
+      written.current = shownZoom
+      latestZoomWrite.current?.(shownZoom)
+    }
   }
 
   const clustered = gv.clusters.length > 0
@@ -1174,6 +1268,9 @@ function DepthControl({ depth, onDepth }: { depth: number; onDepth: (d: number) 
   )
 }
 
+/** The graph's symbol search, `?q=`: the surface provides it to every picker it draws. */
+const GraphSearch = createContext<{ q: string | null; setQ: (q: string | null) => void } | null>(null)
+
 /** Search as you type once this many characters are typed; Find searches any length (QA G4-09). */
 export const SEARCH_MIN_CHARS = 3
 /** How long typing pauses before the search runs: one read per pause, not per keystroke. */
@@ -1187,18 +1284,35 @@ export const SEARCH_DEBOUNCE_MS = 300
  * under a hint that promised results while typing (QA G4-09).
  */
 function SymbolPicker({ r, module, onSymbol }: { r: RepoRecord; module: string | null; onSymbol: (s: SymbolRow) => void }) {
-  const [typed, setTyped] = useState('')
-  const [q, setQ] = useState<string | null>(null)
+  // The search is the graph's `?q=` (issue 526 row 19), written in place
+  // once the debounce settles; with no surface around it, its own state.
+  const shared = useContext(GraphSearch)
+  const [ownQ, setOwnQ] = useState<string | null>(null)
+  const q = shared === null ? ownQ : shared.q
+  const setQ = shared === null ? setOwnQ : shared.setQ
+  const [typed, setTyped] = useState(q ?? '')
+  const lastQ = useRef(q)
+  useEffect(() => {
+    // Back, Forward or a link named another search: the box shows it.
+    if (lastQ.current === q) return
+    lastQ.current = q
+    setTyped((t) => (t.trim() === (q ?? '') ? t : (q ?? '')))
+  }, [q])
   useEffect(() => {
     const t = typed.trim()
+    if (t === (lastQ.current ?? '')) return
     if (t === '') {
+      lastQ.current = null
       setQ(null)
       return
     }
     if (t.length < SEARCH_MIN_CHARS) return
-    const timer = setTimeout(() => setQ(t), SEARCH_DEBOUNCE_MS)
+    const timer = setTimeout(() => {
+      lastQ.current = t
+      setQ(t)
+    }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [typed])
+  }, [typed, setQ])
   const query = q ?? module
   const tooShort = typed.trim().length > 0 && typed.trim().length < SEARCH_MIN_CHARS && q !== typed.trim()
   return (
@@ -1210,7 +1324,8 @@ function SymbolPicker({ r, module, onSymbol }: { r: RepoRecord; module: string |
           role="search"
           onSubmit={(e) => {
             e.preventDefault()
-            setQ(typed.trim() === '' ? null : typed.trim())
+            lastQ.current = typed.trim() === '' ? null : typed.trim()
+            setQ(lastQ.current)
           }}
         >
           <input type="search" className="ur-search" aria-label="Find a symbol" placeholder="Find a symbol" value={typed} onChange={(e) => setTyped(e.target.value)} />
@@ -1482,15 +1597,14 @@ function CallView({ r, node, symbol, onSymbol, depth, depthControl, direction, o
   )
 }
 
-function TestView({ r, node, seed, symbol, onSymbol }: {
+function TestView({ r, node, symbol, onSymbol }: {
   r: RepoRecord
   node: ViewNode | null
-  /** The search a Test map row's link asked for, before any module is picked. */
-  seed: string | null
   symbol: SymbolRow | null
   onSymbol: (s: SymbolRow | null) => void
 }) {
-  const module = seed ?? (node !== null && !node.isPackage ? node.id : null)
+  // The search a Test map row's link asked for (`?q=`) is the picker's own search.
+  const module = node !== null && !node.isPackage ? node.id : null
   return (
     <Card className="rg-testview" title={symbol === null ? 'Tests reaching a symbol' : `Tests reaching ${short(symbol.id)}`}>
       {symbol === null ? (
