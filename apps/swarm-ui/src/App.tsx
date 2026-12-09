@@ -36,7 +36,7 @@ import {
 } from './fetch'
 import { useCardBridge, useHelpDisclosure, useEdgeSafePlacement } from './HelpCard'
 import { HELP as HELP_TOPICS, HELP_GROUPS, HELP_ROUTE, TOPIC_IDS, type TopicId } from './help'
-import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, agentRouteView, bareAddressToPath, githubCallbackFrom, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress, withQuery, type GitHubCallbackParams } from './paths'
+import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, agentRouteView, bareAddressToPath, githubCallbackFrom, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkRefused, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress, withQuery, type GitHubCallbackParams } from './paths'
 import { GitHubCallbackScreen } from './GitHubConnect'
 import { ADMIN_PLUGINS_PATH, adminPluginPath, catalogueCards, configPluginPath, isBuiltInPluginId, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
 import { PluginSettingsForm } from './PluginSettingsForm'
@@ -54,7 +54,7 @@ import { REGISTRY, decodeSegment, readParam, readParams, routeKeys, splitQuery, 
 import { Mark } from './primitives'
 import { helpPageOf } from './helpPage'
 import { SetupCard } from './Onboarding'
-import { JOIN_PATH, joinCodeFrom, workspacePartOf, workspaceTabOf, type WorkspaceTab } from './workspacePaths'
+import { JOIN_PATH, joinCodeFrom, workspacePartOf, workspacePartRefused, workspaceTabOf, type WorkspaceTab } from './workspacePaths'
 import { guidePath, guideSlugFrom } from './guidePaths'
 import { tableMode, usePhoneTables } from './capacityPoll'
 import { LLM_PROVIDERS_TAB, isLlmSubPage, llmProvidersAddress, llmSubPage, type LlmSubPage } from './llmPaths'
@@ -1188,7 +1188,7 @@ export function fromLocation(): Route {
   // never an old `#...` address, whatever it happens to spell.
   if (pathname === JOIN_PATH || pathname === `${JOIN_PATH}/`) return { sectionId: JOIN, tab: '', taskId: null, taskPane: 'detail' }
   const guide = guideSlugFrom(pathname)
-  if (guide !== null) return { sectionId: GUIDE, tab: guide, taskId: null, taskPane: 'detail' }
+  if (guide !== null) return { sectionId: GUIDE, tab: guide, taskId: null, taskPane: 'detail', ...searchView(search) }
   // Before pathToAddress: `/admin/setup/...` would otherwise read as Admin ›
   // Setup, the admin's page, with the token taken for a page of it.
   if (isSetupLinkPath(pathname)) return { sectionId: SETUP_LINK, tab: '', taskId: null, taskPane: 'detail' }
@@ -1232,7 +1232,12 @@ export function fromAddress(full: string): Route {
   if (movedTo !== null) return fromAddress(movedTo)
   // People and roles and Workspace Settings: the selected workspace's page.
   const toPage = movedToWorkspacePage(full)
-  if (toPage !== null) return fromAddress(toPage)
+  if (toPage !== null) {
+    // Workspace Settings' unknown `part` opens Settings, said once (issue 526).
+    const badPart = full.startsWith('config/workspace?') ? workspacePartRefused(full.slice(full.indexOf('?') + 1)) : null
+    const r = fromAddress(toPage)
+    return badPart === null ? r : { ...r, notice: { kind: 'ignored', pairs: [badPart] } }
+  }
   if (full === HOME) return HOME_ROUTE
   const queryAt = full.indexOf('?')
   const hash = queryAt === -1 ? full : full.slice(0, queryAt)
@@ -1284,7 +1289,9 @@ export function fromAddress(full: string): Route {
   if (hash === CONFIG_SECRETS_ADDRESS) {
     // The scope, the repository, the form and the link's names, never a token (`secretsLinkView`).
     const view = secretsLinkView(query)
-    return { sectionId: CONFIG, tab: CONFIG_SECRETS_TAB, ...blank, ...(view === '' ? {} : { view }) }
+    // A refused key is said once, by name only, never its value (`secretsLinkRefused`).
+    const notice = secretsLinkRefused(query)
+    return { sectionId: CONFIG, tab: CONFIG_SECRETS_TAB, ...blank, ...(view === '' ? {} : { view }), ...(notice === undefined ? {} : { notice }) }
   }
   // Workspace Settings' parts past Settings: Workspace setup (Work › Setup
   // until CONFIG-NAV) and a platform admin's Add a new workspace
@@ -1302,7 +1309,7 @@ export function fromAddress(full: string): Route {
   // does not have: HelpScreen says which topic was asked for and lists what it
   // does carry. Silently rewriting an unknown topic to the top of the page
   // would turn a stale link into a page that looks right and answers nothing.
-  if (head === HELP) return { sectionId: HELP, tab: tail.join('/'), ...blank }
+  if (head === HELP) return { sectionId: HELP, tab: tail.join('/'), ...blank, ...searchView(query) }
 
   // THE AGENT DRAWER, in its current form and its old one. `work/task/<id>`
   // is explicit so that a task whose id happens to spell a tab name cannot be
@@ -1531,6 +1538,16 @@ function keptKeys(sectionId: string, tab: string): readonly string[] {
   return REGISTRY.isOpen(key) ? [] : routeKeys(key)
 }
 
+/**
+ * HELP'S AND THE GUIDE'S SEARCH (issue 526): the one key either page carries,
+ * `q`, as the route's view; written in place as it is typed. A page change
+ * in the guide is a new path with no query, so the search clears with it.
+ */
+function searchView(query: string): { view?: string } {
+  const q = new URLSearchParams(query.replace(/^\?/, '')).get('q')
+  return q === null || q === '' ? {} : { view: new URLSearchParams({ q }).toString() }
+}
+
 /** The pairs a link carried that its route does not, as the route's notice (none: nothing). */
 function ignoredNotice(ignored: Array<[string, string]>): { notice?: LinkNoticeData } {
   return ignored.length === 0 ? {} : { notice: { kind: 'ignored', pairs: ignored } }
@@ -1556,7 +1573,7 @@ export function canonical(r: Route): string {
   if (r.sectionId === SETUP_LINK) return SETUP_LINK
   if (r.sectionId === HOME) return HOME
   if (r.sectionId === SETTINGS) return r.view ? `${SETTINGS}/${r.tab}?${r.view}` : `${SETTINGS}/${r.tab}`
-  if (r.sectionId === HELP) return r.tab === '' ? HELP : `${HELP}/${r.tab}`
+  if (r.sectionId === HELP) return (r.tab === '' ? HELP : `${HELP}/${r.tab}`) + (r.view ? `?${r.view}` : '')
   // A list address is written only while no drawer is open: the drawer's own
   // address wins above, and the list it was opened from is kept by App.
   if (r.sectionId === WORK && r.tab === 'running' && r.list) {
@@ -1774,7 +1791,9 @@ export function App() {
       // The fragment is a heading on the page, kept while the page is the one in the bar.
       if (r.sectionId === GUIDE) {
         const path = guidePath(r.tab)
-        return window.location.pathname === path ? path + window.location.hash : path
+        // The title search (`?q=`, issue 526) before the heading's fragment.
+        const q = r.view ? `?${r.view}` : ''
+        return window.location.pathname === path ? path + q + window.location.hash : path + q
       }
       if (r.sectionId === SETUP_LINK) return SETUP_LINK_PATH
       // HOME KEEPS ITS #SECTION (issue 522, row 31), as the guide keeps its
@@ -2209,13 +2228,17 @@ export function App() {
               <Suspense fallback={<ScreenLoading />}>
               {section === null ? (
                 at.sectionId === HELP ? (
-                  <HelpScreen topic={at.tab} />
+                  <RouteParamsProvider value={{ routeKey: HELP, view: at.view ?? '', onView: onRouteView, notice: null }}>
+                    <HelpScreen topic={at.tab} />
+                  </RouteParamsProvider>
                 ) : at.sectionId === SUBMIT ? (
                   <SubmitChooser go={go} />
                 ) : at.sectionId === GITHUB_CALLBACK ? (
                   <GitHubCallbackScreen go={go} take={takeGithubCallback} />
                 ) : at.sectionId === GUIDE ? (
-                  <GuideScreen slug={at.tab} />
+                  <RouteParamsProvider value={{ routeKey: GUIDE, view: at.view ?? '', onView: onRouteView, notice: null }}>
+                    <GuideScreen slug={at.tab} />
+                  </RouteParamsProvider>
                 ) : at.sectionId === JOIN ? (
                   // Keyed by the code, so a second link pasted into the tab asks afresh.
                   <JoinWorkspaceScreen key={joinCode ?? ''} code={joinCode} />

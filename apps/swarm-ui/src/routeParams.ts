@@ -338,8 +338,15 @@ export const ROUTE_PARAMS = {
       add: text('push'),
       consumer: text('replace'),
       view: text('push'),
+      // Add a secret's wizard step, beside `add=secret`, written in place (issue 526).
+      step: text('replace'),
     },
   },
+  // Help's search across every topic, and the user guide's title search (issue 526), typed in place.
+  help: { params: { q: text('replace') } },
+  guide: { params: { q: text('replace') } },
+  // One registered MCP server, its row picked (issue 526).
+  'config/mcp-servers': { params: { server: text('push') } },
   'config/workspace': { open: true, params: { part: text('push'), tab: text('push') } },
   'admin/workspaces': { open: true, params: { workspace: text('push'), tab: text('push') } },
   // A plugin catalogue's pages (issue 526): Add plugin (`part=add`, both
@@ -708,10 +715,15 @@ export function decodeSegment(seg: string): string | null {
 // ---------------------------------------------------------------- the notice
 
 /** What a link carried that the page could not honour: keys it does not take, or an id it could not find. */
-export type LinkNoticeData = { kind: 'ignored'; pairs: Array<[string, string]> } | { kind: 'not-found'; thing: string }
+export type LinkNoticeData =
+  | { kind: 'ignored'; pairs: Array<[string, string]> }
+  // Keys alone, where a value may be a one-time link's and is never shown (Config › Secrets, issue 526).
+  | { kind: 'ignored-keys'; keys: string[] }
+  | { kind: 'not-found'; thing: string }
 
-/** 'Ignored bogus=1' (several: 'Ignored a=1, b=2'), or '<Thing> in this link not found.' */
+/** 'Ignored bogus=1' (several: 'Ignored a=1, b=2'; keys alone: 'Ignored a, b'), or '<Thing> in this link not found.' */
 export function linkNoticeText(n: LinkNoticeData): string {
   if (n.kind === 'ignored') return `Ignored ${n.pairs.map(([k, v]) => k + '=' + v).join(', ')}`
+  if (n.kind === 'ignored-keys') return `Ignored ${n.keys.join(', ')}`
   return `${n.thing} in this link not found.`
 }

@@ -20,8 +20,9 @@
  */
 import { AGENT_TABS, RECENT_STATES, agentList, agentListQuery, listFlags, parseAgentList, withoutListAddress, type AgentList, type AgentTab, type RecentState } from './agentlist'
 import { HELP, HELP_GROUPS, HELP_ROUTE, type TopicId } from './help'
-import { decodeSegment, splitQuery, type LinkNoticeData } from './routeParams'
-import { isWorkspaceScoped, linkWorkspace, withWorkspace, workspaceIn } from './workspaceAddress'
+import { RESERVED_KEYS, decodeSegment, splitQuery, type LinkNoticeData } from './routeParams'
+import { workspacePartRefused } from './workspacePaths'
+import { WORKSPACE_KEY, isWorkspaceScoped, linkWorkspace, withWorkspace, workspaceIn } from './workspaceAddress'
 
 /** The non-section addresses this file knows by name. */
 /**
@@ -197,25 +198,74 @@ export function secretsLinkView(query: string): string {
     kept.set(key, v)
     return v
   }
-  const scope = take('scope', (v) => v === 'workspace' || v === 'personal' || v === 'repository')
-  const repo = scope === 'repository' ? take('repo', (v) => SECRETS_ID.test(v)) : null
-  const dest = repo !== null ? take('dest', (v) => v === 'agents' || v === 'actions') : null
+  // Add a secret's sheet and its step (issue 526), when no form is named.
+  const takeAdd = () => {
+    if (take('add', SECRETS_SHAPES.add) === null) return false
+    take('step', SECRETS_SHAPES.step)
+    return true
+  }
+  const scope = take('scope', SECRETS_SHAPES.scope)
+  const repo = scope === 'repository' ? take('repo', SECRETS_SHAPES.repo) : null
+  const dest = repo !== null ? take('dest', SECRETS_SHAPES.dest) : null
   if (dest === 'actions') {
-    take('name', (v) => SECRETS_NAME.test(v))
-    take('env', (v) => v.length <= 255)
+    const named = take('name', SECRETS_SHAPES.name) !== null
+    take('env', SECRETS_SHAPES.env)
+    if (!named) takeAdd()
     return kept.toString()
   }
-  const action = take('action', (v) => v === 'add' || v === 'rotate')
-  if (action === 'rotate') take('name', (v) => SECRETS_NAME.test(v))
+  const action = take('action', SECRETS_SHAPES.action)
+  if (action === 'rotate') take('name', SECRETS_SHAPES.name)
   let form = action !== null
   if (action === null && scope !== 'repository') {
-    form = take('runner_key', (v) => SECRETS_ID.test(v)) !== null || take('key', (v) => v === 'typesafe') !== null
+    form = take('runner_key', SECRETS_SHAPES.runner_key) !== null || take('key', SECRETS_SHAPES.key) !== null
   }
-  if (!form && take('add', (v) => v === 'secret') !== null) take('consumer', (v) => SECRETS_CONSUMER.test(v))
+  if (!form && takeAdd()) take('consumer', SECRETS_SHAPES.consumer)
   // Browser logins, the page's second tab (GA-MOVE-VIEWS), only when nothing
   // else is named: a scope, a link's form or an add is on the first tab.
   if (kept.toString() === '' && given.get('view') === SECRETS_LOGINS_VIEW) return `view=${SECRETS_LOGINS_VIEW}`
   return kept.toString()
+}
+
+/** Add a secret's wizard step, 1 to 4 (`step`, issue 526); null for any other. */
+export function secretsWizardStep(raw: string): number | null {
+  return /^[1-4]$/.test(raw) ? Number(raw) : null
+}
+
+/** Each key `secretsLinkView` keeps, and the shape its value must have. */
+const SECRETS_SHAPES = {
+  scope: (v) => v === 'workspace' || v === 'personal' || v === 'repository',
+  repo: (v) => SECRETS_ID.test(v),
+  dest: (v) => v === 'agents' || v === 'actions',
+  name: (v) => SECRETS_NAME.test(v),
+  env: (v) => v.length <= 255,
+  action: (v) => v === 'add' || v === 'rotate',
+  runner_key: (v) => SECRETS_ID.test(v),
+  key: (v) => v === 'typesafe',
+  add: (v) => v === 'secret',
+  step: (v) => secretsWizardStep(v) !== null,
+  consumer: (v) => SECRETS_CONSUMER.test(v),
+  view: (v) => v === SECRETS_LOGINS_VIEW,
+} as const satisfies Readonly<Record<string, (v: string) => boolean>>
+
+/**
+ * THE KEYS OF A SECRETS-PAGE QUERY THAT WERE REFUSED (issue 526): a key the
+ * page does not take, or one of its keys with a value of the wrong shape, so
+ * the page says 'Ignored <key>' once instead of opening its default silently.
+ * KEYS ONLY, NEVER A VALUE: the query may be a one-time link's, whose name
+ * and token must never be shown or written, so the notice names the key
+ * alone (`ignored-keys`). The link's token `t`, every other reserved
+ * sign-in key and the workspace (`workspaceAddress.ts`) are never named. A known key dropped only because another
+ * key's form leaves it out (an add link's `name`) is not refused.
+ */
+export function secretsLinkRefused(query: string): LinkNoticeData | undefined {
+  const keys: string[] = []
+  for (const [k, v] of new URLSearchParams(query)) {
+    if (v === '' || RESERVED_KEYS.includes(k) || k === WORKSPACE_KEY || keys.includes(k)) continue
+    const shapes: Readonly<Record<string, (v: string) => boolean>> = SECRETS_SHAPES
+    const shape = Object.prototype.hasOwnProperty.call(shapes, k) ? shapes[k] : undefined
+    if (shape === undefined || !shape(v)) keys.push(k)
+  }
+  return keys.length === 0 ? undefined : { kind: 'ignored-keys', keys }
 }
 
 /** A catalogue consumer's name, `<kind>:<name>` (`mcp:kb`, `profile:claude-code`); the page checks it against the catalogue. */
@@ -613,6 +663,12 @@ const WORK_TAB_PATHS: Readonly<Record<string, string>> = {
 const GROUP_IDS: readonly string[] = HELP_GROUPS.map((g) => g.id)
 
 /** The Help group a topic is drawn under, or null for a topic this build lacks. */
+/** Help's search as the query it rides in (`?q=lease`, issue 526), or '' for none. */
+export function helpSearchQuery(query: string): string {
+  const q = new URLSearchParams(query.replace(/^\?/, '')).get('q')
+  return q === null || q === '' ? '' : `?${new URLSearchParams({ q }).toString()}`
+}
+
 export function helpGroupOf(topic: string): string | null {
   const t = (HELP as Readonly<Record<string, { group: string } | undefined>>)[topic as TopicId]
   return t === undefined ? null : t.group
@@ -939,10 +995,12 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
   // Help: a topic lands at its group's page, scrolled to it; a group is a page.
   if (seg[0] === HELP_ROUTE && seg.length > 1) {
     const tail = seg.slice(1).join('/')
-    if (GROUP_IDS.includes(tail)) return `/help/${tail}`
+    // The search (`?q=`, issue 526) rides before the topic's fragment.
+    const q = helpSearchQuery(query)
+    if (GROUP_IDS.includes(tail)) return `/help/${tail}${q}`
     const group = helpGroupOf(tail)
     // An unknown topic keeps its name, so the page can say which was asked for.
-    return group === null ? `/help/${tail}` : `/help/${group}#${tail}`
+    return group === null ? `/help/${tail}${q}` : `/help/${group}${q}#${tail}`
   }
   if (bare === GITHUB_CALLBACK_ADDRESS) return GITHUB_CALLBACK_PATH
   // The secrets page keeps its action and name and nothing else, so an
@@ -1157,8 +1215,8 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
 
   if (seg[0] === 'help' && seg.length >= 2) {
     const topic = hash.replace(/^#/, '')
-    // `/help/<group>#<topic>` names the topic; `/help/<group>` the page.
-    return plain(topic !== '' ? `${HELP_ROUTE}/${topic}` : `${HELP_ROUTE}/${seg.slice(1).join('/')}`)
+    // `/help/<group>#<topic>` names the topic; `/help/<group>` the page; the search rides after it.
+    return plain((topic !== '' ? `${HELP_ROUTE}/${topic}` : `${HELP_ROUTE}/${seg.slice(1).join('/')}`) + helpSearchQuery(query))
   }
 
   // The callback's query (`code`, `state`, `error`) is dropped HERE, so the
@@ -1174,7 +1232,10 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   // on the path the API mints and on the page's own.
   if (path === SECRETS_LINK_PATH || path === CONFIG_SECRETS_PATH) {
     const view = secretsLinkView(query)
-    return plain(view === '' ? CONFIG_SECRETS_ADDRESS : `${CONFIG_SECRETS_ADDRESS}?${view}`)
+    const at = plain(view === '' ? CONFIG_SECRETS_ADDRESS : `${CONFIG_SECRETS_ADDRESS}?${view}`)
+    // A refused key is said once, by name only (`secretsLinkRefused`).
+    const notice = secretsLinkRefused(query)
+    return notice === undefined ? at : { ...at, notice }
   }
   // One workspace's page: the tenant segment kept as written, its tab kept.
   if (seg[0] === 'admin' && seg[1] === 'workspaces' && seg.length === 3 && seg[2] !== '') {
@@ -1197,7 +1258,10 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   const oldConfig = OLD_CONFIG_PATHS[path]
   if (oldConfig !== undefined) {
     const to = query === '' || oldConfig.includes('?') ? oldConfig : `${oldConfig}?${query}`
-    return plain(movedToWorkspacePage(to) ?? to)
+    // Workspace Settings' unknown `part` opens Settings, said once (issue 526).
+    const badPart = oldConfig === 'config/workspace' ? workspacePartRefused(query) : null
+    const at = plain(movedToWorkspacePage(to) ?? to)
+    return badPart === null ? at : { ...at, notice: { kind: 'ignored', pairs: [badPart] } }
   }
 
   // THE QA CREDENTIAL LINK'S TOKEN (`t`) AND TARGET ARE DROPPED HERE: the route
@@ -1225,7 +1289,10 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   }
   if (fixed === undefined) return null
   const to = query === '' ? fixed : `${fixed}?${query}`
-  return plain(movedToWorkspacePage(to) ?? to)
+  // Workspace Settings' unknown `part` opens Settings, said once (issue 526).
+  const badPart = fixed === 'config/workspace' ? workspacePartRefused(query) : null
+  const at = plain(movedToWorkspacePage(to) ?? to)
+  return badPart === null ? at : { ...at, notice: { kind: 'ignored', pairs: [badPart] } }
 }
 
 /**
