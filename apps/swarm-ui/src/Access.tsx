@@ -1931,12 +1931,14 @@ export function AccessScreen() {
   const ctx = useContext(RouteParamsContext)
   const [own, setOwn] = useState(() =>
     typeof window === 'undefined' ? '' : splitQuery('config/github', window.location.search).kept)
-  if (ctx !== null) return <AccessPage />
-  return (
-    <RouteParamsProvider value={{ routeKey: 'config/github', view: own, onView: (v) => setOwn(v), notice: null }}>
-      <AccessPage />
-    </RouteParamsProvider>
-  )
+  if (ctx === null) {
+    return (
+      <RouteParamsProvider value={{ routeKey: 'config/github', view: own, onView: (v) => setOwn(v), notice: null }}>
+        <AccessPage />
+      </RouteParamsProvider>
+    )
+  }
+  return <AccessPage />
 }
 
 function AccessPage() {
