@@ -1017,9 +1017,11 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
     return tab === null || tab === 'people' ? base : `${base}?tab=${tab}`
   }
   // The workspace in hand's page, not yet named: only its tab rides along.
+  // The list itself keeps its A to Z order (`?order=name`, issue 527).
   if (bare === WORKSPACES_ADDRESS && query !== '') {
     const tab = workspaceTabIn(query)
-    return tab === null ? WORKSPACES_PATH : `${WORKSPACES_PATH}?tab=${tab}`
+    if (tab !== null) return `${WORKSPACES_PATH}?tab=${tab}`
+    return new URLSearchParams(query).get('order') === 'name' ? `${WORKSPACES_PATH}?order=name` : WORKSPACES_PATH
   }
   // A plugin catalogue's pages: the segment is already encoded in the address;
   // a plugin page's tab rides after it (issue 526).
@@ -1238,9 +1240,12 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     return notice === undefined ? at : { ...at, notice }
   }
   // One workspace's page: the tenant segment kept as written, its tab kept.
+  // A tab the page does not have is kept too, so the route says it once
+  // ('Ignored tab=x', issue 527) before the bar is written without it.
   if (seg[0] === 'admin' && seg[1] === 'workspaces' && seg.length === 3 && seg[2] !== '') {
-    const tab = workspaceTabIn(query)
-    return plain(tab === null || tab === 'people' ? `${WORKSPACES_ADDRESS}/${seg[2]}` : `${WORKSPACES_ADDRESS}/${seg[2]}?tab=${tab}`)
+    const raw = new URLSearchParams(query).get('tab')
+    const tab = workspaceTabIn(query) ?? (raw === null || raw === '' ? null : raw)
+    return plain(tab === null || tab === 'people' ? `${WORKSPACES_ADDRESS}/${seg[2]}` : `${WORKSPACES_ADDRESS}/${seg[2]}?${new URLSearchParams({ tab }).toString()}`)
   }
   // A plugin catalogue's pages, the segment kept as written. Config's one-time
   // settings link drops its field and token here and lands on Config › Plugins.

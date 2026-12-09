@@ -57,7 +57,7 @@ function api(): void {
     if (url.includes('/v1/tenants/mine')) return Promise.resolve(json(200, MINE))
     if (url.includes('/v1/tenants/me')) return Promise.resolve(json(200, me(tenant ?? DEFAULT)))
     return Promise.resolve(json(200, { pools: [] }))
-  }) as unknown as typeof fetch
+  })
 }
 
 async function mount(path: string) {

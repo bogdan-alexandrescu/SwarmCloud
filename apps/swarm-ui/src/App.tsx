@@ -54,7 +54,7 @@ import { REGISTRY, decodeSegment, readParam, readParams, routeKeys, splitQuery, 
 import { Mark } from './primitives'
 import { helpPageOf } from './helpPage'
 import { SetupCard } from './Onboarding'
-import { JOIN_PATH, joinCodeFrom, workspacePartOf, workspacePartRefused, workspaceTabOf, type WorkspaceTab } from './workspacePaths'
+import { JOIN_PATH, joinCodeFrom, workspacePartOf, workspacePartRefused, workspaceTabOf, workspaceTabRefused, type WorkspaceTab } from './workspacePaths'
 import { guidePath, guideSlugFrom } from './guidePaths'
 import { tableMode, usePhoneTables } from './capacityPoll'
 import { LLM_PROVIDERS_TAB, isLlmSubPage, llmProvidersAddress, llmSubPage, type LlmSubPage } from './llmPaths'
@@ -1392,13 +1392,24 @@ export function fromAddress(full: string): Route {
   // ONE WORKSPACE'S PAGE (admin routes lane): `admin/workspaces/<tenant>`,
   // its tab on the query; `admin/workspaces?tab=<tab>` is the workspace in
   // hand's, not yet named. Both ride in `view`; the bare address is the list.
+  // A tab the page does not have opens People saying so, once, and the bar
+  // is written without it (issue 527); on the list it opens the list so.
+  // The list keeps its `?order=` as written: the screen reads it through
+  // the registry and says a refused one itself; canonical keeps only `name`.
   if (head === ADMIN_SECTION && tail[0] === WORKSPACES_TAB) {
     const tab = workspaceTabOf(query)
+    const refusedTab = workspaceTabRefused(query)
+    const notice = ignoredNotice(refusedTab === null ? [] : [refusedTab])
     if (tail.length >= 2 && tail.slice(1).join('/') !== '') {
-      return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(segmentAsWritten(tail.slice(1).join('/')), tab) }
+      return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(segmentAsWritten(tail.slice(1).join('/')), tab), ...notice }
     }
     if (tail.length === 1 && readParam('admin/workspaces', query, 'tab') === tab) {
       return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(null, tab) }
+    }
+    if (tail.length === 1) {
+      const order = new URLSearchParams(query).get('order')
+      const view = order === null || order === '' ? {} : { view: new URLSearchParams({ order }).toString() }
+      return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, ...view, ...notice }
     }
   }
 
@@ -1412,10 +1423,14 @@ export function fromAddress(full: string): Route {
     if (pageTab !== null && pageTab !== '') page.set('tab', pageTab)
     return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: page.toString() }
   }
-  // Config › Plugins' catalogue keeps its `?filter=` (issue 526).
+  // Config › Plugins' catalogue keeps its `?filter=` (issue 526), Admin's its `?scope=` (issue 527).
   if (head === CONFIG && tail.length === 1 && tail[0] === PLUGINS_TAB && query !== '') {
     const filter = new URLSearchParams(query).get('filter')
     if (filter !== null && filter !== '') return { sectionId: CONFIG, tab: PLUGINS_TAB, ...blank, view: new URLSearchParams({ filter }).toString() }
+  }
+  if (head === ADMIN_SECTION && tail.length === 1 && tail[0] === PLUGINS_TAB && query !== '') {
+    const scope = new URLSearchParams(query).get('scope')
+    if (scope !== null && scope !== '') return { sectionId: ADMIN_SECTION, tab: PLUGINS_TAB, ...blank, view: new URLSearchParams({ scope }).toString() }
   }
 
   const section = sectionOf(head)
@@ -1507,7 +1522,10 @@ function workspacePageView(tenantId: string | null, tab: WorkspaceTab): string {
 /** A workspace page's tenant and tab off its route's `view`; null for the list. */
 export function workspacePageOf(r: Pick<Route, 'sectionId' | 'tab' | 'view'>): { tenant: string | null; tab: WorkspaceTab } | null {
   if (r.sectionId !== ADMIN_SECTION || r.tab !== WORKSPACES_TAB || !r.view) return null
-  return { tenant: readParam('admin/workspaces', r.view, 'workspace'), tab: workspaceTabOf(r.view) }
+  // The list's own view (`order=name`, issue 527) is the list, not a page.
+  const tenant = readParam('admin/workspaces', r.view, 'workspace')
+  if (tenant === null && readParam('admin/workspaces', r.view, 'tab') === null) return null
+  return { tenant, tab: workspaceTabOf(r.view) }
 }
 /** Admin › Plugins and Config › Plugins: the catalogues, Add plugin and each plugin's page under them. */
 const PLUGINS_TAB = 'plugins'
@@ -1616,6 +1634,11 @@ export function canonical(r: Route): string {
     const filter = readParam('config/plugins', r.view, 'filter')
     if (filter !== 'all') return `${CONFIG}/${PLUGINS_TAB}?filter=${filter}`
   }
+  // Admin › Plugins' catalogue scope (issue 527), the same way.
+  if (r.sectionId === ADMIN_SECTION && r.tab === PLUGINS_TAB && r.view) {
+    const scope = readParam('admin/plugins', r.view, 'scope')
+    if (scope !== 'all') return `${ADMIN_SECTION}/${PLUGINS_TAB}?scope=${scope}`
+  }
   // GitHub access' tab, owner and chooser (issue 526): each through its
   // reading, so a refused value (said by the page) and a default leave the bar.
   if (r.sectionId === CONFIG && r.tab === 'github' && r.view) {
@@ -1632,6 +1655,11 @@ export function canonical(r: Route): string {
   // One workspace's page: `admin/workspaces/<tenant>?tab=<tab>` (paths.ts).
   const wsPage = workspacePageOf(r)
   if (wsPage !== null) return workspacePageAddress(wsPage.tenant, wsPage.tab)
+  // The Workspaces list's order (issue 527): A to Z is `?order=name`;
+  // Furthest behind, or a refused one (said by the page), is the bare address.
+  if (r.sectionId === ADMIN_SECTION && r.tab === WORKSPACES_TAB) {
+    return readParam('admin/workspaces', r.view, 'order') === 'name' ? `${WORKSPACES_TAB_ADDRESS}?order=name` : WORKSPACES_TAB_ADDRESS
+  }
   // And Pool limits' linked row, for the same reason (archived issue 134) -- and Pools' and
   // Holders' (archived issue 125, archived issue 128).
   if (keptKeys(r.sectionId, r.tab).length > 0 && r.view) {
@@ -3205,8 +3233,9 @@ export function WorkspacePluginRoute({ installId }: { installId: string }) {
  * leaves (workspaceRoute.ts). This route stands aside for it.
  *
  * An old Config address opens the page with no workspace named: the one in
- * hand, named in the address as soon as a choice names it. A tab click is
- * written in place, as a list's tab is.
+ * hand, named in the address as soon as a choice names it. Each tab is a
+ * link to its address (issue 527): a click pushes, so Back returns to the tab
+ * before it, and cmd-click or copy-link opens that tab.
  */
 function WorkspacePageRoute({ tenant, tab, onView, go }: { tenant: string | null; tab: WorkspaceTab; onView: (view: string, opts?: { push?: boolean }) => void; go: (to: string) => void }) {
   const chosen = useSyncExternalStore(subscribeTenant, chosenTenant, chosenTenant)
@@ -3242,7 +3271,8 @@ function WorkspacePageRoute({ tenant, tab, onView, go }: { tenant: string | null
     <WorkspacePage
       key={tenant ?? ''}
       tab={tab}
-      onTab={(t) => onView(workspacePageView(tenant, t))}
+      onTab={(t) => onView(workspacePageView(tenant, t), { push: true })}
+      tabHref={(t) => addressToPath(workspacePageAddress(tenant, t))}
       go={go}
       back={{ label: 'Workspaces', href: addressToPath(WORKSPACES_TAB_ADDRESS) }}
     />

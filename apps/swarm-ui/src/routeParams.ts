@@ -111,6 +111,12 @@ export type PluginPageTab = (typeof PLUGIN_PAGE_TABS)[number]
 /** Config › Plugins' catalogue filter, its `?filter=` values (`all`: absent). */
 export const PLUGIN_FILTERS = ['all', 'built_in', 'platform', 'workspace'] as const
 export type PluginFilter = (typeof PLUGIN_FILTERS)[number]
+/** Admin › Plugins' catalogue filter (AdminPlugins.tsx's card scopes), its `?scope=` values (`all`: absent). */
+export const ADMIN_PLUGIN_SCOPES = ['all', 'builtin', 'platform', 'workspace'] as const
+export type AdminPluginScope = (typeof ADMIN_PLUGIN_SCOPES)[number]
+/** Admin › Workspaces' list order, its `?order=` values (`behind`, Furthest behind first: absent). */
+export const WORKSPACES_ORDERS = ['behind', 'name'] as const
+export type WorkspacesOrderKey = (typeof WORKSPACES_ORDERS)[number]
 /** GitHub access' tabs as `?view=` names them: Choose repositories; Connection is the bare path. */
 export const GITHUB_ACCESS_VIEWS = ['choose'] as const
 export type GitHubAccessView = (typeof GITHUB_ACCESS_VIEWS)[number]
@@ -153,7 +159,15 @@ export function repoGraphZoom(raw: string): { k: number; tx: number; ty: number 
 /** THE REGISTRY, keyed `<sectionId>/<tab>`: each route's keys, in the order canonical writes them. */
 export const ROUTE_PARAMS = {
   // THE ROW A LINK NAMED on Pool limits (the Tenants roster's Enforced figure).
-  'admin/limits': { params: { pool: text('push') } },
+  // Its 'filter pools' text (issue 527), typed in place.
+  'admin/limits': { params: { pool: text('push'), q: text('replace') } },
+  // Platform people (issue 527): the grid's workspace filter (the address
+  // wins over the device's stored choice), the person whose Manage drawer is
+  // open (an opened item Back closes), and 'Find a person', typed in place.
+  // Admin is not workspace-scoped, so `workspace` is this page's own key.
+  'admin/people': { params: { workspace: text('replace'), person: text('push'), q: text('replace') } },
+  // Admin › Setup's checklist step picked (issue 527), a step Back undoes.
+  'admin/setup': { params: { step: text('push') } },
   // One schedule, its tab and its editor; the All tenants scope; New
   // schedule's preselected type; the proposes-only filter.
   'automate/schedules': {
@@ -348,11 +362,25 @@ export const ROUTE_PARAMS = {
   // One registered MCP server, its row picked (issue 526).
   'config/mcp-servers': { params: { server: text('push') } },
   'config/workspace': { open: true, params: { part: text('push'), tab: text('push') } },
-  'admin/workspaces': { open: true, params: { workspace: text('push'), tab: text('push') } },
+  // One workspace's page and its tab, pushed; and the list's order (issue
+  // 527), written in place, Furthest behind first the bare address.
+  'admin/workspaces': {
+    open: true,
+    params: { workspace: text('push'), tab: text('push'), order: oneOf<WorkspacesOrderKey>(WORKSPACES_ORDERS, 'behind', 'replace') },
+  },
   // A plugin catalogue's pages (issue 526): Add plugin (`part=add`, both
   // catalogues), one plugin and its page's tab, opened items Back undoes; and
-  // Config's catalogue filter, written in place.
-  'admin/plugins': { open: true, params: { part: text('push'), plugin: text('push'), tab: oneOfOrNone<PluginPageTab>(PLUGIN_PAGE_TABS, 'push') } },
+  // Config's catalogue filter, written in place; Admin's catalogue filter
+  // (`scope`, issue 527) the same way.
+  'admin/plugins': {
+    open: true,
+    params: {
+      part: text('push'),
+      plugin: text('push'),
+      tab: oneOfOrNone<PluginPageTab>(PLUGIN_PAGE_TABS, 'push'),
+      scope: oneOf<AdminPluginScope>(ADMIN_PLUGIN_SCOPES, 'all', 'replace'),
+    },
+  },
   'config/plugins': {
     open: true,
     params: {

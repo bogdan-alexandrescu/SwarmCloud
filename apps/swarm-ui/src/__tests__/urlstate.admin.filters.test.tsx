@@ -17,7 +17,7 @@
  *
  * Stubbed fetch only; no network, no credentials. Placeholders only.
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -90,9 +90,14 @@ const setup = (tenant: string, done: number): Json => ({
 })
 const SETUPS: Record<string, Json> = { ws_a: setup('ws_a', 4), ws_b: setup('ws_b', 3), ws_z: setup('ws_z', 1) }
 
+function urlOf(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input
+  return input instanceof URL ? input.href : input.url
+}
+
 function api(): void {
   globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
+    const url = urlOf(input)
     const tenant = new Headers(init?.headers).get('X-Swarm-Tenant') ?? ''
     if (url.startsWith('/v1/admin/plugin-catalogue')) return Promise.resolve(json(CATALOGUE))
     if (url.startsWith('/v1/capacity')) return Promise.resolve(json(CAPACITY))
@@ -103,7 +108,7 @@ function api(): void {
       return Promise.resolve(s === undefined ? json({ code: 'tenant_not_member', message: 'not a member' }, 403) : json(s))
     }
     return Promise.resolve(json({ detail: 'Not Found' }, 404))
-  }) as unknown as typeof fetch
+  })
 }
 
 /** Stub `matchMedia` as a phone, so Pool limits draws its filter box. */
@@ -138,7 +143,6 @@ beforeAll(async () => {
 }, 120_000)
 
 afterEach(() => {
-  cleanup()
   vi.unstubAllGlobals()
 })
 
@@ -226,7 +230,7 @@ describe('Pool limits: ?q=', () => {
     await waitFor(() => expect(box().value).toBe('gpu'))
     expect(rowIds()).toEqual(['limit-resource:gpu'])
     fireEvent.change(box(), { target: { value: 'ws_' } })
-    await waitFor(() => expect(rowIds().sort()).toEqual(['limit-tenant:ws_a', 'limit-tenant:ws_b']))
+    await waitFor(() => expect(rowIds().sort((a, b) => a.localeCompare(b))).toEqual(['limit-tenant:ws_a', 'limit-tenant:ws_b']))
     expect(writes).toEqual([{ view: 'pool=global&q=ws_', push: false }])
     fireEvent.change(box(), { target: { value: '' } })
     expect(writes[1]).toEqual({ view: 'pool=global', push: false })
