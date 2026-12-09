@@ -183,7 +183,7 @@ describe('Workspaces and plugins', () => {
   })
   it('reads a plugin page', () => {
     expect(pluginPageOf(route('admin', 'plugins', 'part=add'))).toEqual({ kind: 'add' })
-    expect(pluginPageOf(route('config', 'plugins', 'part=add'))).toBeNull()
+    expect(pluginPageOf(route('config', 'plugins', 'part=add'))).toEqual({ kind: 'add' })
     expect(pluginPageOf(route('config', 'plugins', 'plugin=i_1'))).toEqual({ kind: 'plugin', installId: 'i_1' })
     expect(pluginPageOf(route('admin', 'plugins', 'plugin='))).toBeNull()
   })

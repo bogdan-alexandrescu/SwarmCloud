@@ -105,6 +105,14 @@ export function flag(history: HistoryKind): ParamSpec<boolean> {
 
 // ---------------------------------------------------------------- the registry
 
+/** A plugin page's tabs (PluginDetail.tsx, ConfigPlugins.tsx), its `?tab=` values. */
+export const PLUGIN_PAGE_TABS = ['overview', 'settings', 'versions', 'usage'] as const
+export type PluginPageTab = (typeof PLUGIN_PAGE_TABS)[number]
+/** Config › Plugins' catalogue filter, its `?filter=` values (`all`: absent). */
+export const PLUGIN_FILTERS = ['all', 'built_in', 'platform', 'workspace'] as const
+export type PluginFilter = (typeof PLUGIN_FILTERS)[number]
+
+
 /** THE REGISTRY, keyed `<sectionId>/<tab>`: each route's keys, in the order canonical writes them. */
 export const ROUTE_PARAMS = {
   // THE ROW A LINK NAMED on Pool limits (the Tenants roster's Enforced figure).
@@ -270,8 +278,19 @@ export const ROUTE_PARAMS = {
   },
   'config/workspace': { open: true, params: { part: text('push'), tab: text('push') } },
   'admin/workspaces': { open: true, params: { workspace: text('push'), tab: text('push') } },
-  'admin/plugins': { open: true, params: { part: text('push'), plugin: text('push') } },
-  'config/plugins': { open: true, params: { plugin: text('push') } },
+  // A plugin catalogue's pages (issue 526): Add plugin (`part=add`, both
+  // catalogues), one plugin and its page's tab, opened items Back undoes; and
+  // Config's catalogue filter, written in place.
+  'admin/plugins': { open: true, params: { part: text('push'), plugin: text('push'), tab: oneOfOrNone<PluginPageTab>(PLUGIN_PAGE_TABS, 'push') } },
+  'config/plugins': {
+    open: true,
+    params: {
+      part: text('push'),
+      plugin: text('push'),
+      tab: oneOfOrNone<PluginPageTab>(PLUGIN_PAGE_TABS, 'push'),
+      filter: oneOf<PluginFilter>(PLUGIN_FILTERS, 'all', 'replace'),
+    },
+  },
   // WORK › AGENTS (issue 522): the list's and an open agent's query, one view
   // on both. The Browser pane's theater and the workflow it follows; the
   // theater's side tab, replay segment and position (`at`, in seconds: `t` is

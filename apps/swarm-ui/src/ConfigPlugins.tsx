@@ -28,7 +28,7 @@
  * Every refusal is drawn with the API's own sentence. Explanations sit
  * behind an (i) (the owner's no-prose rule, 5 November 2026).
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   installWorkspacePlugin,
   loadPluginDefaults,
@@ -47,7 +47,7 @@ import {
   type WorkspacePluginVersion,
   type WorkspaceCatalogue,
 } from './api'
-import { Banner, Button, Chip, Tabs } from './components'
+import { Banner, Button, ButtonLink, Chip, Tabs } from './components'
 import type { ApiError, Result } from './fetch'
 import { InfoTip } from './InfoTip'
 import { PluginSettingsForm } from './PluginSettingsForm'
@@ -55,11 +55,13 @@ import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
 import { PageHead } from './Shell'
 import { formatDateTime } from './timezone'
 import type { WorkspacePlugins } from './types'
-import type { PluginLinkAt } from './pluginPaths'
+import { CONFIG_PLUGIN_ADD_PATH, CONFIG_PLUGINS_PATH, configPluginPath, type PluginLinkAt } from './pluginPaths'
 import { linkPath } from './paths'
+import { LinkNotice, RouteParamsContext, useRouteParam } from './routeParam'
+import { PLUGIN_FILTERS, refusedPairs, type PluginFilter } from './routeParams'
 import './styles/plugins.css'
 
-export { pluginLinkOf, type PluginLinkAt } from './pluginPaths'
+export { configPluginPath, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
 
 const ROUTE = 'GET /v1/workspaces/{tenant_id}/plugin-catalogue'
 
@@ -84,17 +86,6 @@ export function notAllowedWords(name: string): string {
 /** The name a plugin goes by in the Allowed and Every step lists: a built-in's name, an install's id. */
 export function listKey(e: Pick<PluginEntry, 'scope' | 'name' | 'install_id'>): string {
   return e.scope === 'built_in' ? e.name : e.install_id
-}
-
-/**
- * A PLUGIN'S ROUTED PAGE UNDER CONFIG › PLUGINS (`/config/plugins/<install_id>`;
- * App.tsx `WorkspacePluginRoute`), which a platform or workspace install's card
- * links, as Admin › Plugins' cards link theirs (owner pick, archived pull request 3750). A
- * built-in has no install to read there, so its card still opens this
- * screen's own Overview.
- */
-export function configPluginPath(installId: string): string {
-  return `/config/plugins/${encodeURIComponent(installId)}`
 }
 
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
@@ -144,39 +135,49 @@ async function loadPage(): Promise<Result<PageData>> {
   return { status: 'ok', fetchedAt: Date.now(), data: { plugins: plugins.data, catalogue: catalogue.data, defaults: defaults.data } }
 }
 
-type View = { kind: 'catalogue' } | { kind: 'add' } | { kind: 'plugin'; id: string; tab: 'overview' | 'settings' }
+/**
+ * WHICH OF THE CATALOGUE'S PAGES IS OPEN IS THE ADDRESS'S (issue 526): the
+ * catalogue (`/config/plugins`), Add plugin (`/config/plugins/add`) or one
+ * plugin's page (`/config/plugins/<install_id>`; App.tsx routes a platform or
+ * workspace install's to `WorkspacePluginRoute`, a built-in's here). The one
+ * exception is the one-time settings link, which App hands in on the
+ * catalogue's address: it opens that plugin's Settings with its token.
+ */
+export type ConfigPluginsPage = { kind: 'catalogue' } | { kind: 'add' } | { kind: 'plugin'; id: string }
 
-export function ConfigPluginsScreen({ link = null }: { link?: PluginLinkAt | null }) {
+const CATALOGUE: ConfigPluginsPage = { kind: 'catalogue' }
+
+export function ConfigPluginsScreen({ link = null, page = CATALOGUE }: { link?: PluginLinkAt | null; page?: ConfigPluginsPage }) {
   const read = useUrRead(loadPage, 'plugins')
-  const [view, setView] = useState<View>(link === null ? { kind: 'catalogue' } : { kind: 'plugin', id: link.install_id, tab: 'settings' })
   return (
     <div className="plg-page">
       <UrRegion state={read.state} route={ROUTE} what="The workspace's plugins" plural onRetry={read.reload}>
         {(d) => {
-          if (view.kind === 'add') {
-            return <AddPage data={d} onBack={() => setView({ kind: 'catalogue' })} onInstalled={read.reload}
-              onOpen={(id) => { read.reload(); setView({ kind: 'plugin', id, tab: 'settings' }) }} />
-          }
-          if (view.kind === 'plugin') {
-            const entry = d.catalogue.entries.find((e) => e.install_id === view.id)
-            if (entry !== undefined) {
-              return <PluginPage data={d} entry={entry} tab={view.tab} link={link !== null && link.install_id === entry.install_id ? link : null}
-                onTab={(tab) => setView({ ...view, tab })} onBack={() => setView({ kind: 'catalogue' })} />
-            }
+          if (page.kind === 'add') return <AddPage data={d} onInstalled={read.reload} />
+          const id = page.kind === 'plugin' ? page.id : link?.install_id ?? null
+          const entry = id === null ? undefined : d.catalogue.entries.find((e) => e.install_id === id)
+          if (entry !== undefined) {
+            return <PluginPage data={d} entry={entry} link={page.kind === 'catalogue' && link !== null && link.install_id === entry.install_id ? link : null} />
           }
           return (
             <>
+              {page.kind === 'plugin' && <LinkNotice notice={{ kind: 'not-found', thing: 'Plugin' }} />}
               <PageHead title="Plugins" info={<InfoTip about="plugins" tip={LEAD} />}>
-                {d.catalogue.can_install && <Button kind="primary" onClick={() => setView({ kind: 'add' })}>Add plugin</Button>}
+                {d.catalogue.can_install && <ButtonLink kind="primary" href={linkPath(CONFIG_PLUGIN_ADD_PATH)}>Add plugin</ButtonLink>}
                 <UrRefresh reads={[read]} />
               </PageHead>
-              <Catalogue data={d} onSaved={read.reload} onOpen={(id) => setView({ kind: 'plugin', id, tab: 'overview' })} />
+              <Catalogue data={d} onSaved={read.reload} />
             </>
           )
         }}
       </UrRegion>
     </div>
   )
+}
+
+/** A plugin page's tab's address: Overview is the bare page. */
+function pluginTabPath(installId: string, tab: 'overview' | 'settings'): string {
+  return linkPath(tab === 'overview' ? configPluginPath(installId) : `${configPluginPath(installId)}?tab=${tab}`)
 }
 
 /* ---------------------------------------------------------------- bits */
@@ -248,10 +249,10 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
 
 /* ---------------------------------------------------------------- catalogue */
 
-type Filter = 'all' | PluginScope
+type Filter = PluginFilter
 type Saved = { kind: 'signed' } | { kind: 'unsigned'; asked: string[] } | { kind: 'saved' }
 
-function Catalogue({ data, onSaved, onOpen }: { data: PageData; onSaved: () => void; onOpen: (id: string) => void }) {
+function Catalogue({ data, onSaved }: { data: PageData; onSaved: () => void }) {
   const { plugins, catalogue, defaults } = data
   const canEdit = plugins.can_edit && defaults.can_edit
   const [allowed, setAllowed] = useState<string[]>(plugins.allowed)
@@ -264,7 +265,11 @@ function Catalogue({ data, onSaved, onOpen }: { data: PageData; onSaved: () => v
     setAllowed(plugins.allowed)
     setEvery(defaults.defaults)
   }, [plugins, defaults])
-  const [filter, setFilter] = useState<Filter>('all')
+  // THE FILTER RIDES ON THE ADDRESS (issue 526): `?filter=`, written in
+  // place; a value it does not take is said once, then All.
+  const [filter, setFilter] = useRouteParam<PluginFilter>('filter', { fallback: 'all' })
+  const route = useContext(RouteParamsContext)
+  const refused = refusedPairs(route?.view, { filter: (raw) => (PLUGIN_FILTERS as readonly string[]).includes(raw) })
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<ApiError | null>(null)
   const [saved, setSaved] = useState<Saved | null>(null)
@@ -344,6 +349,7 @@ function Catalogue({ data, onSaved, onOpen }: { data: PageData; onSaved: () => v
         </Banner>
       )}
 
+      {refused.length > 0 && <LinkNotice notice={{ kind: 'ignored', pairs: refused }} />}
       <div className="plg-bar">
         <div className="plg-filters" role="group" aria-label="Show">
           {(['all', 'built_in', 'platform', 'workspace'] as const).map((k) => (
@@ -375,9 +381,7 @@ function Catalogue({ data, onSaved, onOpen }: { data: PageData; onSaved: () => v
             const ev = every.includes(listKey(e))
             return (
               <li key={e.install_id} className={`plg-card${on ? '' : ' is-off'}`}>
-                {e.scope === 'built_in'
-                  ? <button type="button" className="plg-card-top" onClick={() => onOpen(e.install_id)} aria-label={`Open ${e.name}`}>{cardTop(e)}</button>
-                  : <a className="plg-card-top" href={linkPath(configPluginPath(e.install_id))} aria-label={`Open ${e.name}`}>{cardTop(e)}</a>}
+                <a className="plg-card-top" href={linkPath(configPluginPath(e.install_id))} aria-label={`Open ${e.name}`}>{cardTop(e)}</a>
                 <div className="plg-card-mid">
                   {e.description !== null && <span className="plg-card-desc">{e.description}</span>}
                   <Badges e={e} />
@@ -425,22 +429,28 @@ function Catalogue({ data, onSaved, onOpen }: { data: PageData; onSaved: () => v
 
 /* ---------------------------------------------------------------- one plugin */
 
-function PluginPage({ data, entry: e, tab, link, onTab, onBack }: {
+/**
+ * ONE PLUGIN'S PAGE IN THE CATALOGUE (a built-in's at `/config/plugins/<id>`,
+ * or the one-time link's): its tab is `?tab=` (issue 526), pushed, and each
+ * tab and the breadcrumb are links. The link opens Settings.
+ */
+function PluginPage({ data, entry: e, link }: {
   data: PageData
   entry: PluginEntry
-  tab: 'overview' | 'settings'
   link: PluginLinkAt | null
-  onTab: (t: 'overview' | 'settings') => void
-  onBack: () => void
 }) {
   const allowed = e.scope === 'workspace' || data.plugins.allowed.includes(listKey(e))
   const every = data.defaults.defaults.includes(listKey(e))
-  const tabs = e.scope === 'built_in' ? (['overview'] as const) : (['overview', 'settings'] as const)
-  const current = tabs.includes(tab as never) ? tab : 'overview'
+  const tabs: ReadonlyArray<'overview' | 'settings'> = e.scope === 'built_in' ? ['overview'] : ['overview', 'settings']
+  const [tab, setTab] = useRouteParam<string>('tab', { fallback: 'overview', history: 'push', parse: (raw) => raw })
+  const asked = link !== null ? 'settings' : tab
+  const current = tabs.find((t) => t === asked) ?? 'overview'
+  const refusedTab = link === null && tab !== 'overview' && current !== tab ? tab : null
   return (
     <>
+      {refusedTab !== null && <LinkNotice notice={{ kind: 'ignored', pairs: [['tab', refusedTab]] }} />}
       <nav className="plg-crumb" aria-label="Breadcrumb">
-        <button type="button" className="plg-linkish" onClick={onBack}>Plugins</button>
+        <a className="plg-linkish" href={linkPath(CONFIG_PLUGINS_PATH)}>Plugins</a>
         <span aria-hidden>/</span>
         <span>{e.name}</span>
       </nav>
@@ -456,8 +466,9 @@ function PluginPage({ data, entry: e, tab, link, onTab, onBack }: {
           </span>
         </div>
       </header>
-      <Tabs className="plg-tabs" label={e.name} current={current} onSelect={(k) => onTab(k === 'settings' ? 'settings' : 'overview')}
-        tabs={tabs.map((t) => ({ key: t, label: t === 'overview' ? 'Overview' : 'Settings' }))} />
+      <Tabs className="plg-tabs" label={e.name} current={current}
+        onGo={link === null ? (href) => setTab(tabs.find((t) => pluginTabPath(e.install_id, t) === href) ?? 'overview') : undefined}
+        tabs={tabs.map((t) => ({ key: t, label: t === 'overview' ? 'Overview' : 'Settings', href: pluginTabPath(e.install_id, t) }))} />
       {current === 'settings'
         ? <section className="plg-panel"><PluginSettingsForm tenantId={data.plugins.tenant_id} installId={e.install_id} name={e.name} link={link === null ? null : { field: link.field, token: link.token }} /></section>
         : <Overview data={data} entry={e} />}
@@ -581,11 +592,9 @@ export function overlayOf(text: string): Record<string, unknown> | null | 'inval
   }
 }
 
-function AddPage({ data, onBack, onInstalled, onOpen }: {
+function AddPage({ data, onInstalled }: {
   data: PageData
-  onBack: () => void
   onInstalled: () => void
-  onOpen: (installId: string) => void
 }) {
   const tenant = data.plugins.tenant_id
   const [src, setSrc] = useState<Source>('github')
@@ -651,7 +660,7 @@ function AddPage({ data, onBack, onInstalled, onOpen }: {
   if (!data.catalogue.can_install) {
     return (
       <>
-        <nav className="plg-crumb" aria-label="Breadcrumb"><button type="button" className="plg-linkish" onClick={onBack}>Plugins</button></nav>
+        <nav className="plg-crumb" aria-label="Breadcrumb"><a className="plg-linkish" href={linkPath(CONFIG_PLUGINS_PATH)}>Plugins</a></nav>
         <Banner tone="warn" title="Only this workspace’s owner or an admin installs a plugin" />
       </>
     )
@@ -661,7 +670,7 @@ function AddPage({ data, onBack, onInstalled, onOpen }: {
   return (
     <>
       <nav className="plg-crumb" aria-label="Breadcrumb">
-        <button type="button" className="plg-linkish" onClick={onBack}>Plugins</button>
+        <a className="plg-linkish" href={linkPath(CONFIG_PLUGINS_PATH)}>Plugins</a>
         <span aria-hidden>/</span>
         <span>Add plugin</span>
       </nav>
@@ -746,7 +755,7 @@ function AddPage({ data, onBack, onInstalled, onOpen }: {
           )}
           {intake === null && failed === null && <span className="plg-skel" aria-hidden><span /><span /><span /></span>}
           {pinned !== null && intake?.install_id != null && (
-            <ManifestPreview v={pinned} name={pinned.version === null ? 'Pinned' : `${pinned.version}`} onSettings={() => onOpen(intake.install_id!)} />
+            <ManifestPreview v={pinned} name={pinned.version === null ? 'Pinned' : `${pinned.version}`} settingsHref={linkPath(`${configPluginPath(intake.install_id)}?tab=settings`)} />
           )}
         </section>
       </div>
@@ -754,13 +763,13 @@ function AddPage({ data, onBack, onInstalled, onOpen }: {
   )
 }
 
-function ManifestPreview({ v, name, onSettings }: { v: WorkspacePluginVersion; name: string; onSettings: () => void }) {
+function ManifestPreview({ v, name, settingsHref }: { v: WorkspacePluginVersion; name: string; settingsHref: string }) {
   return (
     <div className="plg-man">
       <header className="plg-man-h">
         <span className="plg-card-id"><b>Installed</b><code>{name}</code></span>
         {v.license !== null && <Chip>{v.license}</Chip>}
-        <Button size="sm" kind="primary" onClick={onSettings}>Settings</Button>
+        <ButtonLink size="sm" kind="primary" href={settingsHref}>Settings</ButtonLink>
       </header>
       {v.description !== null && <span className="plg-card-desc">{v.description}</span>}
       <Components v={v} />

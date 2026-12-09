@@ -38,7 +38,7 @@ import { useCardBridge, useHelpDisclosure, useEdgeSafePlacement } from './HelpCa
 import { HELP as HELP_TOPICS, HELP_GROUPS, HELP_ROUTE, TOPIC_IDS, type TopicId } from './help'
 import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, agentRouteView, bareAddressToPath, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress, withQuery } from './paths'
 import { GitHubCallbackScreen } from './GitHubConnect'
-import { ADMIN_PLUGINS_PATH, catalogueCards, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
+import { ADMIN_PLUGINS_PATH, adminPluginPath, catalogueCards, configPluginPath, isBuiltInPluginId, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
 import { PluginSettingsForm } from './PluginSettingsForm'
 import { loadApproval, loadPluginCatalogue, loadWorkspacePlugins, PLATFORM_PLUGIN_CATALOGUE, pluginScopeOf } from './api'
 import { UrRegion, useUrRead } from './RepositoriesParts'
@@ -1395,11 +1395,19 @@ export function fromAddress(full: string): Route {
   }
 
   // A PLUGIN CATALOGUE'S PAGES (paths.ts `pluginPageSegments`):
-  // `admin/plugins/add`, `admin/plugins/<install_id>` and
-  // `config/plugins/<install_id>`, each riding in `view` on its tab.
+  // `<section>/plugins/add` and `<section>/plugins/<install_id>`, each riding
+  // in `view` on its tab; a plugin's page keeps its `?tab=` (issue 526).
   if ((head === ADMIN_SECTION || head === CONFIG) && tail[0] === PLUGINS_TAB && tail.length === 2 && tail[1] !== '') {
-    const add = head === ADMIN_SECTION && tail[1] === PLUGIN_ADD
-    return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: add ? `part=${PLUGIN_ADD}` : new URLSearchParams({ plugin: segmentAsWritten(tail[1]!) }).toString() }
+    if (tail[1] === PLUGIN_ADD) return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: `part=${PLUGIN_ADD}` }
+    const page = new URLSearchParams({ plugin: segmentAsWritten(tail[1]!) })
+    const pageTab = new URLSearchParams(query).get('tab')
+    if (pageTab !== null && pageTab !== '') page.set('tab', pageTab)
+    return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: page.toString() }
+  }
+  // Config › Plugins' catalogue keeps its `?filter=` (issue 526).
+  if (head === CONFIG && tail.length === 1 && tail[0] === PLUGINS_TAB && query !== '') {
+    const filter = new URLSearchParams(query).get('filter')
+    if (filter !== null && filter !== '') return { sectionId: CONFIG, tab: PLUGINS_TAB, ...blank, view: new URLSearchParams({ filter }).toString() }
   }
 
   const section = sectionOf(head)
@@ -1500,8 +1508,9 @@ const PLUGIN_ADD = 'add'
 /** A plugin catalogue's page off its route's `view`: Add plugin (Admin's), one plugin, or null for the catalogue. */
 export function pluginPageOf(r: Pick<Route, 'sectionId' | 'tab' | 'view'>): { kind: 'add' } | { kind: 'plugin'; installId: string } | null {
   if ((r.sectionId !== ADMIN_SECTION && r.sectionId !== CONFIG) || r.tab !== PLUGINS_TAB || !r.view) return null
-  if (r.sectionId === ADMIN_SECTION && readParam('admin/plugins', r.view, 'part') === PLUGIN_ADD) return { kind: 'add' }
-  const id = readParam(r.sectionId === ADMIN_SECTION ? 'admin/plugins' : 'config/plugins', r.view, 'plugin')
+  const routeKey = r.sectionId === ADMIN_SECTION ? 'admin/plugins' : 'config/plugins'
+  if (readParam(routeKey, r.view, 'part') === PLUGIN_ADD) return { kind: 'add' }
+  const id = readParam(routeKey, r.view, 'plugin')
   return id === null ? null : { kind: 'plugin', installId: id }
 }
 const AUTOMATE = 'automate'
@@ -1574,9 +1583,20 @@ export function canonical(r: Route): string {
     const at = llmProvidersAddress(llmSubPage(r.page))
     return r.view ? `${at}?${r.view}` : at
   }
-  // A plugin catalogue's page: `admin/plugins/add`, `<section>/plugins/<install_id>`.
+  // A plugin catalogue's page: `<section>/plugins/add`, `<section>/plugins/<install_id>`,
+  // the plugin page's tab after it as written (a refused one is said by the page).
   const plugin = pluginPageOf(r)
-  if (plugin !== null) return `${r.sectionId}/${PLUGINS_TAB}/${plugin.kind === 'add' ? PLUGIN_ADD : encodeURIComponent(plugin.installId)}`
+  if (plugin !== null) {
+    if (plugin.kind === 'add') return `${r.sectionId}/${PLUGINS_TAB}/${PLUGIN_ADD}`
+    const pageTab = new URLSearchParams(r.view ?? '').get('tab')
+    const at = `${r.sectionId}/${PLUGINS_TAB}/${encodeURIComponent(plugin.installId)}`
+    return pageTab === null || pageTab === '' ? at : `${at}?${new URLSearchParams({ tab: pageTab }).toString()}`
+  }
+  // Config › Plugins' catalogue filter (issue 526).
+  if (r.sectionId === CONFIG && r.tab === PLUGINS_TAB && r.view) {
+    const filter = new URLSearchParams(r.view).get('filter')
+    if (filter !== null && filter !== '') return `${CONFIG}/${PLUGINS_TAB}?${new URLSearchParams({ filter }).toString()}`
+  }
   // One workspace's page: `admin/workspaces/<tenant>?tab=<tab>` (paths.ts).
   const wsPage = workspacePageOf(r)
   if (wsPage !== null) return workspacePageAddress(wsPage.tenant, wsPage.tab)
@@ -2918,8 +2938,10 @@ function SectionBody({
   // A plugin catalogue's pages: Admin's Add plugin, and one plugin's page from either catalogue.
   const pluginPage = pluginPageOf({ sectionId, tab, view })
   if (pluginPage !== null) {
-    if (pluginPage.kind === 'add') return <AdminPluginInstallScreen />
+    if (pluginPage.kind === 'add') return sectionId === ADMIN_SECTION ? <AdminPluginInstallScreen /> : <ConfigPluginsScreen page={{ kind: 'add' }} />
     if (sectionId === ADMIN_SECTION) return <AdminPluginRoute key={pluginPage.installId} installId={pluginPage.installId} />
+    // A built-in has no install to read: its page is the catalogue's own (issue 526).
+    if (isBuiltInPluginId(pluginPage.installId)) return <ConfigPluginsScreen key={pluginPage.installId} page={{ kind: 'plugin', id: pluginPage.installId }} />
     return <WorkspacePluginRoute key={pluginPage.installId} installId={pluginPage.installId} />
   }
   switch (`${sectionId}/${tab}`) {
@@ -3058,7 +3080,7 @@ export function AdminPluginRoute({ installId }: { installId: string }) {
     <ChunkBoundary resetKey={installId}>
     <Suspense fallback={<ScreenLoading />}>
       {pluginScopeOf(installId) === 'platform'
-        ? <PluginDetailScreen installId={installId} tenantId={null} backHref={ADMIN_PLUGINS_PATH} />
+        ? <PluginDetailScreen installId={installId} tenantId={null} backHref={ADMIN_PLUGINS_PATH} pageHref={adminPluginPath(installId)} />
         : <AdminWorkspacePluginRoute installId={installId} />}
     </Suspense>
     </ChunkBoundary>
@@ -3069,7 +3091,7 @@ function AdminWorkspacePluginRoute({ installId }: { installId: string }) {
   const read = useUrRead(() => loadPluginCatalogue(PLATFORM_PLUGIN_CATALOGUE), 'admin-plugins')
   return (
     <UrRegion state={read.state} route="GET /v1/admin/plugin-catalogue" what="The plugin catalogue" onRetry={read.reload}>
-      {(d) => <PluginDetailScreen installId={installId} tenantId={catalogueCards(d).find((e) => e.install_id === installId)?.tenant_id ?? null} backHref={ADMIN_PLUGINS_PATH} />}
+      {(d) => <PluginDetailScreen installId={installId} tenantId={catalogueCards(d).find((e) => e.install_id === installId)?.tenant_id ?? null} backHref={ADMIN_PLUGINS_PATH} pageHref={adminPluginPath(installId)} />}
     </UrRegion>
   )
 }
@@ -3088,7 +3110,7 @@ export function WorkspacePluginRoute({ installId }: { installId: string }) {
       {(d) => (
         <ChunkBoundary resetKey={installId}>
         <Suspense fallback={<ScreenLoading />}>
-          <PluginDetailScreen installId={installId} tenantId={d.tenant_id} backHref={addressToPath(`${CONFIG}/${PLUGINS_TAB}`)}
+          <PluginDetailScreen installId={installId} tenantId={d.tenant_id} backHref={addressToPath(`${CONFIG}/${PLUGINS_TAB}`)} pageHref={configPluginPath(installId)}
             settings={(name) => <PluginSettingsForm tenantId={d.tenant_id} installId={installId} name={name} />} />
         </Suspense>
         </ChunkBoundary>

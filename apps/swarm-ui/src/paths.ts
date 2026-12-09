@@ -500,6 +500,13 @@ export function workspacePagePathTenant(path: string): string | null | undefined
  */
 const PLUGIN_PAGE_SECTIONS: readonly string[] = ['admin', 'config']
 
+/** A plugin page's `?tab=` (issue 526), the one key its address carries; '' for Add plugin or none. */
+function pluginTabQuery(page: string, query: string): string {
+  if (page === 'add') return ''
+  const tab = new URLSearchParams(query).get('tab')
+  return tab === null || tab === '' ? '' : `?${new URLSearchParams({ tab }).toString()}`
+}
+
 /** A plugin page's segments (`admin`, `plugins`, `<add or id>`), or null for anything else. */
 function pluginPageSegments(seg: readonly string[]): [string, string] | null {
   const [section, tab, page] = seg
@@ -928,9 +935,10 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
     const tab = workspaceTabIn(query)
     return tab === null ? WORKSPACES_PATH : `${WORKSPACES_PATH}?tab=${tab}`
   }
-  // A plugin catalogue's pages: the segment is already encoded in the address.
+  // A plugin catalogue's pages: the segment is already encoded in the address;
+  // a plugin page's tab rides after it (issue 526).
   const pluginPage = pluginPageSegments(seg)
-  if (pluginPage !== null) return `/${pluginPage[0]}/plugins/${pluginPage[1]}`
+  if (pluginPage !== null) return `/${pluginPage[0]}/plugins/${pluginPage[1]}${pluginTabQuery(pluginPage[1], query)}`
   // Workspace Settings' Workspace setup part is a path of its own.
   if (bare === 'config/workspace' && new URLSearchParams(query).get('part') === 'setup') return WORKSPACE_SETUP_PATH
   const fixed = FIXED[bare]
@@ -1148,7 +1156,7 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   if (pluginPage !== null) {
     const link = new URLSearchParams(query)
     if (pluginPage[0] === 'config' && (link.get('t') ?? '') !== '') return plain('config/plugins')
-    return plain(`${pluginPage[0]}/plugins/${pluginPage[1]}`)
+    return plain(`${pluginPage[0]}/plugins/${pluginPage[1]}${pluginTabQuery(pluginPage[1], query)}`)
   }
   // People and roles' and Workspace Settings' paths, old and new, open the
   // selected workspace's page (`movedToWorkspacePage`).
