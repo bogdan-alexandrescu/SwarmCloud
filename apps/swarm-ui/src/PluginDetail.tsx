@@ -48,7 +48,7 @@ import { UrRefresh, UrRegion, useUrRead, type UrRead } from './RepositoriesParts
 import { formatDateTime } from './timezone'
 import { linkPath } from './paths'
 import { LinkNotice, RouteParamsContext, useRouteParamOrLocal } from './routeParam'
-import { PLUGIN_PAGE_TABS, type PluginPageTab } from './routeParams'
+import { PLUGIN_PAGE_TABS, refusedPairs, type PluginPageTab } from './routeParams'
 import './styles/plugin-detail.css'
 
 export type PluginTab = PluginPageTab
@@ -129,7 +129,6 @@ export function PluginDetailScreen({
   // route's view; mounted with no route, the page's own state.
   const [tab, setTab] = useRouteParamOrLocal<PluginTab>('tab', { fallback: initialTab, history: 'push', parse: (raw) => ((PLUGIN_PAGE_TABS as readonly string[]).includes(raw) ? (raw as PluginTab) : null) })
   const route = useContext(RouteParamsContext)
-  const rawTab = route === null ? null : new URLSearchParams(route.view).get('tab')
   const [removed, setRemoved] = useState<ManagedInstall | null>(null)
 
   const v = okData(versions.state)
@@ -141,10 +140,12 @@ export function PluginDetailScreen({
   const tabs: PluginTab[] = tenantId === null ? ['overview', 'versions', 'usage'] : ['overview', 'settings', 'versions', 'usage']
   const shown = tabs.includes(tab) ? tab : 'overview'
   // A tab this page does not draw is said once, then Overview.
-  const refusedTab = rawTab !== null && rawTab !== '' && !(tabs as string[]).includes(rawTab) ? rawTab : null
+  const refused = refusedPairs(route?.view, { tab: (raw) => (tabs as string[]).includes(raw) })
   const name = install?.name ?? installId
-  const tabHref = (t: PluginTab): string | undefined =>
-    pageHref === null ? undefined : linkPath(t === 'overview' ? pageHref : `${pageHref}?${new URLSearchParams({ tab: t }).toString()}`)
+  const tabHref = (t: PluginTab): string | undefined => {
+    if (pageHref === null) return undefined
+    return linkPath(t === 'overview' ? pageHref : `${pageHref}?tab=${t}`)
+  }
 
   return (
     <div className="pd-page">
@@ -166,7 +167,7 @@ export function PluginDetailScreen({
           <InfoTip about="removing" tip={TIPS.remove} />
         </Banner>
       )}
-      {refusedTab !== null && <LinkNotice notice={{ kind: 'ignored', pairs: [['tab', refusedTab]] }} />}
+      {refused.length > 0 && <LinkNotice notice={{ kind: 'ignored', pairs: refused }} />}
       <Tabs
         className="pd-tabs"
         label={name}

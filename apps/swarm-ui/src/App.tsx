@@ -1584,18 +1584,19 @@ export function canonical(r: Route): string {
     return r.view ? `${at}?${r.view}` : at
   }
   // A plugin catalogue's page: `<section>/plugins/add`, `<section>/plugins/<install_id>`,
-  // the plugin page's tab after it as written (a refused one is said by the page).
+  // the plugin page's tab after it (issue 526; a refused one, said by the
+  // page, is left off the bar).
   const plugin = pluginPageOf(r)
   if (plugin !== null) {
     if (plugin.kind === 'add') return `${r.sectionId}/${PLUGINS_TAB}/${PLUGIN_ADD}`
-    const pageTab = new URLSearchParams(r.view ?? '').get('tab')
+    const pageTab = readParam(r.sectionId === ADMIN_SECTION ? 'admin/plugins' : 'config/plugins', r.view, 'tab')
     const at = `${r.sectionId}/${PLUGINS_TAB}/${encodeURIComponent(plugin.installId)}`
-    return pageTab === null || pageTab === '' ? at : `${at}?${new URLSearchParams({ tab: pageTab }).toString()}`
+    return pageTab === null ? at : `${at}?tab=${pageTab}`
   }
-  // Config › Plugins' catalogue filter (issue 526).
+  // Config › Plugins' catalogue filter (issue 526); All, or a refused one, is the bare address.
   if (r.sectionId === CONFIG && r.tab === PLUGINS_TAB && r.view) {
-    const filter = new URLSearchParams(r.view).get('filter')
-    if (filter !== null && filter !== '') return `${CONFIG}/${PLUGINS_TAB}?${new URLSearchParams({ filter }).toString()}`
+    const filter = readParam('config/plugins', r.view, 'filter')
+    if (filter !== 'all') return `${CONFIG}/${PLUGINS_TAB}?filter=${filter}`
   }
   // One workspace's page: `admin/workspaces/<tenant>?tab=<tab>` (paths.ts).
   const wsPage = workspacePageOf(r)
