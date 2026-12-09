@@ -115,8 +115,10 @@ function version(): Json {
   }
 }
 
-async function mountApp(path: string, admin = false) {
-  serve((m, url) => {
+async function mountApp(path: string, admin = false, extra: Handler = () => null) {
+  serve((m, url, body) => {
+    const own = extra(m, url, body)
+    if (own !== null) return own
     const at = url.split('?')[0]!
     if (url.includes('/v1/tenants/mine')) return { status: 200, body: [] }
     if (url.includes('/v1/tenants/me')) return { status: 200, body: me(admin) }
@@ -196,6 +198,30 @@ describe('row 3: Add plugin has an address', () => {
     expect(bar()).toBe('/config/plugins/add')
     const crumb = screen.getAllByRole('navigation', { name: 'Breadcrumb' }).at(-1)!
     expect(hrefOf(within(crumb).getByRole('link', { name: 'Plugins' }))).toBe('/config/plugins')
+  })
+
+  it('after an install, its Settings is the new plugin’s address, and the bar shows it', async () => {
+    window.history.pushState(null, '', '/')
+    await mountApp('/config/plugins/add', false, (m, url) => {
+      if (m === 'GET' && url === `${BASE}/plugin-catalogue/intakes/i-0001`) {
+        return { status: 200, body: { intake_id: 'i-0001', state: 'pinned', install_id: OWN_ID, version_id: 'v-000001' } }
+      }
+      if (m === 'POST' && url === `${BASE}/plugin-catalogue/installs`) return { status: 202, body: { intake_id: 'i-0001', state: 'running', install_id: null } }
+      return null
+    })
+    const install = await screen.findByRole('button', { name: 'Install' })
+    fireEvent.change(screen.getByLabelText(/^Repository/, { selector: 'input' }), { target: { value: 'example-org/example-repo' } })
+    fireEvent.change(screen.getByLabelText('Tag, branch or commit'), { target: { value: 'v0.3.1' } })
+    fireEvent.click(install)
+    fireEvent.click(await screen.findByRole('button', { name: 'Check' }))
+    const preview = await screen.findByRole('region', { name: 'What the plugin contains' })
+    const settings = await within(preview).findByRole('link', { name: 'Settings' })
+    // MUTATION: open the installed plugin in-page (state) -> no address to follow.
+    expect(hrefOf(settings)).toBe(`/config/plugins/${OWN_ID}?tab=settings`)
+    const before = window.history.length
+    fireEvent.click(settings)
+    await waitFor(() => expect(bar()).toBe(`/config/plugins/${OWN_ID}?tab=settings`))
+    expect(window.history).toHaveLength(before + 1)
   })
 })
 
