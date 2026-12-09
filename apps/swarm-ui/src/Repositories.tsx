@@ -20,6 +20,7 @@ import { useRoleGate } from './roleGate'
 import { PageHead } from './Shell'
 import { timeAgo } from './types'
 import { readRaw } from './routeParams'
+import { LinkNotice } from './routeParam'
 import './styles/repositories.css'
 
 /**
@@ -83,15 +84,28 @@ export function RepositoriesScreen({ view, go, qaLink }: { view: string | null; 
       <QaTargetsScreen go={go} link={qaLink} repository={q.get('repository')} tabs={<RepositoriesTabs current="qa-targets" go={go} />} />
     )
   }
-  if (repo !== null && repo !== '') return <RepositoryDetail key={repo} repoId={repo} tab={q.get('tab')} go={go} pr={q.get('pr')} graph={{ view: q.get('view'), q: q.get('q') }} />
+  // A PAGE THIS TAB DOES NOT HAVE (issue 526 row 13) is said once, then the list or the repository opens.
+  const badPage = page !== null && page !== '' && !REPOSITORY_PAGES.includes(page) ? page : null
+  const pageNotice = badPage === null ? null : <LinkNotice notice={{ kind: 'ignored', pairs: [['page', badPage]] }} />
+  if (repo !== null && repo !== '') {
+    return (
+      <>
+        {pageNotice}
+        <RepositoryDetail key={repo} repoId={repo} tab={q.get('tab')} go={go} pr={q.get('pr')} graph={{ view: q.get('view'), q: q.get('q') }} />
+      </>
+    )
+  }
   // The list's heading is written HERE, as a literal, because
   // a nav-headings guard test reads the tab's
   // heading out of this function's source: the tab says Repositories, so the
   // page it opens is headed Repositories.
   return (
-    <RepositoryList go={go}>
-      {(actions) => <PageHead title="Repositories">{actions}</PageHead>}
-    </RepositoryList>
+    <>
+      {pageNotice}
+      <RepositoryList go={go}>
+        {(actions) => <PageHead title="Repositories">{actions}</PageHead>}
+      </RepositoryList>
+    </>
   )
 }
 
@@ -115,6 +129,9 @@ function RepositoriesTabs({ current, go }: { current: 'list' | 'qa-targets'; go:
     />
   )
 }
+
+/** The tab's pages a `?page=` names (`RepositoriesScreen`); the list is the bare tab. */
+const REPOSITORY_PAGES: readonly string[] = ['register', 'tokens', 'permissions', 'qa-targets']
 
 /** The list's own address: the strip's first tab. */
 const REPOSITORIES_LIST = 'config/repositories'

@@ -29,7 +29,7 @@
 // worker case never sees its status, red).
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { repo, serve, sha, visible } from './repofixture'
@@ -414,16 +414,21 @@ describe('the graph after the live QA', () => {
     expect(world()).toMatch(/^translate\(40 0\)/)
   })
 
-  it('RSA-20: switching to Call graph is written to the address, and Modules is the bare tab', async () => {
+  // The address itself is the router's (issue 526 row 20): with the real
+  // router, urlstate.config.repositories.graph.test.tsx holds `?view=calls`
+  // pushed and Back undoing it. Mounted alone, the switch never writes the bar.
+  it('RSA-20: switching to Call graph switches the view, and never writes the bar behind the router', async () => {
     window.history.replaceState(null, '', `/repositories/${ID}/graph`)
     vi.resetModules()
     routes()
     await mount()
     await waitFor(() => expect(nodes()).toHaveLength(4), WAIT)
-    fireEvent.click(within(document.querySelector('.rg-tools')!).getByRole('radio', { name: 'Call graph' }))
-    expect(new URLSearchParams(window.location.search).get('view')).toBe('calls')
-    fireEvent.click(within(document.querySelector('.rg-tools')!).getByRole('radio', { name: 'Modules' }))
+    const views = screen.getByRole('radiogroup', { name: 'Graph view' })
+    fireEvent.click(within(views).getByRole('radio', { name: 'Call graph' }))
+    expect(within(views).getByRole('radio', { name: 'Call graph' }).getAttribute('aria-checked')).toBe('true')
     expect(window.location.search).toBe('')
+    fireEvent.click(within(views).getByRole('radio', { name: 'Modules' }))
+    expect(within(views).getByRole('radio', { name: 'Modules' }).getAttribute('aria-checked')).toBe('true')
     window.history.replaceState(null, '', '/')
   })
 

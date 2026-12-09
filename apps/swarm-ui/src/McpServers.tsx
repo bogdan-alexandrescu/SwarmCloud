@@ -6,6 +6,7 @@ import { noteFixtureProbe, read, route, write, type ApiError, type ApiRoute, typ
 import { addressToPath, secretsAddAddress } from './paths'
 import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
 import { PageHead } from './Shell'
+import { LinkNotice, useRouteParam } from './routeParam'
 import { timeAgo, type RunnerProfile } from './types'
 import './styles/keys.css'
 import './styles/workspace-settings.css'
@@ -267,6 +268,11 @@ function LastUsed({ at, complete }: { at: string | null | undefined; complete: b
     : <td data-label="Last used" title="Not among the newest attaches the API read; it may have been used before them.">not recently</td>
 }
 
+/** One registered server's address: Config › MCP servers with its row picked (issue 526). */
+export function mcpServerAddress(name: string): string {
+  return `${MCP_SERVERS_ADDRESS}?${new URLSearchParams({ server: name }).toString()}`
+}
+
 /** Config › MCP servers, routed in-app like the panel's own links. */
 export function McpServersLink() {
   const go = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -522,6 +528,14 @@ function Registrations({ data, missing, registering, onChange }: {
   const [editing, setEditing] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  // ONE SERVER ON THE ADDRESS (issue 526): `?server=<name>`, pushed, picks
+  // its row; a name the list does not hold is said once.
+  const [linked, setLinked] = useRouteParam<string | null>('server', { fallback: null })
+  const picked = linked === null ? undefined : data.servers.find((s) => s.name === linked)
+  const pickedRow = useRef<HTMLTableRowElement | null>(null)
+  useEffect(() => {
+    pickedRow.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [picked?.name])
   const edited = editing === null ? undefined : data.servers.find((s) => s.name === editing)
   const named = [...new Set(data.servers.flatMap((s) => s.allowed_profiles))].sort()
 
@@ -540,6 +554,7 @@ function Registrations({ data, missing, registering, onChange }: {
 
   return (
     <>
+      {linked !== null && picked === undefined && <LinkNotice notice={{ kind: 'not-found', thing: 'MCP server' }} />}
       {!data.can_manage && (
         <p className="ur-small">
           Read only.{' '}
@@ -564,9 +579,23 @@ function Registrations({ data, missing, registering, onChange }: {
           </thead>
           <tbody>
             {data.servers.map((s) => (
-              <tr key={s.name} className={missing.has(s.name) ? 'is-need' : undefined}>
+              <tr
+                key={s.name}
+                ref={s === picked ? pickedRow : undefined}
+                aria-current={s === picked ? 'true' : undefined}
+                className={[missing.has(s.name) ? 'is-need' : '', s === picked ? 'is-picked' : ''].filter(Boolean).join(' ') || undefined}
+              >
                 <th scope="row" data-label="Name">
-                  <code>{s.name}</code>
+                  <a
+                    href={addressToPath(mcpServerAddress(s.name))}
+                    onClick={(e) => {
+                      if (!routedClick(e)) return
+                      e.preventDefault()
+                      setLinked(s.name)
+                    }}
+                  >
+                    <code>{s.name}</code>
+                  </a>
                   {s.description !== '' && <div className="jb-note">{s.description}</div>}
                 </th>
                 <td data-label="URL"><code className="sbf-cut" title={s.url}><UrlBreaks url={s.url} /></code></td>
