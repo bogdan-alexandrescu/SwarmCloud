@@ -203,7 +203,7 @@ describe('row 28: one MCP server has an address', () => {
     window.history.pushState(null, '', '/')
     await mountApp('/config/mcp-servers?server=kb')
     const table = await screen.findByRole('table', { name: 'Registered MCP servers' })
-    const row = (name: string) => within(table).getByRole('link', { name }).closest('tr')!
+    const row = (name: string) => within(table).getAllByRole('row').find((r) => within(r).queryByRole('link', { name }) !== null)!
     // MUTATION: no ?server= -> no row is current.
     await waitFor(() => expect(row('kb').getAttribute('aria-current')).toBe('true'))
     expect(row('docs-search').getAttribute('aria-current')).toBeNull()
@@ -247,7 +247,7 @@ describe('row 29: a ?part= Workspace Settings does not have is said once', () =>
 })
 
 describe('row 31: Help’s search rides as ?q=', () => {
-  const search = () => screen.getByRole('searchbox', { name: 'Search all topics' }) as HTMLInputElement
+  const search = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search all topics' })
 
   it('opens with the search filled, and typing writes it in place', async () => {
     consoleApi()
@@ -272,7 +272,7 @@ describe('row 31: Help’s search rides as ?q=', () => {
 })
 
 describe('row 32: the Guide’s title search rides as ?q=', () => {
-  const search = () => screen.getByRole('searchbox', { name: "Search the guide's page titles" }) as HTMLInputElement
+  const search = () => screen.getByRole<HTMLInputElement>('searchbox', { name: "Search the guide's page titles" })
 
   it('opens with it, writes it in place, and a page change clears it', async () => {
     consoleApi()

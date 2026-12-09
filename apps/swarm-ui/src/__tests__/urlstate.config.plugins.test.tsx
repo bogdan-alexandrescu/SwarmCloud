@@ -27,7 +27,7 @@
 import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { serve, visible } from './repofixture'
+import { serve, visible, type Handler } from './repofixture'
 import { withoutWorkspace } from '../workspaceAddress'
 
 const { ErrorBoundary } = await import('../ErrorBoundary')
@@ -329,6 +329,10 @@ describe('row 6: a plugin page’s tab rides as ?tab=', () => {
     await waitFor(() => expect(bar()).toBe(`/admin/plugins/${PLATFORM_ID}?tab=versions`))
     window.history.back()
     await waitFor(() => expect(bar()).toBe(`/admin/plugins/${PLATFORM_ID}?tab=usage`))
+    await waitFor(() => {
+      const after = screen.getByRole('tablist', { name: /lint-kit|docs-helper|p-0a1b2c3d4e5f/ })
+      expect(within(after).getByRole('tab', { name: 'Usage' }).getAttribute('aria-selected')).toBe('true')
+    })
   })
 
   it('says a tab the page does not draw once, then draws Overview', async () => {

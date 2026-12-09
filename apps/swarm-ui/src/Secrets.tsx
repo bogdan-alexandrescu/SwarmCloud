@@ -439,7 +439,7 @@ export function SecretsScreen({ view, token = null }: { view: string | null; tok
     addOpened.current = true
     const listed = at.consumer !== null && (catalogueData?.consumers ?? []).some((c) => c.consumer === at.consumer)
     setWizard({ scope: at.scope, repo: repoId, consumer: listed ? at.consumer : null, dest: at.dest })
-  }, [at.add, at.consumer, at.scope, repoId, formOpen, mayAdd, catalogueSettled, catalogueData])
+  }, [at.add, at.consumer, at.scope, at.dest, repoId, formOpen, mayAdd, catalogueSettled, catalogueData])
   const me = useSignedInEmail()
   const tabs = secretsTabs()
   return (
@@ -1447,7 +1447,7 @@ function AddWizard({
   const ok3 = actions ? name !== '' && nameProblem(name) === null : NAME_RULE.test(name)
   const wrongScope = !actions && scope === 'personal' && personalHere !== true
   // A linked step past one whose choice is not made yet shows that one.
-  const step = asked > 1 && !ok1 ? 1 : asked > 2 && !ok2 ? 2 : asked > 3 && !ok3 ? 3 : asked
+  const step = [ok1, ok2, ok3].findIndex((ok, i) => asked > i + 1 && !ok) + 1 || asked
   const open = () => {
     if (actions) {
       if (ok1 && ok2 && ok3) void openActions()
