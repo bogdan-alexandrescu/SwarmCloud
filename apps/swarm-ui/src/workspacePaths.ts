@@ -33,6 +33,16 @@ export function workspaceTabOf(view: string | null | undefined): WorkspaceTab {
   return (WORKSPACE_TABS as readonly string[]).includes(t ?? '') ? (t as WorkspaceTab) : 'people'
 }
 
+/**
+ * A `tab` the workspace page does not have, as the pair its notice names
+ * ('Ignored tab=x', issue 527); null when the query names none or one of
+ * WORKSPACE_TABS. The page opens People either way.
+ */
+export function workspaceTabRefused(query: string | null): [string, string] | null {
+  const tab = new URLSearchParams((query ?? '').replace(/^\?/, '')).get('tab')
+  return tab === null || tab === '' || (WORKSPACE_TABS as readonly string[]).includes(tab) ? null : ['tab', tab]
+}
+
 /** The page's path. Not a section and not a tab: only a shared link leads here. */
 export const JOIN_PATH = '/join'
 
