@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useRouteParamOrLocal } from './routeParam'
 import { selectRepositoryTests } from './api'
 import { Button, Card, Chip, Dash } from './components'
 import {
@@ -29,8 +30,16 @@ const SELECT_ROUTE = 'POST /v1/repositories/{repo_id}/tests:select'
 
 /** "Which tests cover these paths?": paths in, the API's `{tests, always, unmapped, fallback}` out. */
 export function PathLookup({ r, doc }: { r: RepoRecord; doc: IndexDoc | null }) {
-  const [typed, setTyped] = useState('')
-  const [asked, setAsked] = useState<string[] | null>(null)
+  // THE ASKED PATHS RIDE ON THE ADDRESS (issue 526 row 24): `?path=`, written
+  // in place on Find tests, so a reload or a link asks again.
+  const [pathParam, setPathParam] = useRouteParamOrLocal<string>('path', { fallback: '', history: 'replace' })
+  const [typed, setTyped] = useState(pathParam)
+  const askedPaths = pathsOf(pathParam)
+  const asked = askedPaths.length > 0 ? askedPaths : null
+  useEffect(() => {
+    // Back or a link to other paths: the box shows what is asked.
+    setTyped((t) => (pathsOf(t).join('\u0000') === pathsOf(pathParam).join('\u0000') || pathParam === '' ? t : pathParam))
+  }, [pathParam])
   const paths = pathsOf(typed)
   const at = r.index.current_sha
   return (
@@ -43,7 +52,7 @@ export function PathLookup({ r, doc }: { r: RepoRecord; doc: IndexDoc | null }) 
         className="ur-lookup-form"
         onSubmit={(e) => {
           e.preventDefault()
-          if (paths.length > 0) setAsked(paths)
+          if (paths.length > 0) setPathParam(paths.join(','))
         }}
       >
         <textarea

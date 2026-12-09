@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { queryRepositoryImpact } from './api'
 import { Banner, Button, Dash, EmptyState } from './components'
 import { MarkGlyph } from './marks'
@@ -8,6 +8,7 @@ import {
 } from './RepoGraphData'
 import { shortSha, type RepoRecord } from './RepositoriesData'
 import { UrRadio, UrRegion, useUrRead } from './RepositoriesParts'
+import { LinkNotice, RouteParamsContext, useRouteWrite } from './routeParam'
 import './styles/repograph.css'
 
 /**
@@ -38,24 +39,58 @@ function prNumber(v: string | null): number | null {
   return Number(v.trim())
 }
 
+/**
+ * THE ASKED CHANGE IS THE ADDRESS'S (issue 526 rows 15-17): `?pr=<n>` or
+ * `?commit=<sha>`, pushed when asked so Back returns to the one before, and
+ * read from the route on every render, so a new `?pr=` while the tab is open
+ * is the one asked. A value that is not a pull request number or a full sha
+ * is said once ('Ignored pr=x') and asks nothing. Drawn with no route (a
+ * screen mounted alone), the `pr` prop opens it and the asks stay in the tab.
+ */
 export function ImpactTab({ r, pr }: { r: RepoRecord; pr: string | null }) {
-  const opened = prNumber(pr)
+  const routed = useContext(RouteParamsContext) !== null
+  const { view, write } = useRouteWrite()
+  const [own, setOwn] = useState<{ pr: string | null; commit: string | null }>({ pr, commit: null })
+  const given = new URLSearchParams(view)
+  const rawPr = routed ? given.get('pr') : own.pr
+  const rawCommit = routed ? given.get('commit') : own.commit
+  const opened = prNumber(rawPr)
+  const commit = rawCommit !== null && SHA40.test(rawCommit.trim().toLowerCase()) ? rawCommit.trim().toLowerCase() : null
+  const asked: Change | null = opened !== null ? { pull_request: opened } : commit !== null ? { commit } : null
+  const ignored: Array<[string, string]> = []
+  if (rawPr !== null && rawPr !== '' && opened === null) ignored.push(['pr', rawPr])
+  if (rawCommit !== null && rawCommit !== '' && commit === null) ignored.push(['commit', rawCommit])
   const [mode, setMode] = useState<'commit' | 'pr'>(opened === null ? 'commit' : 'pr')
-  const [text, setText] = useState(opened === null ? '' : String(opened))
+  const [text, setText] = useState(opened !== null ? String(opened) : commit ?? '')
   const [refused, setRefused] = useState<string | null>(null)
-  const [asked, setAsked] = useState<Change | null>(opened === null ? null : { pull_request: opened })
+  useEffect(() => {
+    // A link, Back or Forward named another change: the form shows it.
+    if (opened !== null) {
+      setMode('pr')
+      setText(String(opened))
+    } else if (commit !== null) {
+      setMode('commit')
+      setText(commit)
+    }
+  }, [opened, commit])
+
+  function put(change: Change) {
+    const next = 'pull_request' in change ? { pr: String(change.pull_request), commit: null } : { pr: null, commit: change.commit }
+    if (routed) write(next, true)
+    else setOwn(next)
+  }
 
   function ask() {
     if (mode === 'pr') {
       const n = prNumber(text)
       if (n === null) return setRefused('A pull request is its number, such as 57.')
       setRefused(null)
-      setAsked({ pull_request: n })
+      put({ pull_request: n })
     } else {
       const sha = text.trim().toLowerCase()
       if (!SHA40.test(sha)) return setRefused('A commit is named by the full 40-character sha; the route takes no short one.')
       setRefused(null)
-      setAsked({ commit: sha })
+      put({ commit: sha })
     }
   }
 
@@ -92,6 +127,7 @@ export function ImpactTab({ r, pr }: { r: RepoRecord; pr: string | null }) {
           Show impact
         </Button>
       </form>
+      {ignored.length > 0 && <LinkNotice notice={{ kind: 'ignored', pairs: ignored }} />}
       {refused !== null && <p className="ur-hint ur-bad">{refused}</p>}
       {asked === null ? (
         <p className="ur-sub">

@@ -698,7 +698,12 @@ export const REPO_TABS: readonly string[] = ['graph', 'impact', 'test-map', 'hot
  * tab opens on, and the Graph view and symbol search a Test map row opens
  * (`view=tests&q=<directory>`, QA G4-09).
  */
-const REPO_TAB_QUERY: readonly string[] = ['pr', 'view', 'q']
+const REPO_TAB_QUERY: readonly string[] = [
+  'pr', 'view', 'q',
+  // Impact's asked commit; the Graph's picked module and symbol, its view
+  // options and drawing; the Test map's path lookup (issue 526 rows 15-24).
+  'commit', 'node', 'symbol', 'colour', 'cluster', 'open', 'depth', 'dir', 'heat', 'hide', 'zoom', 'drawing', 'path',
+]
 
 /**
  * The path for an address. `agentTab` is the list an open agent sits in
@@ -920,14 +925,15 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
     if (page === 'permissions') return `${REPOSITORIES_PATH}/tokens/permissions`
     if (repo !== null && repo !== '') {
       const tab = q.get('tab')
-      const base = `${REPOSITORIES_PATH}/${encodeURIComponent(repo)}`
-      if (tab === null || !REPO_TABS.includes(tab)) return base
+      const repoBase = `${REPOSITORIES_PATH}/${encodeURIComponent(repo)}`
+      const base = tab === null || !REPO_TABS.includes(tab) ? repoBase : `${repoBase}/${tab}`
       const rest = new URLSearchParams()
       for (const k of REPO_TAB_QUERY) {
         const v = q.get(k)
         if (v !== null) rest.set(k, v)
       }
-      return rest.toString() === '' ? `${base}/${tab}` : `${base}/${tab}?${rest.toString()}`
+      // A query kept from a bad tab rides on the repository itself (issue 526 row 14).
+      return rest.toString() === '' ? base : `${base}?${rest.toString()}`
     }
   }
   // Help: a topic lands at its group's page, scrolled to it; a group is a page.
@@ -1136,13 +1142,16 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     const repo = decodeSegment(repoTail[0] ?? '')
     if (repo === null) return notFound('config/repositories', 'Repository')
     const tab = repoTail[1]
-    if (tab === undefined || !REPO_TABS.includes(tab)) return at({ repo })
     const extra: Record<string, string> = {}
     const given = new URLSearchParams(query)
     for (const k of REPO_TAB_QUERY) {
       const v = given.get(k)
       if (v !== null) extra[k] = v
     }
+    if (tab === undefined || tab === '' || tab === 'overview') return at({ repo, ...extra })
+    // A TAB THIS PAGE DOES NOT HAVE (issue 526 row 14) opens Overview, says
+    // so once, and keeps the query the link carried.
+    if (!REPO_TABS.includes(tab)) return { ...at({ repo, ...extra }), notice: { kind: 'ignored', pairs: [['tab', tab]] } }
     return at({ repo, tab, ...extra })
   }
 

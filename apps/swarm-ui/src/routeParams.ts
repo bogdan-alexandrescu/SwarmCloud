@@ -119,6 +119,37 @@ export const GITHUB_CHOOSER_ONLY = ['all', 'chosen'] as const
 export type GitHubChooserOnly = (typeof GITHUB_CHOOSER_ONLY)[number]
 
 
+/** A repository Graph's views, its `?view=` values (`modules`: absent). */
+export const REPO_GRAPH_VIEWS = ['modules', 'calls', 'tests'] as const
+export type RepoGraphView = (typeof REPO_GRAPH_VIEWS)[number]
+/** The Graph's colouring, its `?colour=` values (`hot-spots`: absent). */
+export const REPO_GRAPH_COLOURS = ['hot-spots', 'test-reach'] as const
+export type RepoGraphColour = (typeof REPO_GRAPH_COLOURS)[number]
+/** The call graph's direction, its `?dir=` values (`both`: absent). */
+export const REPO_GRAPH_DIRECTIONS = ['both', 'callers', 'callees'] as const
+export type RepoGraphDirection = (typeof REPO_GRAPH_DIRECTIONS)[number]
+/** The legend's heat bands, `?heat=` a comma list of the hidden ones. */
+export const REPO_GRAPH_HEATS = ['hot', 'warm', 'cool', 'unmeasured'] as const
+export type RepoGraphHeat = (typeof REPO_GRAPH_HEATS)[number]
+/** The canvas card's drawing, its `?drawing=` values (absent: the one this browser remembers). */
+export const REPO_GRAPH_DRAWINGS = ['structure', 'network'] as const
+export type RepoGraphDrawing = (typeof REPO_GRAPH_DRAWINGS)[number]
+
+/** `?heat=`: hidden bands, each one of REPO_GRAPH_HEATS; null for any other word. */
+export function repoGraphHeats(raw: string): RepoGraphHeat[] | null {
+  const parts = raw.split(',')
+  return parts.length > 0 && parts.every((h) => (REPO_GRAPH_HEATS as readonly string[]).includes(h)) ? (parts as RepoGraphHeat[]) : null
+}
+
+/** `?zoom=k,tx,ty`: the canvas's scale (0.4..4, zoomAbout's bound) and pan; null for anything else. */
+export function repoGraphZoom(raw: string): { k: number; tx: number; ty: number } | null {
+  const m = /^(\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(raw)
+  if (m === null) return null
+  const k = Number(m[1])
+  return k >= 0.4 && k <= 4 ? { k, tx: Number(m[2]), ty: Number(m[3]) } : null
+}
+
+
 /** THE REGISTRY, keyed `<sectionId>/<tab>`: each route's keys, in the order canonical writes them. */
 export const ROUTE_PARAMS = {
   // THE ROW A LINK NAMED on Pool limits (the Tenants roster's Enforced figure).
@@ -268,8 +299,25 @@ export const ROUTE_PARAMS = {
       tab: text('push'),
       view: text('push'),
       pr: text('push'),
+      // Impact's asked commit, the Graph's picked module and symbol (issue
+      // 526 rows 15 and 18): opened items, so Back undoes them.
+      commit: text('push'),
+      node: text('push'),
+      symbol: text('push'),
       q: text('replace'),
       page: text('replace'),
+      // The Graph's view options (row 21), the drawing (row 22) and the Test
+      // map's path lookup (row 24): written in place, one replace per change.
+      colour: oneOf<RepoGraphColour>(REPO_GRAPH_COLOURS, 'hot-spots', 'replace'),
+      cluster: oneOf<'on' | 'off'>(['on', 'off'], 'on', 'replace'),
+      open: { parse: (raw: string) => (raw === '' ? null : raw.split(',').filter((c) => c !== '')), fallback: [] as string[], history: 'replace' as const },
+      depth: { parse: (raw: string) => (/^[1-6]$/.test(raw) ? Number(raw) : null), fallback: 2, history: 'replace' as const },
+      dir: oneOf<RepoGraphDirection>(REPO_GRAPH_DIRECTIONS, 'both', 'replace'),
+      heat: { parse: (raw: string) => repoGraphHeats(raw), fallback: [] as RepoGraphHeat[], history: 'replace' as const },
+      hide: { parse: (raw: string) => (raw === '' ? null : raw.split(',').filter((c) => c !== '')), fallback: [] as string[], history: 'replace' as const },
+      zoom: { parse: (raw: string) => repoGraphZoom(raw), fallback: null, history: 'replace' as const },
+      drawing: oneOfOrNone<RepoGraphDrawing>(REPO_GRAPH_DRAWINGS, 'replace'),
+      path: text('replace'),
       // One QA dispatch's run page (`/qa-runs/<group_id>`).
       qarun: text('push'),
       // The environment picked on that run page (issue 523).
