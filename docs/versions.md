@@ -415,5 +415,6 @@ CVE-2026-140118 and CVE-2026-140119 (both tar < 8.0.0, fixed only in 8.0.0,
 published 2026-12-07), refused the runtime images. The newest npm, 12.2.3, and
 the newest npm 11, 11.21.3, both depend on tar ^7.5.22 and bundle tar 7.5.22;
 tar 7.5.24 fixes neither. Their entries in `.trivyignore.yaml` carry the same
-path scope and the same 2026-12-13 expiry, and are **not yet the owner's
-acceptance**: the pull request that adds them waits for his decision.
+path scope and the same 2026-12-13 expiry, and the owner accepted
+both advisories on 2026-12-09, until 2026-12-13 with the others and never
+later; npm's releases are re-measured on 2026-12-11.

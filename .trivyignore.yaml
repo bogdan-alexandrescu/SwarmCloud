@@ -549,18 +549,18 @@ vulnerabilities:
   # newest 7.x, fixes neither. The newest npm, 12.2.3, and the newest npm 11,
   # 11.21.3, both depend on tar ^7.5.22 and bundle tar 7.5.22, as does every
   # npm release from 11.19.1 on (each depends on tar ^7.x), so still no fix
-  # can be pinned. THIS ACCEPTANCE IS NOT YET THE OWNER'S: the pull request
-  # that adds the two entries below waits for his decision. They expire with
-  # the others, on 2026-12-13, never later.
+  # can be pinned. ACCEPTED BY THE OWNER ON 2026-12-09: both advisories, until
+  # 2026-12-13. They expire with the others, on 2026-12-13, never later, and
+  # npm's releases are re-measured on 2026-12-11.
   - id: CVE-2026-140118
     paths:
       - usr/local/lib/node_modules/npm/node_modules/tar/package.json
-    statement: "node-tar (the tar package bundled inside npm 11.19.1, installed 7.5.22, in the runtime images), fixed only in tar 8.0.0; no fix can be pinned (measured 2026-12-08: the newest npm 12.2.3 and npm 11.21.3 both bundle tar 7.5.22 and depend on tar ^7.5.22; tar 7.5.24 does not fix it); published 2026-12-07, after the owner's acceptance of 2026-12-06, pending the owner's decision; removed when an npm release bundles tar 8.0.2 or newer."
+    statement: "node-tar (the tar package bundled inside npm 11.19.1, installed 7.5.22, in the runtime images), fixed only in tar 8.0.0; no fix can be pinned (measured 2026-12-08: the newest npm 12.2.3 and npm 11.21.3 both bundle tar 7.5.22 and depend on tar ^7.5.22; tar 7.5.24 does not fix it); published 2026-12-07, after the owner's acceptance of 2026-12-06, accepted by the owner on 2026-12-09 until 2026-12-13, re-measured on 2026-12-11; removed when an npm release bundles tar 8.0.2 or newer."
     expired_at: 2026-12-13
   - id: CVE-2026-140119
     paths:
       - usr/local/lib/node_modules/npm/node_modules/tar/package.json
-    statement: "node-tar (the tar package bundled inside npm 11.19.1, installed 7.5.22, in the runtime images), fixed only in tar 8.0.0; no fix can be pinned (measured 2026-12-08: the newest npm 12.2.3 and npm 11.21.3 both bundle tar 7.5.22 and depend on tar ^7.5.22; tar 7.5.24 does not fix it); published 2026-12-07, after the owner's acceptance of 2026-12-06, pending the owner's decision; removed when an npm release bundles tar 8.0.2 or newer."
+    statement: "node-tar (the tar package bundled inside npm 11.19.1, installed 7.5.22, in the runtime images), fixed only in tar 8.0.0; no fix can be pinned (measured 2026-12-08: the newest npm 12.2.3 and npm 11.21.3 both bundle tar 7.5.22 and depend on tar ^7.5.22; tar 7.5.24 does not fix it); published 2026-12-07, after the owner's acceptance of 2026-12-06, accepted by the owner on 2026-12-09 until 2026-12-13, re-measured on 2026-12-11; removed when an npm release bundles tar 8.0.2 or newer."
     expired_at: 2026-12-13
   - id: CVE-2026-140229
     paths:
