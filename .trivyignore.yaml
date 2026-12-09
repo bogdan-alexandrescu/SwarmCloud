@@ -547,9 +547,9 @@ vulnerabilities:
   # scratch package depending on tar@7.5.22, and the GitHub advisory records):
   # both affect tar < 8.0.0 and are fixed only in 8.0.0; tar 7.5.24, still the
   # newest 7.x, fixes neither. The newest npm, 12.2.3, and the newest npm 11,
-  # 11.21.3, both depend on tar ^7.5.22 and bundle tar 7.5.22, as does every
-  # npm release from 11.19.1 on (each depends on tar ^7.x), so still no fix
-  # can be pinned. ACCEPTED BY THE OWNER ON 2026-12-09: both advisories, until
+  # 11.21.3, both depend on tar ^7.5.22 and bundle tar 7.5.22; every npm
+  # release from 11.19.1 on depends on tar ^7.x (measured 2026-12-08), so none
+  # bundles tar 8 and still no fix can be pinned. ACCEPTED BY THE OWNER ON 2026-12-09: both advisories, until
   # 2026-12-13. They expire with the others, on 2026-12-13, never later, and
   # npm's releases are re-measured on 2026-12-11.
   - id: CVE-2026-140118
