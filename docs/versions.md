@@ -90,8 +90,8 @@ release of either, and the same findings.
 | Tool | In the image | Default build | Why this version |
 |---|---|---|---|
 | `gh` | **2.105.0** | yes | newest; go1.27.4 fixes CVE-2026-97054 (2.103.3 was go1.27.3; 2026-11-20); go1.27.3 and x/net 0.60.0 had fixed CVE-2026-78667 and -78669 (2026-10-31) |
-| `gcloud` | **591.0.0** | yes | newest; its bundled Python 3.14 is removed (7 fixable HIGHs in its site-packages) and gcloud runs on the image's 3.11; its gcloud-crc32c is go1.27.2, its gke-gcloud-auth-plugin still go1.27.1 (accepted in `.trivyignore.yaml`, 2026-10-31); on 2026-11-18 the newest, 594.0.0, still carries the same builds (gcloud-crc32c 20261016, auth plugin 20261030), so the crypto/x509 acceptance (CVE-2026-111943) runs one more week, to 2026-11-25, and is re-checked then (see below the table); the pin stays 591.0.0; for CVE-2026-97054 (Go net/http MaxBytesReader, fixed in Go 1.26.11 / 1.27.4) 594.0.0 is still gcloud-crc32c go1.27.2 and auth plugin go1.27.3 (2026-11-20), and so is the newest, 594.0.1 (2026-11-25 and again 2026-12-06), so both are accepted to 2026-12-11 (see below the table) |
-| `kubectl` | **1.37.3** | yes | newest release; 1.37 is the only line that links x/net 0.57.0, which fixes CVE-2026-39821 (1.36.6, 1.35.10 and 1.34.13 link 0.56.0; refused from 2026-11-24); 1.37.3 is go1.26.11, which fixes CVE-2026-97054 (1.37.2 was go1.26.10; 2026-12-06), as go1.26.10 fixed CVE-2026-56857, -78667 and -111943; x/net 0.57.0's CVE-2026-78669 and -78661 and x/text 0.40.0's CVE-2026-56851 are in every kubectl release and accepted; needs a **1.36 or newer** control plane (one minor of skew); operators pin 1.36.3 |
+| `gcloud` | **595.0.0** | yes | newest (2026-12-10); its bundled Python 3.14 is removed (7 fixable HIGHs in its site-packages) and gcloud runs on the image's 3.11 (595.0.0's launcher accepts 3.10 to 3.14); its `gcloud-crc32c` is go1.27.4 and its `gke-gcloud-auth-plugin` (also 595.0.0) go1.27.4 with x/net v0.62.0, which fix CVE-2026-111943, -97054 and -78661 in them (591.0.0's `gcloud-crc32c` was go1.27.2; the 592.0.0 plugin was go1.27.3 with x/net v0.61.0); workspace-apply's base is `google-cloud-cli:595.0.0-stable` (see below the table) |
+| `kubectl` | **1.37.4** | yes | newest release; 1.37 is the only line that links x/net 0.57.0, which fixes CVE-2026-39821 (1.36.6, 1.35.10 and 1.34.13 link 0.56.0; refused from 2026-11-24); 1.37.4 is go1.26.11 with x/net v0.62.0 and x/text v0.43.0, which fix CVE-2026-78669, -78661 and -56851 (1.37.3 linked x/net v0.57.0 and x/text v0.40.0; 2026-12-10); go1.26.11 fixes CVE-2026-97054 (since 1.37.3), as go1.26.10 fixed CVE-2026-56857, -78667 and -111943; needs a **1.36 or newer** control plane (one minor of skew); operators pin 1.36.3 |
 | `terraform` | **1.17.3** | yes | newest; go1.26.11 fixes CVE-2026-97054 (1.17.1 and 1.17.2 are go1.26.10; 2026-12-06); x/net 0.62.0 and go-jose 4.1.6 (since 1.17.1) fix CVE-2026-78667, -78669 and -116587 (1.16.7 still has go-jose 4.1.4); operators and CI pin 1.16.2, whose Go 1.26.4 stdlib has 9 fixable HIGHs |
 | `checkov` | **3.3.17** | yes | matches CI; isolated `uv tool` env, resolution pinned to 2026-10-01 |
 | `shellcheck` | **0.11.0** | yes | matches the operator pin |
@@ -179,6 +179,32 @@ CVE-2026-111943 (`gcloud-crc32c` only) moves to **2026-12-09**; CVE-2026-78669
 (`kubectl` only) and CVE-2026-78661 (`kubectl` and `gke-gcloud-auth-plugin`)
 move to **2026-12-12**: each is seven days after its own previous expiry, not
 after the day it was measured.
+
+**All four fixed upstream and deleted on 2026-12-10, before they expired.**
+CVE-2026-111943 (due 2026-12-09), CVE-2026-97054 (2026-12-11), CVE-2026-78669
+and CVE-2026-78661 (2026-12-12) were re-measured under the owner's rule of
+2026-11-25. Each vendor's newest release was downloaded, checksum-matched
+against its own index and read with `go version -m` (go1.27.5 from go.dev,
+checksum matched), never executed; trivy 0.77.0 (DB of 2026-12-10 01:14Z) ran
+over the same files. `kubectl` 1.37.4 (dl.k8s.io stable.txt and
+stable-1.37.txt) is go1.26.11 with x/net v0.62.0 and x/text v0.43.0 (1.37.3,
+the old pin: x/net v0.57.0, x/text v0.40.0). Google's apt index and the rapid
+channel's components-2.json (revision 20261204081843) list google-cloud-cli
+595.0.0. Its `gcloud-crc32c` is go1.27.4 (591.0.0, the old pin: go1.27.2), and
+its `gke-gcloud-auth-plugin` .deb, also 595.0.0, is go1.27.4 with x/net v0.62.0
+(592.0.0, the old pin: go1.27.3, x/net v0.61.0). trivy reports none of the
+four ids in those builds and no HIGH or CRITICAL in them. Its only kubectl
+finding is CVE-2026-128085 (MEDIUM, otel), and 1.37.3 has it too. The unpacked
+CLI, with `platform/bundledpythonunix` removed as the Dockerfile removes it,
+also has no HIGH or CRITICAL. `google-cloud-cli:595.0.0-stable` (digest
+`sha256:74c6a109...`) ships `gcloud-crc32c` on go1.27.4. Its fixable
+HIGH/CRITICAL findings outside Debian's packages are one (setuptools, in the
+bundled Python that workspace-apply removes), against six in 591.0.0-stable.
+So `kubectl` moves to 1.37.4 in both images and in `swarm_install/tools.py`,
+and the CLI, the plugin and workspace-apply's base move to 595.0.0. The four
+entries are deleted. So is CVE-2026-56851 (x/text, fixed in 0.41.0, accepted
+for `kubectl` only until 2026-12-17), because 1.37.4 carries x/text v0.43.0.
+No acceptance was extended.
 
 ---
 
@@ -409,3 +435,12 @@ stays 7.5.22. The owner accepted the 20 HIGH ids on 2026-12-06 for one week
 (`.trivyignore.yaml`, scoped to npm's own `package.json` path, expiring
 2026-12-13, re-measured on 2026-12-11) with a forced security review; they
 are removed when an npm release bundles tar 8.0.2 or newer.
+
+Measured 2026-12-08: two further HIGH advisories for the same bundled copy,
+CVE-2026-140118 and CVE-2026-140119 (both tar < 8.0.0, fixed only in 8.0.0,
+published 2026-12-07), refused the runtime images. The newest npm, 12.2.3, and
+the newest npm 11, 11.21.3, both depend on tar ^7.5.22 and bundle tar 7.5.22;
+tar 7.5.24 fixes neither. Their entries in `.trivyignore.yaml` carry the same
+path scope and the same 2026-12-13 expiry, and the owner accepted
+both advisories on 2026-12-09, until 2026-12-13 with the others and never
+later; npm's releases are re-measured on 2026-12-11.
