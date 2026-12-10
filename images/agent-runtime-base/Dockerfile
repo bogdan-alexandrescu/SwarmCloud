@@ -912,13 +912,24 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # declares a Depends. The auth plugin is not on the §2.12 list, but kubectl
 # cannot authenticate to a GKE cluster without it, so without it the kubectl
 # below would only reach clusters nobody here runs.
-ARG GCLOUD_VERSION=591.0.0
-ARG GCLOUD_POOL_ID=a9222e6bee57d1c0f6eb73c93218c714
-ARG GCLOUD_SHA256=e11c443efa5d59bbb457cdf28e025246483d01db5b7fde772fe8a339a7ca20d0
+# Both moved to 595.0.0 on 2026-12-10, the newest in that index and in the
+# rapid channel's components-2.json (revision 20261204081843; gcloud-crc32c
+# and auth-plugin build 20261204081843). Each .deb's SHA256 matched the index;
+# read with `go version -m`, its gcloud-crc32c is go1.27.4 (591.0.0's was
+# go1.27.2) and its gke-gcloud-auth-plugin is go1.27.4 with golang.org/x/net
+# v0.62.0 (592.0.0's was go1.27.3 with v0.61.0), which fixes CVE-2026-111943,
+# CVE-2026-97054 and CVE-2026-78661 in them. trivy 0.77.0 (DB of 2026-12-10
+# 01:14Z) finds nothing in either binary, and no HIGH or CRITICAL in the
+# unpacked CLI once platform/bundledpythonunix is removed as below. 595.0.0's
+# launcher accepts Python 3.10 through 3.14 (591.0.0's: 3.9 through 3.14), so
+# the image's 3.11 still runs it.
+ARG GCLOUD_VERSION=595.0.0
+ARG GCLOUD_POOL_ID=3ee0152255b277b8398194b0e9be7a6b
+ARG GCLOUD_SHA256=f4cdb95f5b33d56bb67b4ad35413376e68082227b1e115ef8771e10f8f52cbda
 # Named GKE_PLUGIN_*, not GKE_AUTH_PLUGIN_*: Trivy DS-0031 reads "AUTH" in an ARG name as a secret and fails the PR; these are public package pool ids and checksums.
-ARG GKE_PLUGIN_VERSION=592.0.0
-ARG GKE_PLUGIN_POOL_ID=a8fc8016eccf144b786a0d64a6f464aa
-ARG GKE_PLUGIN_SHA256=3a1da42673e0df59b86958c817d2369ef89d5b435767d1fea85e453707007df4
+ARG GKE_PLUGIN_VERSION=595.0.0
+ARG GKE_PLUGIN_POOL_ID=0a11fc53ffeff4506acc97bed8156fbc
+ARG GKE_PLUGIN_SHA256=32bfeae8f0b3ee886f37e10412bd36390702ba5f15496e1bcff4c7c27de8bc9d
 # kubectl 1.37.2: the newest release (https://dl.k8s.io/release/stable.txt on
 # 2026-11-24), built on go1.26.10 and linking golang.org/x/net v0.57.0 and
 # x/text v0.40.0 (read from the binary's build info after its checksum
@@ -934,15 +945,21 @@ ARG GKE_PLUGIN_SHA256=3a1da42673e0df59b86958c817d2369ef89d5b435767d1fea85e453707
 # stable-1.37.txt), built on go1.26.11, which fixes Go CVE-2026-97054 (fixed in
 # 1.26.11); it still links x/net v0.57.0 and x/text v0.40.0 (read from the
 # binary's build info after its checksum matched, 2026-12-06).
+# Moved to 1.37.4 on 2026-12-10: the newest release (stable.txt and
+# stable-1.37.txt), go1.26.11 with golang.org/x/net v0.62.0 and x/text v0.43.0
+# (read with `go version -m` after its checksum matched), which fixes x/net
+# CVE-2026-78669 and CVE-2026-78661 and x/text CVE-2026-56851; trivy 0.77.0
+# (DB of 2026-12-10 01:14Z) finds no HIGH or CRITICAL in it.
 # The static binary from dl.k8s.io rather than Google's `kubectl` .deb, which
 # is 141 MB of several bundled versions. Checksum:
-# https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl.sha256.
+# https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl.sha256.
 # Google's newest gcloud, 594.0.0, ships gcloud-crc32c on go1.27.2 and
 # gke-gcloud-auth-plugin on go1.27.3 (each .deb's SHA256 matched the index,
 # 2026-11-20), so CVE-2026-97054 is accepted for them too. The newest on
 # 2026-12-06, 594.0.1, still ships both on the same Go (go1.27.2, go1.27.3).
-ARG KUBECTL_VERSION=1.37.3
-ARG KUBECTL_SHA256=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c
+# 595.0.0 ships both on go1.27.4 (2026-12-10) and is pinned above.
+ARG KUBECTL_VERSION=1.37.4
+ARG KUBECTL_SHA256=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
 # dpkg runs with /usr/sbin on PATH because it refuses to start without
 # ldconfig and start-stop-daemon, which live there and which the runtime PATH
 # deliberately omits; /usr/local/bin is there for the postinst's python3.
