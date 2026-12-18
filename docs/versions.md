@@ -420,7 +420,7 @@ terraform providers -chdir=terraform/infra
 for kubectl, where an old client is worse than a missing one because it fails
 silently.
 
-## node-tar bundled in npm (accepted 2026-12-06 to 2026-12-13)
+## node-tar bundled in npm (accepted 2026-12-06, extended to 2026-12-20)
 
 npm bundles its own `tar` (`node_modules/npm/node_modules/tar`, 7.5.22 in npm
 11.19.1 on Node 24.22.3), which the image scan refuses in every runtime image
@@ -429,8 +429,9 @@ package tar (CVE-2026-140229 to CVE-2026-140252 except 140232, 140233 and
 140243); 20 are HIGH and 140237 is MEDIUM. 18 are fixed only in tar 8.0.0,
 CVE-2026-140240 in 8.0.2 and CVE-2026-140242 in 7.5.24, the last 7.x release.
 No fix can be pinned: tar 8 is a rewrite, npm 11.19.1 fails `npm pack` and
-`npm install` of a local tarball with it, and every npm release still depends
-on tar ^7.5.22. `TAR_MIN_VERSION` is only a floor and replaces nothing, so it
+`npm install` of a local tarball with it, and npm 11.19.1 and the newest npm,
+12.2.3, still depend on tar ^7.5.22 (corrected 2026-12-18: not every npm
+release was measured). `TAR_MIN_VERSION` is only a floor and replaces nothing, so it
 stays 7.5.22. The owner accepted the 20 HIGH ids on 2026-12-06 for one week
 (`.trivyignore.yaml`, scoped to npm's own `package.json` path, expiring
 2026-12-13, re-measured on 2026-12-11) with a forced security review; they
@@ -444,3 +445,25 @@ tar 7.5.24 fixes neither. Their entries in `.trivyignore.yaml` carry the same
 path scope and the same 2026-12-13 expiry, and the owner accepted
 both advisories on 2026-12-09, until 2026-12-13 with the others and never
 later; npm's releases are re-measured on 2026-12-11.
+
+Re-measured 2026-12-18, at expiry, under the owner's standing rule of
+2026-11-25. `npm view npm version` is still 12.2.3 (published 2026-11-18;
+`next-11` is 11.21.3). `npm view npm@'>=11.19.1' dependencies.tar` gives
+^7.5.22 or ^7.5.19 for all 14 releases from 11.19.1 to 12.2.3. `npm pack` of
+npm 12.2.3, 11.21.3 and 11.19.1 (the image's) each bundles tar 7.5.22. The
+newest tar is 8.1.10 and the newest 7.x is still 7.5.24. No npm release
+measured bundles tar 8, so nothing can be pinned: all 22 entries (the 20 of
+2026-12-06, and CVE-2026-140118 and CVE-2026-140119, which the owner accepted
+on 2026-12-09) are extended one week from their 2026-12-13 expiry, to
+2026-12-20.
+
+## Packages transitive under the agent CLIs (deleted 2026-12-18)
+
+The four acceptances CVE-2026-14257 and CVE-2026-69152 (brace-expansion),
+CVE-2026-73566 (tar) and CVE-2026-69192 (ip-address), expiring 2026-12-17, were
+deleted on 2026-12-18. Measured that day with `npm install --ignore-scripts
+--os=linux --cpu=x64` into a scratch package: the pinned
+`@anthropic-ai/claude-code` 2.1.330 and `@openai/codex` 0.154.0, and the
+newest 2.1.353 and 0.179.0, install four packages each (the two CLIs and their
+linux-x64 binary packages) and no brace-expansion, tar or ip-address at all.
+`CLAUDE_CODE_VERSION` and `CODEX_VERSION` do not move.
