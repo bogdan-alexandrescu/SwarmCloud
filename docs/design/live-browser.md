@@ -281,6 +281,20 @@ profile and CDP address, at most `RELAUNCH_LIMIT` (3) times in
 `RELAUNCH_WINDOW_SECONDS` (600 s); past that it leaves it closed
 (`livegate/__main__.py`, `_browser_exited` -> `_relaunch` / `_give_up`).
 
+**Why a closed last page no longer reaches this path (issue 683).** Headed
+Chromium quits with exit code 0 when its last window closes. MEASURED
+2026-12-18 on two tasks: once the launch's blank tab had been swept, the
+agent's own page was the only tab, its script did the ordinary Playwright
+`new_page()` ... `close()`, and Chromium exited with code 0 three times 20 s
+apart, ending each attempt as `live_browser_crashed`. Closing a page is the
+agent's to do; ending the browser is not (`Browser.close` is denied). So the
+CDP proxy, before it forwards a `Target.closeTarget`, `Page.close` or
+`Target.disposeBrowserContext` that would leave no page, opens a background
+about:blank of the gate's own and only then forwards the close; if that blank
+cannot be opened the close is refused instead (`cdpproxy.py`, THE LAST PAGE).
+The gate does not treat exit code 0 as benign: an exit from any other cause,
+a clean one included, is still counted and relaunched as below.
+
 **Why the exit now leaves the sidecar.** MEASURED 2026-11-23: two review tasks
 on the browser runner profile in a row lost the hosted browser, one after its
 first page comparison and one before any page loaded ("connect_over_cdp:
