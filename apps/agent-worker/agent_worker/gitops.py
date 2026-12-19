@@ -105,6 +105,22 @@ class GitTransient(GitError):
         self.tries = tries
 
 
+class GitTimedOut(GitError):
+    """A git command outlasted its timeout and was killed (issue 686).
+
+    Deliberately NOT a `GitTransient`: `_git_text_full` serves dozens of
+    callers, most of them local commands (a status, a diff, a rev-parse), and
+    `retry_clone` and the lifecycle retry on `GitTransient`. Only the caller
+    knows whether its command talks to the forge; `push_branch` is the one
+    that treats a timed-out try as a forge that did not answer. The message is
+    the one every caller has always seen, `git <slug> timed out after <n>s`.
+    """
+
+    def __init__(self, message: str, *, timeout_seconds: float) -> None:
+        super().__init__(message)
+        self.timeout_seconds = timeout_seconds
+
+
 class MergedHeadUnreadable(GitError):
     """A branch the agent merged is a commit the clean repository cannot read (archived issue 3359).
 
@@ -2295,7 +2311,9 @@ def _git_text_full(
         logger=logger,
     )
     if result.timed_out:
-        raise GitError(f"git {slug} timed out after {timeout_seconds}s")
+        raise GitTimedOut(
+            f"git {slug} timed out after {timeout_seconds}s", timeout_seconds=timeout_seconds
+        )
     try:
         raw_size = out.stat().st_size
     except OSError:
@@ -2394,7 +2412,9 @@ def _git_stream(
     if failure:
         raise failure[0]
     if result.timed_out:
-        raise GitError(f"git {slug} timed out after {timeout_seconds}s")
+        raise GitTimedOut(
+            f"git {slug} timed out after {timeout_seconds}s", timeout_seconds=timeout_seconds
+        )
     # FAIL CLOSED: every byte the pump wrote must have reached the consumer,
     # or the scan passed over output it never read.
     if consumed[0] != result.stdout_bytes:
@@ -5640,6 +5660,15 @@ def mirror_worktree(
 PUSH_RETRY_WAITS_SECONDS: tuple[float, ...] = (5.0, 10.0, 20.0)
 #: Tries of one push in all: the first, and one more after each wait.
 PUSH_TRIES = len(PUSH_RETRY_WAITS_SECONDS) + 1
+#: Of those, how many may outlast their timeout (issue 686). A try that timed
+#: out already held the worker, with the lease and its capacity, for the whole
+#: `timeout_seconds` (300 s by default, `git_clone_timeout_seconds`), so four
+#: of them would hold it about 20 minutes; two bound it at about 10. Past that
+#: the push raises `PushUnreachable` and the attempt ends retryably, so the
+#: scheduler's retry, with the capacity released, republishes the kept work
+#: without the agent (invariant 4's intent, as `CLONE_RETRY_WAITS_SECONDS`
+#: explains for the clone).
+PUSH_TIMED_OUT_TRIES = 2
 
 
 class PushUnreachable(GitTransient):
@@ -5649,6 +5678,11 @@ class PushUnreachable(GitTransient):
     `GitError`, so every `except GitError` still catches it; the publish is
     the caller that tells it apart, and fails the ATTEMPT retryably for it
     rather than the step for good: nothing says the next try meets it.
+
+    A try that outlasted its own timeout (`GitTimedOut`) counts too (issue
+    686), but at most `PUSH_TIMED_OUT_TRIES` of them: each already held the
+    worker for the whole timeout, so the push gives up after two rather than
+    holding capacity through four.
     """
 
 
@@ -5712,6 +5746,14 @@ def push_branch(
     them all is raised as `PushUnreachable`. Pushing again is safe because the
     push is never forced: a try that landed before the connection dropped
     makes the next one a no-op.
+
+    A TRY THAT OUTLASTS ITS TIMEOUT COUNTS AS ONE THE FORGE DID NOT ANSWER
+    (issue 686). `_git_text_full` kills it and raises `GitTimedOut`; it is
+    tried again after the same waits, but at most `PUSH_TIMED_OUT_TRIES` timed-
+    out tries in all, because each already held the worker for the whole
+    `timeout_seconds`; then it is raised as `PushUnreachable`, so the attempt
+    ends retryably with its work kept. Its stderr is not read: a stale log
+    must not turn a timeout into a refusal.
     """
     branch = validate_ref(branch) or ""
     if not branch:
@@ -5739,6 +5781,7 @@ def push_branch(
     config_args = [*_TOKEN_SAFE]
     if cred_file is not None:
         config_args += ["-c", f"credential.helper=store --file={cred_file}"]
+    timed_out = 0
     try:
         for attempt in range(1, PUSH_TRIES + 1):
             # `--no-follow-tags`: the refspec names one branch, but
@@ -5746,18 +5789,40 @@ def push_branch(
             # would push every annotated tag reachable from it as well, with a
             # tagger and a message the agent chose. A swarm attempt has no tag
             # to publish.
-            code, status = _git_text(
-                [
-                    git_binary, *config_args, "push", "--no-verify", "--no-follow-tags",
-                    "--porcelain", *lease_args, "--", url, f"HEAD:refs/heads/{branch}",
-                ],
-                repo=repo,
-                private_dir=private_dir,
-                logs_dir=logs_dir,
-                slug="publish-push",
-                timeout_seconds=timeout_seconds,
-                logger=logger,
-            )
+            try:
+                code, status = _git_text(
+                    [
+                        git_binary, *config_args, "push", "--no-verify", "--no-follow-tags",
+                        "--porcelain", *lease_args, "--", url, f"HEAD:refs/heads/{branch}",
+                    ],
+                    repo=repo,
+                    private_dir=private_dir,
+                    logs_dir=logs_dir,
+                    slug="publish-push",
+                    timeout_seconds=timeout_seconds,
+                    logger=logger,
+                )
+            except GitTimedOut as exc:
+                # The forge did not answer within the try's timeout (issue
+                # 686). The stderr tail is not read: a stale log must not turn
+                # a timeout into a refusal.
+                timed_out += 1
+                if timed_out >= PUSH_TIMED_OUT_TRIES or attempt >= PUSH_TRIES:
+                    raise PushUnreachable(
+                        f"push timed out after {timeout_seconds}s"
+                        f"{_withheld_note(url, token)} (the forge did not answer {attempt} tries)",
+                        tries=attempt,
+                    ) from exc
+                wait = PUSH_RETRY_WAITS_SECONDS[attempt - 1]
+                logger.warning(
+                    "the push could not reach the forge; trying it again",
+                    attempt=attempt,
+                    attempts=PUSH_TRIES,
+                    wait_seconds=wait,
+                    timed_out=True,
+                )
+                time.sleep(wait)
+                continue
             if code == 0:
                 break
             tail = ""
