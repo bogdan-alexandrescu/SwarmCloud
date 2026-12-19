@@ -1212,7 +1212,12 @@ Why each rule:
   attempt with them, and the graph write never stores it. The worker image
   carries neither swarm_api nor pydantic, so `indexspec` restates the spec;
   `tests/unit/worker/test_index_output_repair.py` holds it to promotion's
-  answers, line for line. The extractor serves its routes in the index's own
+  answers, line for line. Repeated errors of one list field are one line
+  with a count and the first concrete location (`test_map[*].command: ...
+  (300 entries, first test_map.0.command)`), and a list cut at 20 lines ends
+  with `and N more`: on 2026-12-18 the first 20 errors were 20 of 300
+  `test_map.N.command` lines, they hid a `truncated.0` error, and the run
+  failed on it after its one repair turn. The extractor serves its routes in the index's own
   shape (`served_route`: `kind` `http` with method and path, or `export` for
   a Terraform block's address; no null keys), so the agent copies them as
   they are instead of re-mapping 538 rows by hand.
