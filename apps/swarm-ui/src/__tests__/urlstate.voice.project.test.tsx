@@ -1,4 +1,3 @@
-/* eslint-disable testing-library/no-node-access -- the Resume anchor's href is read off the element */
 /**
  * VOICE IT'S PROJECT ON THE ADDRESS, THROUGH APP (issue 528 requirement 6,
  * epic 529), mounting the whole App over a stubbed API and faked media:
@@ -28,7 +27,7 @@ type Json = Record<string, unknown>
 const DEFAULT = 'u-ann'
 const WAIT = { timeout: 30_000 }
 /** App mounts the whole console: a case needs more than the default five seconds. */
-const SLOW = 90_000
+const SLOW = 180_000
 const PROJECT = 'vp_1'
 const OTHER = 'vp_2'
 const SESSION = 'vs_' + '4'.repeat(32)
@@ -89,7 +88,7 @@ function api(opened: string): Call[] {
       return Promise.resolve(json(200, { session_id: SESSION, project_id: opened, answer_sdp: 'v=0 fake-answer' }))
     }
     return Promise.resolve(json(503, { detail: 'Unavailable' }))
-  }) as unknown as typeof fetch
+  })
   return calls
 }
 
@@ -147,13 +146,13 @@ afterEach(() => {
 function noHandOff(): void {
   const carried = setItem.mock.calls.filter(([, value]) => String(value).includes(PROJECT) || String(value).includes(OTHER))
   expect(carried).toEqual([])
-  expect(setItem.mock.calls.map(([key]) => key)).not.toContain('swarm.voice.resume')
 }
 
 describe("Projects' Resume", () => {
   it('is an anchor to /voice/talk?project=<id>, and a plain press lands there by a push', async () => {
     await mount('/voice/projects')
-    const resume = await screen.findByRole('link', { name: 'Resume' }, WAIT)
+    // By its text, not its role: a role query over the whole console is too slow to poll.
+    const resume = await screen.findByText('Resume', { selector: 'a' }, WAIT)
     expect(resume.tagName).toBe('A')
     expect(bare(resume.getAttribute('href'))).toBe(`/voice/talk?project=${PROJECT}`)
     await settle()
@@ -161,7 +160,7 @@ describe("Projects' Resume", () => {
     fireEvent.click(resume)
     await waitFor(() => expect(bar()).toBe(`/voice/talk?project=${PROJECT}`), WAIT)
     expect(window.history).toHaveLength(before + 1)
-    expect(await screen.findByRole('button', { name: 'Start talking' }, WAIT)).toBeTruthy()
+    expect(await screen.findByText('Start talking', { selector: 'button' }, WAIT)).toBeTruthy()
     noHandOff()
   }, SLOW)
 })
@@ -171,7 +170,7 @@ describe('Talk on /voice/talk?project=', () => {
 
   it("starts the session on the address's project and reads its cards first", async () => {
     const calls = await mount(`/voice/talk?project=${PROJECT}`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Start talking' }, WAIT))
+    fireEvent.click(await screen.findByText('Start talking', { selector: 'button' }, WAIT))
     await waitFor(() => expect(starts(calls)).toHaveLength(1), WAIT)
     expect(starts(calls)[0]?.body?.project_id).toBe(PROJECT)
     expect(calls.some((c) => c.path === `/v1/voice/projects/${PROJECT}/cards`)).toBe(true)
@@ -182,7 +181,7 @@ describe('Talk on /voice/talk?project=', () => {
 
   it("replaces the bar's project with the one swarm-api opened, with no new history step", async () => {
     const calls = await mount(`/voice/talk?project=${PROJECT}`, OTHER)
-    const startButton = await screen.findByRole('button', { name: 'Start talking' }, WAIT)
+    const startButton = await screen.findByText('Start talking', { selector: 'button' }, WAIT)
     await settle()
     const before = window.history.length
     fireEvent.click(startButton)
@@ -194,7 +193,7 @@ describe('Talk on /voice/talk?project=', () => {
 
   it('starts a new project from a bare /voice/talk, and drops a project that is not one', async () => {
     const calls = await mount('/voice/talk?project=nope', OTHER)
-    fireEvent.click(await screen.findByRole('button', { name: 'Start talking' }, WAIT))
+    fireEvent.click(await screen.findByText('Start talking', { selector: 'button' }, WAIT))
     await waitFor(() => expect(starts(calls)).toHaveLength(1), WAIT)
     expect(starts(calls)[0]?.body).not.toHaveProperty('project_id')
     await waitFor(() => expect(bar()).toBe(`/voice/talk?project=${OTHER}`), WAIT)

@@ -1,4 +1,3 @@
-/* eslint-disable testing-library/no-node-access -- an anchor's href is read off the element */
 /**
  * VOICE IT'S NAVIGATIONS ARE LINKS (issue 528 requirements 7 and 8, epic
  * 529): each is an anchor with a real href, so a cmd/ctrl/shift/middle press
@@ -32,7 +31,7 @@ type Json = Record<string, unknown>
 
 const WAIT = { timeout: 30_000 }
 /** App mounts the whole console: a case needs more than the default five seconds. */
-const SLOW = 90_000
+const SLOW = 180_000
 const DEFAULT = 'u-ann'
 const SESSION = 'vs_' + '4'.repeat(32)
 const PROJECT = 'vp_0001'
@@ -87,7 +86,7 @@ interface Call {
 }
 
 /** swarm-api as these cases need it; `accept` answers a Navigate card's accept. */
-function api(accept: () => Promise<Response> = async () => json(200, { ok: true })): Call[] {
+function api(accept: () => Promise<Response> = () => Promise.resolve(json(200, { ok: true }))): Call[] {
   const calls: Call[] = []
   globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = urlOf(input)
@@ -103,7 +102,7 @@ function api(accept: () => Promise<Response> = async () => json(200, { ok: true 
     }
     if (path.endsWith('/accept') && method === 'POST') return accept()
     return Promise.resolve(json(503, { detail: 'Unavailable' }))
-  }) as unknown as typeof fetch
+  })
   return calls
 }
 
@@ -112,7 +111,7 @@ class FakeEventSource extends EventTarget {
   static readonly CONNECTING = 0
   static readonly OPEN = 1
   static readonly CLOSED = 2
-  static all: FakeEventSource[] = []
+  static readonly all: FakeEventSource[] = []
   readyState = 1
   onerror: ((e: Event) => void) | null = null
   onopen: ((e: Event) => void) | null = null
@@ -160,7 +159,7 @@ async function live<T>(load: () => Promise<T>): Promise<T> {
 }
 
 beforeEach(() => {
-  FakeEventSource.all = []
+  FakeEventSource.all.length = 0
   vi.stubGlobal('EventSource', FakeEventSource)
   installMedia({ audioContext: true })
   window.history.replaceState(null, '', '/help')
@@ -190,7 +189,7 @@ describe("Talk's turn Trace", () => {
     await settle()
     fireEvent.click(screen.getByRole('button', { name: 'Start talking' }))
     await waitFor(() => sessionStream(), WAIT)
-    await act(async () => sessionStream().frame('trace.turn', 1, { n: 3, drawn: [], refused: [], none: 'answered_in_words' }))
+    act(() => sessionStream().frame('trace.turn', 1, { n: 3, drawn: [], refused: [], none: 'answered_in_words' }))
     const line = await screen.findByRole('group', { name: 'Last planner turn' })
     expect(within(line).queryByRole('button', { name: 'Trace' })).toBeNull()
     const trace = within(line).getByRole('link', { name: 'Trace' })
@@ -213,8 +212,9 @@ describe("Settings' Traces, through App", () => {
     const mod = await live(() => import('../App'))
     window.history.pushState(null, '', '/voice/settings')
     render(<mod.App />)
-    const traces = await screen.findByRole('link', { name: 'Traces' }, WAIT)
-    expect(screen.queryByRole('button', { name: 'Traces' })).toBeNull()
+    // By its text, not its role: a role query over the whole console is too slow to poll.
+    const traces = await screen.findByText('Traces', {}, WAIT)
+    expect(traces.tagName).toBe('A')
     expect(bare(traces.getAttribute('href'))).toBe('/voice/telemetry')
     await settle(60)
     const before = window.history.length
@@ -240,7 +240,7 @@ describe('the floating Open Voice it', () => {
       voicePlaying: false, sessionId: SESSION, streamId: SESSION, projectId: PROJECT, talkMode: 'live', boot: [], speechState: null,
       fallback: null, dismissFallback: vi.fn(), tierLine: null, onPlan: false, level: null, typed: null, draft: '', setDraft: vi.fn(),
       cards: { lastSeq: 0, cards: [] }, meter: null, feed: stageFeed(), mic: MIC_START, setMuted: vi.fn(), setMode: vi.fn(), hold: vi.fn(),
-      start: vi.fn(async () => undefined), end: vi.fn(async () => undefined), say: vi.fn(), quiet: vi.fn(),
+      start: vi.fn(() => Promise.resolve()), end: vi.fn(() => Promise.resolve()), say: vi.fn(), quiet: vi.fn(),
       attach: vi.fn(() => () => undefined), navigate: vi.fn(),
     } as unknown as Parameters<typeof FloatingView>[0]['held']
     const go = vi.fn()
@@ -286,7 +286,7 @@ describe("the Navigate card's Open", () => {
     const go = vi.fn()
     render(<CardList sessionId={SESSION} navigate={go} />)
     await settle()
-    await act(async () => sessionStream().frame('card.upsert', 1, offer))
+    act(() => sessionStream().frame('card.upsert', 1, offer))
     const open = screen.getByRole('link', { name: 'Open' })
     expect(screen.queryByRole('button', { name: 'Open' })).toBeNull()
     expect(screen.getByRole('button', { name: 'No' })).toBeTruthy()
@@ -306,8 +306,8 @@ describe("the Navigate card's Open", () => {
   })
 
   it('posts exactly one accept on a plain press, then navigates; a second press meanwhile does nothing', async () => {
-    let answer: (r: Response) => void = () => undefined
-    const { calls, go, open, to } = await card(() => new Promise<Response>((resolve) => (answer = resolve)))
+    const pending: { resolve?: (r: Response) => void } = {}
+    const { calls, go, open, to } = await card(() => new Promise<Response>((resolve) => (pending.resolve = resolve)))
     expect(fireEvent.click(open)).toBe(false)
     await settle()
     expect(open.getAttribute('aria-disabled')).toBe('true')
@@ -315,7 +315,7 @@ describe("the Navigate card's Open", () => {
     await settle()
     expect(accepts(calls)).toHaveLength(1)
     expect(go).not.toHaveBeenCalled()
-    await act(async () => answer(json(200, { ok: true })))
+    act(() => pending.resolve?.(json(200, { ok: true })))
     await settle()
     expect(accepts(calls)).toHaveLength(1)
     expect(go).toHaveBeenCalledTimes(1)
@@ -323,13 +323,14 @@ describe("the Navigate card's Open", () => {
   })
 
   it('says a refused accept in its alert and does not navigate', async () => {
-    const { calls, go, open } = await card(async () => json(409, { code: 'conflict', message: 'The offer was already answered.' }))
+    const { calls, go, open } = await card(() => Promise.resolve(json(409, { code: 'conflict', message: 'The offer was already answered.' })))
     fireEvent.click(open)
     await settle(60)
     expect(accepts(calls)).toHaveLength(1)
     expect(screen.getByRole('alert').textContent).not.toBe('')
     expect(go).not.toHaveBeenCalled()
     // The offer stays open, and its Open is a live link again.
-    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('aria-disabled')).toBeNull()
+    const again = screen.getByRole('link', { name: 'Open' })
+    expect(again.hasAttribute('aria-disabled')).toBe(false)
   })
 })

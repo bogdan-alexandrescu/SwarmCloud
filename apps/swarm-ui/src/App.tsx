@@ -2179,7 +2179,8 @@ export function App() {
     // whatever lands under it, and that runs under the content only: under
     // the spine it cut the avatar off at 1440x900 (archived issue 503).
     // Voice it's session holder, above the routed screen for the tab's life (voice/session.tsx).
-    <VoiceSessionHolder navigate={go}>
+    // On Talk, the address's `?project=` is the project its next start continues (issue 528).
+    <VoiceSessionHolder navigate={go} project={at.sectionId === VOICE && at.tab === 'talk' ? readParam('voice/talk', at.view, 'project') : null}>
     <div className={`ctl-frame${trail ? ' has-ctl-bar' : ''}`}>
         <SkyShell
           section={spineOf(at.missing ? missingSection(at.missing) : at.sectionId, at.tab)}
