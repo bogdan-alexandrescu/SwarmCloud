@@ -12,6 +12,7 @@
 // heading or a status line for a summary.
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The live path for the whole file: USE_FIXTURES is decided when api.ts is
@@ -185,7 +186,17 @@ describe('Telemetry draws the record for the session picked', () => {
     }))
     voice.loadVoiceSessionSummary.mockImplementation(async (id: string) => ({ ...summary('written', `Summary of ${id}.`), data: { ...summary('written', `Summary of ${id}.`).data, session_id: id } }))
     const { VoiceTelemetry } = await import('../voice/Telemetry')
-    render(<VoiceTelemetry />)
+    const { RouteParamsProvider } = await import('../routeParam')
+    // App's /voice/telemetry route: the picked session is its `?s=` (issue 528).
+    function Route() {
+      const [view, setView] = useState('')
+      return (
+        <RouteParamsProvider value={{ routeKey: 'voice/telemetry', view, notice: null, onView: (next) => setView(next) }}>
+          <VoiceTelemetry />
+        </RouteParamsProvider>
+      )
+    }
+    render(<Route />)
     await screen.findByText('Summary of vs-newest.')
     expect(screen.getAllByRole('button', { name: 'Download transcript' })).toHaveLength(1)
     // An ended session, picked from the timeline.
