@@ -54,6 +54,8 @@ import {
   type VoiceTimingName,
 } from '../api'
 import type { ApiError } from '../fetch'
+import { useRouteParam, useRouteWrite } from '../routeParam'
+import { VOICE_DAY_METRICS, VOICE_RANGES, type VoiceDayMetric, type VoiceRange } from '../routeParams'
 import { PageHead } from '../Shell'
 import { currentZone } from '../timezone'
 import { clockTime } from '../types'
@@ -71,8 +73,12 @@ import '../styles/voice-telemetry.css'
 export const SESSION_CAP_USD = 100
 export const DAY_CAP_USD = 300
 
+/** The range radio's days, each `?range=` value (VOICE_RANGES) read as its number. */
 const RANGES = [7, 30, 90] as const
 type Range = (typeof RANGES)[number]
+const RANGE_DAYS: Readonly<Record<VoiceRange, Range>> = { '7d': 7, '30d': 30, '90d': 90 }
+const rangeDays = (r: VoiceRange): Range => RANGE_DAYS[r]
+const rangeWord = (d: Range): VoiceRange => VOICE_RANGES.find((r) => rangeDays(r) === d) ?? '30d'
 /** The live band keeps this many samples: an hour of 5 s readings. */
 const LIVE_KEEP = 720
 
@@ -276,7 +282,8 @@ function LiveCard({ live }: { live: Live }) {
 
 // ---- days ----------------------------------------------------------------------
 
-type DayMetric = 'minutes' | 'cost' | 'utterances' | 'p90' | 'stockouts'
+/** The day chart's figures, the `?metric=` values of routeParams.ts. */
+type DayMetric = VoiceDayMetric
 const DAY_METRICS: readonly { key: DayMetric; label: string; unit: string; of: (d: VoiceTelemetryDay) => number | null }[] = [
   { key: 'minutes', label: 'Minutes', unit: 'min', of: (d) => d.minutes },
   { key: 'cost', label: 'Cost', unit: 'USD', of: (d) => d.machine_usd },
@@ -286,7 +293,8 @@ const DAY_METRICS: readonly { key: DayMetric; label: string; unit: string; of: (
 ]
 
 function DaysCard({ days, range }: { days: readonly VoiceTelemetryDay[]; range: Range }) {
-  const [metric, setMetric] = useState<DayMetric>('minutes')
+  // The figure is the route's `?metric=` (replace; `minutes`: absent).
+  const [metric, setMetric] = useRouteParam<DayMetric>('metric', { fallback: VOICE_DAY_METRICS[0] })
   const m = DAY_METRICS.find((x) => x.key === metric) ?? DAY_METRICS[0]!
   const costs = days.map((d) => d.machine_usd)
   const costKnown = costs.every((c) => c !== null)
@@ -515,10 +523,17 @@ interface Read {
 
 export function VoiceTelemetry() {
   const tz = useMemo(() => currentZone(), [])
-  const [range, setRange] = useState<Range>(30)
+  // The range is the route's `?range=` (replace; 30 days: absent), and the
+  // picked session its `?s=` (push, so Back returns to the one before). A
+  // session press also drops the trace's `?open=`, in the same history step.
+  const [rangeKey, setRangeKey] = useRouteParam<VoiceRange>('range', { fallback: '30d' })
+  const range = rangeDays(rangeKey)
+  const setRange = (d: Range) => setRangeKey(rangeWord(d))
+  const [picked] = useRouteParam<string | null>('s', { fallback: null })
+  const { write } = useRouteWrite()
+  const pick = (id: string) => write({ s: id, open: null }, true)
   const [data, setData] = useState<Read | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
-  const [picked, setPicked] = useState<string | null>(null)
   const [detail, setDetail] = useState<VoiceTelemetrySessionDetail | null>(null)
   const [detailError, setDetailError] = useState<ApiError | null>(null)
   const [latency, setLatency] = useState<VoiceLatency | null>(null)
@@ -630,7 +645,7 @@ export function VoiceTelemetry() {
         <section className="vtel-sessions" aria-label="Sessions">
           <ol className="vtel-slist">
             {data.sessions.map((s) => (
-              <SessionRow key={s.session_id} s={s} on={s.session_id === sessionId} onPick={() => setPicked(s.session_id)} />
+              <SessionRow key={s.session_id} s={s} on={s.session_id === sessionId} onPick={() => pick(s.session_id)} />
             ))}
           </ol>
         </section>

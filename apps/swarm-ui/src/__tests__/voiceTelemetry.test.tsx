@@ -17,6 +17,7 @@
 // member.
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SHEET from '../styles/voice-telemetry.css?raw'
@@ -139,7 +140,18 @@ async function page() {
   vi.stubEnv('VITE_LIVE', '1')
   vi.resetModules()
   const { VoiceTelemetry } = await import('../voice/Telemetry')
-  return render(<VoiceTelemetry />)
+  const { RouteParamsProvider } = await import('../routeParam')
+  // App's route for /voice/telemetry: the page reads and writes its `?s=`,
+  // `?open=`, `?range=` and `?metric=` through it, starting from the bar's query.
+  function Route() {
+    const [view, setView] = useState(window.location.search.replace(/^\?/, ''))
+    return (
+      <RouteParamsProvider value={{ routeKey: 'voice/telemetry', view, notice: null, onView: (next) => setView(next) }}>
+        <VoiceTelemetry />
+      </RouteParamsProvider>
+    )
+  }
+  return render(<Route />)
 }
 
 const card = (id: string): HTMLElement => document.querySelector<HTMLElement>(`[data-card="${id}"]`)!

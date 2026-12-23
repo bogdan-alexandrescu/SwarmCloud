@@ -4,7 +4,7 @@
 // same reads: adminSchedules (every workspace's schedules), voice.costpill,
 // voice.debug.trace and voice.floating.
 
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { vi } from 'vitest'
 
 import type { CardListState, Delegation, RosterRow } from '../voice/CardList'
@@ -297,7 +297,17 @@ export async function mountDebugTrace(): Promise<ReactElement> {
     return null
   })
   const { DebugTrace } = await import('../voice/DebugTrace')
-  return <DebugTrace sessionId={SESSION} />
+  const { RouteParamsProvider } = await import('../routeParam')
+  // The trace reads and writes its open turn on App's /voice/telemetry route (issue 528).
+  function Route() {
+    const [view, setView] = useState('')
+    return (
+      <RouteParamsProvider value={{ routeKey: 'voice/telemetry', view, notice: null, onView: (next) => setView(next) }}>
+        <DebugTrace sessionId={SESSION} />
+      </RouteParamsProvider>
+    )
+  }
+  return <Route />
 }
 
 // ---------------------------------------------------------------- Voice it: the floating view, folded
