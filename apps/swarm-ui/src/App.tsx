@@ -2046,6 +2046,17 @@ export function App() {
     })
   }, [])
 
+  // TELEMETRY REFUSED BY ITS ADDRESS (issue 528): someone who may not see
+  // Voice it › Telemetry and opens /voice/telemetry is moved to Settings with
+  // one notice. Set in place, never `go`: the normalise effect replaces the
+  // bar, so Back does not return to the refused address. Only while the route
+  // is still Telemetry, so a late answer cannot move a reader who has left.
+  const voiceTelemetryRefused = useCallback(() => {
+    setAt((r) => (r.sectionId === VOICE && r.tab === 'telemetry' && r.taskId === null
+      ? { ...r, tab: 'settings', view: null, notice: { kind: 'not-open', thing: 'Telemetry' } }
+      : r))
+  }, [])
+
   // API READS' FILTER RIDES ON ITS ADDRESS (QA1 capacity-10, archived issue 2596):
   // `/capacity/api-reads?failed=1`, so a filtered view can be linked and
   // survives a reload. One value, read by the panel's pair and the page's own
@@ -2315,6 +2326,7 @@ export function App() {
                         qaLink={onQaPage ? qaLink.current : null}
                         secretsLink={onSecretsPage && at.view ? secretsLink.current : null}
                         pluginLink={onPluginsPage ? pluginLink.current : null}
+                        onVoiceTelemetryRefused={voiceTelemetryRefused}
                       />
                       </Suspense>
                       </ChunkBoundary>
@@ -2932,6 +2944,7 @@ function SectionBody({
   qaLink = null,
   secretsLink = null,
   pluginLink = null,
+  onVoiceTelemetryRefused,
 }: {
   sectionId: string
   tab: string
@@ -2960,6 +2973,8 @@ function SectionBody({
   secretsLink?: string | null
   /** Config › Plugins' one-time settings link App read off the bar, or null. Never drawn. */
   pluginLink?: PluginLinkAt | null
+  /** Voice it › Telemetry refused for the reader: App moves the route to Settings in place, with one notice. */
+  onVoiceTelemetryRefused?: () => void
 }) {
   const openAgent = (id: string) => go(`${WORK}/task/${encodeURIComponent(id)}`)
   /*
@@ -3124,7 +3139,7 @@ function SectionBody({
     case 'voice/settings':
       return <VoiceSettingsSectionScreen tab="settings" />
     case 'voice/telemetry':
-      return <VoiceSettingsSectionScreen tab="telemetry" />
+      return <VoiceSettingsSectionScreen tab="telemetry" onRefused={onVoiceTelemetryRefused} />
 
     default:
       // Unreachable through the nav, and reachable only by hand-editing a hash
