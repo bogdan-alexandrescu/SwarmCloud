@@ -574,6 +574,43 @@ on every poll. After the fix, the next read or tick past that window posts
 what was missed, edits the existing comments rather than adding new ones, and
 clears `writeback_error`.
 
+## The merge train says `does not board: \`disable auto-merge on a new head\` failed`
+
+The train boards a `ready` pull request only when no check at its head
+finished bad, because a red check at the head is either a real defect or
+something a person must look at, and the train cannot tell which. The
+`disable auto-merge on a new head` job of `.github/workflows/auto-merge.yml`
+runs on every push to a labelled pull request, so its own result is one of
+those checks: when it ends red, the train refuses the pull request at that
+head on every pass, and nothing re-runs the job by itself.
+
+Before issue 390 that job removed `ready` with `gh pr edit --remove-label`,
+which exits 1 when there is no label to remove -- and the label is often
+already gone by then, because the job decides to run from the event's copy of
+the labels (a draft conversion, another run or a person can remove it first).
+The job died with no line saying what failed, and a reviewed pull request sat
+off the train for no reason.
+
+Now the job removes the label over REST (`gh api -X DELETE
+repos/<owner>/<repo>/issues/<n>/labels/ready`, the call
+`scripts/merge-train.sh` also uses, since `gh pr edit` fails on this
+repository's classic Projects field). When that fails it reads the labels
+back: `ready` not there is success, logged as `#<n> carries no ready label:
+nothing to remove.` Only a failure with `ready` still on the pull request, or
+a read-back that fails too, ends red, and then the log prints the failed
+command, its exit code and GitHub's answer, with an `::error::` line naming the
+command and the pull request. Read that answer: a 403 is a permission, a 5xx
+is GitHub, and a re-run is the fix only for the second.
+
+A failure recorded before the fix stays at that head: a check's result does
+not change when the workflow file does. It clears by re-running the failed
+`disable auto-merge on a new head` job on that pull request (Actions, the
+run, **Re-run failed jobs**): a green re-run replaces the red result at that
+head, and the train boards it on its next pass. A re-run replays the original
+event, including the copy of the workflow the default branch held then, so if
+the old copy fails the same way again, push a new commit: its run uses the
+fixed copy, and the train reads only the current head's checks.
+
 ## Where to look next
 
 | Symptom | Doc |
