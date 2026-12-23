@@ -504,7 +504,7 @@ if [[ "$1 $2" == "pr comment" ]]; then
   done
   exit 0
 fi
-[[ "$*" == "pr edit ${PR_NUMBER} --remove-label ready" ]] && exit 0
+[[ "$*" == "api -X DELETE repos/${GH_REPO}/issues/${PR_NUMBER}/labels/ready" ]] && exit 0
 echo "fake gh: unexpected call: $*" >&2
 exit 3
 """
@@ -527,6 +527,7 @@ def test_any_other_push_strips_ready_and_says_whether_auto_merge_is_off(disable_
     env = {
         "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
         "HOME": str(tmp_path),
+        "GH_REPO": "example-org/example-repo",
         "PR_NUMBER": PR,
         "DISARM_OUTCOME": disarm,
         "FAKE_GH_LOG": str(log),
@@ -534,7 +535,7 @@ def test_any_other_push_strips_ready_and_says_whether_auto_merge_is_off(disable_
     }
     proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=30, check=False)
     assert proc.returncode == 0, proc.stderr
-    assert f"pr edit {PR} --remove-label ready" in log.read_text()
+    assert f"api -X DELETE repos/example-org/example-repo/issues/{PR}/labels/ready" in log.read_text()
     assert said in comments.read_text(), comments.read_text()
 
 

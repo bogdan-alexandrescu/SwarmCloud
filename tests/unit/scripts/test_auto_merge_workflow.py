@@ -1005,7 +1005,7 @@ if [[ "${1:-} ${2:-}" == "pr merge" ]]; then
   rm -f "${FAKE_GH_ARMED}"
   exit 0
 fi
-if [[ "${1:-} ${2:-}" == "pr edit" ]]; then
+if [[ "${1:-} ${2:-}" == "pr edit" || "$*" == "api -X DELETE repos/${GH_REPO}/issues/${PR_NUMBER}/labels/ready" ]]; then
   exit 0
 fi
 if [[ "${1:-} ${2:-}" == "pr comment" ]]; then
@@ -1069,12 +1069,12 @@ def run_disable(disable_job: dict, tmp_path: Path):
 
 def test_a_push_after_ready_disables_auto_merge_and_removes_the_label(run_disable):
     """RUN, against a fake `gh`: the disable job's own shells, not just its YAML.
-    MUTATION: drop the `--disable-auto` call, or the `--remove-label ready` call."""
+    MUTATION: drop the `--disable-auto` call, or the label's DELETE call."""
     procs, calls, comments = run_disable
     for proc in procs:
         assert proc.returncode == 0, proc.stderr + proc.stdout
     assert "pr merge 4242 --disable-auto [as app]" in calls, calls
-    assert "pr edit 4242 --remove-label ready" in calls, calls
+    assert "api -X DELETE repos/example-org/example-repo/issues/4242/labels/ready" in calls, calls
     assert "pr comment 4242" in calls, calls
     assert "ready" in comments.lower(), comments
 
