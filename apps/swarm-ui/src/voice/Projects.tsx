@@ -8,7 +8,9 @@
  *   * the list, newest first: each project's title and when it last changed,
  *     and its last session and open card count when swarm-api serves them
  *     (a column nothing serves is not drawn, rather than drawn empty);
- *   * Resume opens Talk with the project handed over (`resumeProject`);
+ *   * Resume is a link to Talk on the project, /voice/talk?project=<id>
+ *     (`resumeHref`): a plain press pushes it, a cmd-click opens a new tab,
+ *     and the address is the whole hand-over (issue 528);
  *   * Rename, inline: the title alone, which swarm-api checks again;
  *   * Delete, typed: the route deletes only when `confirm` is the project's
  *     title (owner pick, archived pull request 3019), so the dialog unlocks only on an exact
@@ -16,29 +18,21 @@
  *     transcripts, mockups and plans under the workspace's prefix, which is
  *     why it is typed; a refusal (a live session is 409) is said in place.
  *
- * Nothing here starts a session or spends: Resume only hands Talk the
- * project, and Talk's own Start talking is what opens one.
+ * Nothing here starts a session or spends: Resume only names the
+ * project on Talk's address, and Talk's own Start talking is what opens one.
  */
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 
-import { Banner, Button, Dash, EmptyState, LoadingState, Table, TypedConfirm, type Column } from '../components'
+import { Banner, Button, ButtonLink, Dash, EmptyState, LoadingState, Table, TypedConfirm, type Column } from '../components'
 import { read, route, write } from '../fetch'
 import { InfoTip } from '../InfoTip'
+import { addressToPath } from '../paths'
 import { formatDateTime } from '../timezone'
 
 /** The person's projects in the selected workspace, newest first. */
 export const VOICE_PROJECTS = '/v1/voice/projects'
 /** One project: PATCH {title} renames it, DELETE {confirm} deletes it. */
 export const VOICE_PROJECT = '/v1/voice/projects/{id}'
-/** Talk's page, where a resumed project is picked up. */
-export const TALK_PATH = '/voice/talk'
-/**
- * The tab's hand-over from Resume to Talk: the project id, taken once. A
- * session-storage entry rather than the address, so a reload of Talk, a
- * bookmark or a shared link never silently reopens an old project.
- */
-export const RESUME_KEY = 'swarm.voice.resume'
-
 export interface VoiceProject {
   project_id: string
   title: string
@@ -75,28 +69,11 @@ function newestFirst(rows: readonly VoiceProject[]): VoiceProject[] {
 }
 
 /**
- * Resume: hand Talk the project and open Talk, the way the console's other
- * out-of-router navigations do (write the path, then `popstate`).
+ * Resume's link: Talk on the project, which Talk's next Start talking
+ * continues (`?project=`, routeParams.ts 'voice/talk').
  */
-export function resumeProject(projectId: string): void {
-  try {
-    window.sessionStorage.setItem(RESUME_KEY, projectId)
-  } catch {
-    // Storage refused (a private window's quota): Talk still opens, on a new project.
-  }
-  window.history.pushState(null, '', TALK_PATH)
-  window.dispatchEvent(new PopStateEvent('popstate'))
-}
-
-/** Talk's side of Resume: the handed-over project id, once, or null. */
-export function takeResumedProject(): string | null {
-  try {
-    const id = window.sessionStorage.getItem(RESUME_KEY)
-    window.sessionStorage.removeItem(RESUME_KEY)
-    return id !== null && id.startsWith('vp_') ? id : null
-  } catch {
-    return null
-  }
+export function resumeHref(projectId: string): string {
+  return addressToPath(`voice/talk?${new URLSearchParams({ project: projectId }).toString()}`)
 }
 
 function When({ at, why }: { at: string | null | undefined; why: string }) {
@@ -258,9 +235,9 @@ export function VoiceProjects() {
       head: 'Actions',
       cell: (p) => (
         <span className="ob-acts">
-          <Button kind="primary" size="sm" onClick={() => resumeProject(p.project_id)}>
+          <ButtonLink kind="primary" size="sm" href={resumeHref(p.project_id)}>
             Resume
-          </Button>
+          </ButtonLink>
           <Button
             size="sm"
             disabled={renaming !== null}

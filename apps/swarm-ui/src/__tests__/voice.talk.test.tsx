@@ -12,9 +12,9 @@
 //   * captions of both sides land in the role=log region; a partial line is
 //     drawn muted outside it, so only final segments are announced;
 //   * End posts the session's end, closes the peer and stops the mic;
-//   * after Resume (Projects.tsx hands the project over), the first Start
+//   * on /voice/talk?project=<id> (the holder's `project`, issue 528), Start
 //     talking sends that project as project_id, so the session continues it;
-//     a later start opens a new one.
+//     a value that is no project id starts a new one.
 //
 // MUTATIONS: put the partial line inside the log; connect the analyser to the
 // context's destination; drop the end POST; leave the mic track running;
@@ -100,7 +100,6 @@ vi.mock('../voice/vad', async (importOriginal) => ({
   startVoiceDetection: vadMock.start,
 }))
 
-import { RESUME_KEY } from '../voice/Projects'
 import { CardList, FIXTURE_CARDS, applyStreamEvent, EMPTY_LIST, type VoiceCard } from '../voice/CardList'
 import { CARD_KINDS } from '../voice/cards'
 import { TalkPane } from '../voice/Talk'
@@ -237,18 +236,24 @@ describe('the Talk pane', () => {
     expect(mic.stop).toHaveBeenCalled()
   })
 
-  it('continues the resumed project at the first Start talking, and opens a new one after', async () => {
+  it("continues the address's project at Start talking, and at the next one after End", async () => {
     const resumed = 'vp_' + '7'.repeat(32)
-    window.sessionStorage.setItem(RESUME_KEY, resumed)
-    render(<VoiceSessionHolder><TalkPane /></VoiceSessionHolder>)
+    render(<VoiceSessionHolder project={resumed}><TalkPane /></VoiceSessionHolder>)
     await start()
     const starts = () => fetchMock.write.mock.calls.filter(([t]) => t.url === '/v1/voice/sessions')
     expect(starts()[0]?.[2]).toEqual({ offer_sdp: 'v=0 fake-offer', project_id: resumed })
-    expect(window.sessionStorage.getItem(RESUME_KEY)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'End' }))
     await settle(act)
     await start()
-    expect(starts()[1]?.[2]).toEqual({ offer_sdp: 'v=0 fake-offer' })
+    // The address still names the project: the next start continues it (issue 528).
+    expect(starts()[1]?.[2]).toEqual({ offer_sdp: 'v=0 fake-offer', project_id: resumed })
+  })
+
+  it('opens a new project when the holder is handed none, or a value that is no project id', async () => {
+    render(<VoiceSessionHolder project="nope"><TalkPane /></VoiceSessionHolder>)
+    await start()
+    const first = fetchMock.write.mock.calls.find(([t]) => (t as { url: string }).url === '/v1/voice/sessions')
+    expect(first?.[2]).toEqual({ offer_sdp: 'v=0 fake-offer' })
   })
 
   it("keeps a new session's project_id on the call, and the stage reads that project's visuals", async () => {
@@ -270,7 +275,6 @@ describe('the Talk pane', () => {
 
   it('keeps the resumed project for the next try when the first start is refused', async () => {
     const resumed = 'vp_' + '8'.repeat(32)
-    window.sessionStorage.setItem(RESUME_KEY, resumed)
     // The first start is refused; the page's warm request on open (warm.ts) is answered as usual.
     let refused = false
     fetchMock.write.mockImplementation(async (target: { url: string }) => {
@@ -282,7 +286,7 @@ describe('the Talk pane', () => {
         ? { status: 'ok', data: { session_id: SESSION, answer_sdp: 'v=0 fake-answer' }, fetchedAt: Date.now() }
         : { status: 'ok', data: null, fetchedAt: Date.now() }
     })
-    render(<VoiceSessionHolder><TalkPane /></VoiceSessionHolder>)
+    render(<VoiceSessionHolder project={resumed}><TalkPane /></VoiceSessionHolder>)
     await start()
     await start()
     const starts = fetchMock.write.mock.calls.filter(([t]) => t.url === '/v1/voice/sessions')
@@ -1128,8 +1132,9 @@ describe("debug mode's turn line on Talk", () => {
 
     await act(async () => es.frame('trace.turn', 3, { n: 3, drawn: [], refused: [{ kind: 'work', title: 'Lane', reason: 'held' }], none: 'refused' }))
     expect(turnLine()!.querySelector('.vt-turn-out')?.textContent).toBe('0 cards · 1 refused · all refused')
-    // The turn opens in full on Telemetry: a real button.
-    expect(within(turnLine()!).getByRole('button', { name: 'Trace' })).toBeTruthy()
+    // The turn opens in full on Telemetry: a link to its session and turn (issue 528).
+    const trace = within(turnLine()!).getByRole('link', { name: 'Trace' })
+    expect(new URL(trace.getAttribute('href') ?? '', 'http://localhost').searchParams.get('open')).toBe('3')
   })
 
   it('draws no line while debug is off, whatever the stream carries', async () => {

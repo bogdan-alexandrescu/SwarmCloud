@@ -87,7 +87,9 @@
 
 .vtel-tabs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
 .vtel-tab { appearance: none; border: 0; background: transparent; padding: 8px 12px; margin-bottom: -1px; color: var(--text-dim);
-  font: 500 var(--t-meta)/var(--lh-meta) var(--font); cursor: pointer; border-bottom: 2px solid transparent; }
+  font: 500 var(--t-meta)/var(--lh-meta) var(--font); cursor: pointer; border-bottom: 2px solid transparent;
+  /* An anchor since issue 528 (each tab links to its own path): no underline, boxed as the button was. */
+  display: inline-block; text-decoration: none; }
 .vtel-tab:hover { color: var(--text); }
 .vtel-tab[aria-selected='true'] { color: var(--text); border-bottom-color: var(--text); }
 

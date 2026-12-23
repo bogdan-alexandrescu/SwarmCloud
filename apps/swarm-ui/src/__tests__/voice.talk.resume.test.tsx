@@ -1,7 +1,7 @@
 // VOICE IT, TALK: A RESUMED PROJECT'S CARDS AND MOCK-UPS (the owner's finding
 // of 12 November 2026: resuming a project showed nothing on the canvas).
 //
-//   * when a start takes a resumed project, Talk reads the project's cards and
+//   * when a start takes a resumed project (Talk's ?project=, the holder's `project`), Talk reads the project's cards and
 //     its visuals once and draws its open cards and its mock-up before the
 //     session's stream opens;
 //   * the stream's later events update those cards in place: a newer version
@@ -36,7 +36,6 @@ vi.mock('../fetch', async (importOriginal) => ({
   write: fetchMock.write,
 }))
 
-import { RESUME_KEY } from '../voice/Projects'
 import { FIXTURE_CARDS, type VoiceCard } from '../voice/CardList'
 import { TalkPane } from '../voice/Talk'
 import { VoiceSessionHolder } from '../voice/session'
@@ -145,10 +144,9 @@ describe('resuming a project opens Talk with its cards and mock-ups', () => {
   })
 
   it('draws the two open cards and the mock-up before the stream opens', async () => {
-    window.sessionStorage.setItem(RESUME_KEY, PROJECT)
     serveProject([card('work', 'vc_work', 1, 'Settings lane'), card('review', 'vc_review', 2, 'Settings review')])
     const answer = holdStart(PROJECT)
-    render(<VoiceSessionHolder><TalkPane /></VoiceSessionHolder>)
+    render(<VoiceSessionHolder project={PROJECT}><TalkPane /></VoiceSessionHolder>)
     await clickStart()
 
     expect(FakeEventSource.all).toHaveLength(0)
@@ -165,10 +163,9 @@ describe('resuming a project opens Talk with its cards and mock-ups', () => {
   })
 
   it("updates a drawn card in place from the stream's later events, and never draws it twice", async () => {
-    window.sessionStorage.setItem(RESUME_KEY, PROJECT)
     serveProject([card('work', 'vc_work', 1, 'Settings lane'), card('review', 'vc_review', 2, 'Settings review')])
     const answer = holdStart(PROJECT)
-    render(<VoiceSessionHolder><TalkPane /></VoiceSessionHolder>)
+    render(<VoiceSessionHolder project={PROJECT}><TalkPane /></VoiceSessionHolder>)
     await clickStart()
     await answer()
     const es = FakeEventSource.all[0]
@@ -196,14 +193,13 @@ describe('resuming a project opens Talk with its cards and mock-ups', () => {
   })
 
   it('keeps a card the project closed out', async () => {
-    window.sessionStorage.setItem(RESUME_KEY, PROJECT)
     serveProject([
       card('work', 'vc_work', 1, 'Settings lane'),
       card('plan', 'vc_done', 3, 'Finished plan', 'done'),
       card('stop', 'vc_dismissed', 1, 'Dismissed stop', 'dismissed'),
     ])
     const answer = holdStart(PROJECT)
-    render(<VoiceSessionHolder><TalkPane /></VoiceSessionHolder>)
+    render(<VoiceSessionHolder project={PROJECT}><TalkPane /></VoiceSessionHolder>)
     await clickStart()
     expect(drawn()).toEqual(['work:vc_work'])
     await answer()
