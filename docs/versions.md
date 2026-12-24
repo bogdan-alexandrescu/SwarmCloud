@@ -89,13 +89,13 @@ release of either, and the same findings.
 
 | Tool | In the image | Default build | Why this version |
 |---|---|---|---|
-| `gh` | **2.105.0** | yes | newest; go1.27.4 fixes CVE-2026-97054 (2.103.3 was go1.27.3; 2026-11-20); go1.27.3 and x/net 0.60.0 had fixed CVE-2026-78667 and -78669 (2026-10-31) |
-| `gcloud` | **595.0.0** | yes | newest (2026-12-10); its bundled Python 3.14 is removed (7 fixable HIGHs in its site-packages) and gcloud runs on the image's 3.11 (595.0.0's launcher accepts 3.10 to 3.14); its `gcloud-crc32c` is go1.27.4 and its `gke-gcloud-auth-plugin` (also 595.0.0) go1.27.4 with x/net v0.62.0, which fix CVE-2026-111943, -97054 and -78661 in them (591.0.0's `gcloud-crc32c` was go1.27.2; the 592.0.0 plugin was go1.27.3 with x/net v0.61.0); workspace-apply's base is `google-cloud-cli:595.0.0-stable` (see below the table) |
+| `gh` | **2.108.0** | yes | newest; go1.27.5 and x/net 0.64.0 fix CVE-2026-97044, -97048, -97049, -97050 and -97053 (2.105.0 was go1.27.4, x/net 0.62.0; 2026-12-24); go1.27.4 fixed CVE-2026-97054 (2.103.3 was go1.27.3; 2026-11-20); go1.27.3 and x/net 0.60.0 had fixed CVE-2026-78667 and -78669 (2026-10-31) |
+| `gcloud` | **596.0.2** | yes | newest (2026-12-24); its `gcloud-crc32c` and `gke-gcloud-auth-plugin` are go1.27.5, which fixes CVE-2026-97044 (stdlib), -97048, -97049, -97050 and -97053 in them (595.0.0's were go1.27.4); the plugin's x/net v0.63.0 still carries CVE-2026-97044 (fixed in 0.64.0), unfixed upstream and not accepted; 596.0.2's launcher accepts Python 3.11 to 3.14; before that 595.0.0 (2026-12-10): its bundled Python 3.14 is removed (7 fixable HIGHs in its site-packages) and gcloud runs on the image's 3.11 (595.0.0's launcher accepts 3.10 to 3.14); its `gcloud-crc32c` is go1.27.4 and its `gke-gcloud-auth-plugin` (also 595.0.0) go1.27.4 with x/net v0.62.0, which fix CVE-2026-111943, -97054 and -78661 in them (591.0.0's `gcloud-crc32c` was go1.27.2; the 592.0.0 plugin was go1.27.3 with x/net v0.61.0); workspace-apply's base is `google-cloud-cli:595.0.0-stable` (see below the table) |
 | `kubectl` | **1.37.4** | yes | newest release; 1.37 is the only line that links x/net 0.57.0, which fixes CVE-2026-39821 (1.36.6, 1.35.10 and 1.34.13 link 0.56.0; refused from 2026-11-24); 1.37.4 is go1.26.11 with x/net v0.62.0 and x/text v0.43.0, which fix CVE-2026-78669, -78661 and -56851 (1.37.3 linked x/net v0.57.0 and x/text v0.40.0; 2026-12-10); go1.26.11 fixes CVE-2026-97054 (since 1.37.3), as go1.26.10 fixed CVE-2026-56857, -78667 and -111943; needs a **1.36 or newer** control plane (one minor of skew); operators pin 1.36.3 |
 | `terraform` | **1.17.3** | yes | newest; go1.26.11 fixes CVE-2026-97054 (1.17.1 and 1.17.2 are go1.26.10; 2026-12-06); x/net 0.62.0 and go-jose 4.1.6 (since 1.17.1) fix CVE-2026-78667, -78669 and -116587 (1.16.7 still has go-jose 4.1.4); operators and CI pin 1.16.2, whose Go 1.26.4 stdlib has 9 fixable HIGHs |
 | `checkov` | **3.3.17** | yes | matches CI; isolated `uv tool` env, resolution pinned to 2026-10-01 |
 | `shellcheck` | **0.11.0** | yes | matches the operator pin |
-| `docker` | **29.10.0** | yes | CLI only, from Docker's bookworm `.deb`; no daemon, no socket; go1.27.4 fixes CVE-2026-97054 (29.9.2 and 29.9.3 are go1.26.10; 2026-11-20), as go1.26.10 fixed CVE-2026-78667 and -78669 |
+| `docker` | **29.10.2** | yes | CLI only, from Docker's bookworm `.deb`; no daemon, no socket; go1.27.5 fixes CVE-2026-97044, -97048, -97049, -97050 and -97053 (29.10.0 was go1.27.4; 2026-12-24); go1.27.4 fixed CVE-2026-97054 (29.9.2 and 29.9.3 are go1.26.10; 2026-11-20), as go1.26.10 fixed CVE-2026-78667 and -78669 |
 | `trivy` | **0.77.0** | yes | newest; go1.27.4 fixes CVE-2026-97054 (0.76.2 is go1.27.3; 2026-12-06); x/net 0.62.0; 0.76.2's go-jose 4.1.6 fixed CVE-2026-116587 (0.76.1 had 4.1.5); go1.27.3 and x/net 0.62.0 (0.76.1's go1.27.3 and x/net 0.60.0 fixed CVE-2026-78667 and -78669; 0.74.0 had grpc 1.82.1) |
 | `coderabbit` | **0.9.1** | yes | the release the vendor's installer binds Linux to; checksum from its signed `SHA256SUMS`; 91.1 MiB on disk; nothing in it trivy can analyse (2026-10-26). Fetched from `cli.coderabbit.ai`, not the tool mirror; its key is a workspace secret ([worker-images.md](worker-images.md#coderabbit)) |
 | `pgvector` | **0.8.7** | yes | a floor, not a pin: PGDG's `postgresql-16-pgvector` beside the test services' PostgreSQL 16, which floats with `APT_REFRESH` as the server does; the build refuses anything older than `PGVECTOR_MIN_VERSION` (0.8.7-1.pgdg12+2 was bookworm-pgdg's on 2026-11-12) and a package without `vector.control`. A branch's migrations `CREATE EXTENSION vector` against the worker's server (archived issue 2442, the owner, 2026-11-12); trivy does not track PGDG's packages ([test-services.md](test-services.md#the-catalogue-postgresql-16-one-entry)) |
@@ -205,6 +205,30 @@ and the CLI, the plugin and workspace-apply's base move to 595.0.0. The four
 entries are deleted. So is CVE-2026-56851 (x/text, fixed in 0.41.0, accepted
 for `kubectl` only until 2026-12-17), because 1.37.4 carries x/text v0.43.0.
 No acceptance was extended.
+
+**Go CVE-2026-97044, -97048, -97049, -97050 and -97053, measured on
+2026-12-24.** Published after the scan of 2026-12-09, they made the image scan
+refuse four of six images: CVE-2026-97044 is fixed in Go 1.26.12 / 1.27.5 and
+in golang.org/x/net 0.64.0, -97048, -97049 and -97053 in Go 1.26.12 / 1.27.5,
+-97050 in Go 1.27.5. Each vendor's newest release was downloaded,
+checksum-matched against its own index and read with `go version -m` (go1.27.5
+from go.dev, checksum matched), never executed; trivy 0.77.0 (DB of 2026-12-24
+07:22Z, `--scanners vuln --severity HIGH,CRITICAL --ignore-unfixed`) ran over
+the same files. Pinned: `gh` 2.108.0 (go1.27.5, x/net v0.64.0: clean),
+`docker` 29.10.2 (go1.27.5: clean), google-cloud-cli 596.0.2 (`gcloud-crc32c`
+go1.27.5: clean) and workspace-apply's base `google-cloud-cli:596.0.2-stable`
+(digest `sha256:b4da8a04...`), and `gke-gcloud-auth-plugin` 596.0.2 (go1.27.5,
+which fixes the five in its standard library; its x/net v0.63.0 still carries
+CVE-2026-97044). Not fixed by any release: `kubectl` (1.37.4, the newest
+1.37, is go1.26.11 with x/net v0.62.0; 1.38.0, stable.txt, is go1.27.5 with
+x/net v0.63.0 and would still be refused on x/net CVE-2026-97044),
+`terraform` (1.17.3, still the newest, go1.26.11 with x/net v0.62.0) and
+`trivy` (0.77.0, still the newest, go1.27.4 with x/net v0.62.0); their pins
+are unchanged. npm 11.19.1's bundled `http-cache-semantics` 4.2.0
+(CVE-2026-93750, fixed in 4.3.0) is replaced with exactly 4.3.0 in
+agent-runtime-base, as tar, undici, brace-expansion and ip-address are. Under
+the owner's rule of 2026-11-25 nothing was accepted or widened in
+`.trivyignore.yaml`: what no vendor has fixed is the owner's to decide.
 
 ---
 

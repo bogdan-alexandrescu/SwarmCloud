@@ -34,11 +34,14 @@ INDEXER = REPO / "images" / "agent-runtime-indexer" / "Dockerfile"
 #: Releases measured on 2026-10-31 to carry a HIGH a newer vendor release fixes.
 REFUSED = {
     # go1.27.1, x/net v0.58.0 (CVE-2026-78667, -78669); 2.103.3 is go1.27.3, x/net v0.60.0,
-    # but CVE-2026-97054 (net/http MaxBytesReader); 2.105.0 is go1.27.4 (measured 2026-11-20).
-    "GH_VERSION": {"2.102.0", "2.103.3"},
+    # but CVE-2026-97054 (net/http MaxBytesReader); 2.105.0 is go1.27.4 (measured 2026-11-20),
+    # x/net v0.62.0, CVE-2026-97044, -97048, -97049, -97050, -97053; 2.108.0 is go1.27.5,
+    # x/net v0.64.0 (measured 2026-12-24).
+    "GH_VERSION": {"2.102.0", "2.103.3", "2.105.0"},
     # go1.26.8 (CVE-2026-78667, -78669 in the stdlib); 29.9.2 is go1.26.10, but
-    # CVE-2026-97054; 29.10.0 is go1.27.4 (measured 2026-11-20).
-    "DOCKER_CLI_VERSION": {"29.8.2", "29.9.2"},
+    # CVE-2026-97054; 29.10.0 is go1.27.4 (measured 2026-11-20), CVE-2026-97044, -97048,
+    # -97049, -97050, -97053; 29.10.2 is go1.27.5 (measured 2026-12-24).
+    "DOCKER_CLI_VERSION": {"29.8.2", "29.9.2", "29.10.0"},
     # 1.16.4: go1.26.8, x/net v0.58.0; 1.16.7: go-jose 4.1.4 (CVE-2026-116587);
     # 1.17.1 and 1.17.2: go1.26.10, CVE-2026-97054 (HIGH when accepted 2026-11-20);
     # 1.17.3 is go1.26.11, x/net v0.62.0 (measured 2026-12-06).
@@ -48,12 +51,15 @@ REFUSED = {
     # 0.76.2 is go1.27.3 (CVE-2026-97054); 0.77.0 is go1.27.4, x/net v0.62.0 (measured 2026-12-06).
     "TRIVY_VERSION": {"0.74.0", "0.75.0", "0.76.1", "0.76.2"},
     # gcloud-crc32c on go1.26.6 in 587.0.0; on go1.27.2 in 591.0.0 (CVE-2026-111943,
-    # -97054); 595.0.0 is go1.27.4 (measured 2026-12-10).
-    "GCLOUD_VERSION": {"587.0.0", "591.0.0"},
+    # -97054); 595.0.0 is go1.27.4 (measured 2026-12-10), CVE-2026-97044, -97048, -97049,
+    # -97050, -97053; 596.0.2 is go1.27.5 (measured 2026-12-24).
+    "GCLOUD_VERSION": {"587.0.0", "591.0.0", "595.0.0"},
     # gke-gcloud-auth-plugin 591.0.0: go1.27.1, x/net v0.59.0 (CVE-2026-78667,
     # -78669, -97031); 592.0.0 is go1.27.3, x/net v0.61.0 (measured 2026-11-06),
-    # CVE-2026-78661 and -97054; 595.0.0 is go1.27.4, x/net v0.62.0 (measured 2026-12-10).
-    "GKE_PLUGIN_VERSION": {"591.0.0", "592.0.0"},
+    # CVE-2026-78661 and -97054; 595.0.0 is go1.27.4, x/net v0.62.0 (measured 2026-12-10),
+    # Go CVE-2026-97044, -97048, -97049, -97050, -97053; 596.0.2 is go1.27.5 with x/net
+    # v0.63.0 (measured 2026-12-24), which still carries x/net CVE-2026-97044 (fixed in 0.64.0).
+    "GKE_PLUGIN_VERSION": {"591.0.0", "592.0.0", "595.0.0"},
     # kubectl 1.36.6 (and 1.35.10, 1.34.13): x/net v0.56.0, CVE-2026-39821 (x/net/idna,
     # fixed in 0.57.0), refused from 2026-11-24 01:45Z; 1.37.2 is go1.26.10 with
     # x/net v0.57.0 (measured 2026-11-24), CVE-2026-97054; 1.37.3 is go1.26.11 (2026-12-06)
