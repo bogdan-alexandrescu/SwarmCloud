@@ -346,7 +346,10 @@ ARG INSTALL_AGENT_CLIS=1
 # Claude Code 2.1.330 (2026-11-23): 2.1.283 refused the fable class's claude-fable-5-2
 # as unrecognized_model (2.1.290 or newer required), so the dev canary failed in 7 s
 # (task_6f6de9e8cbe948079cc5).
-ARG CLAUDE_CODE_VERSION=2.1.330
+# Claude Code 2.1.358 (2026-12-24): the newest Opus, claude-opus-5-6, first appears in
+# 2.1.354; 2.1.330 predates it and would refuse it as unrecognized_model, so the CLI
+# is raised on its own, before any model class moves to it.
+ARG CLAUDE_CODE_VERSION=2.1.358
 ARG CODEX_VERSION=0.154.0
 # 1 (the default, and every runner profile but the browser's): codex is
 # installed beside Claude Code. 0: the same image without it -- the build
