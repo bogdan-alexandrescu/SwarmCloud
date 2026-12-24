@@ -626,6 +626,14 @@ context, so a long session costs roughly the square of its length, and
   ceiling record and to `swap_path` on the account channel. The worker copies
   `swap_path` to the run the swap started (`result_summary.runs[].swap_path`,
   next to `after_swap` and `reread`), so the scorecard can count each path.
+* **The CLI is told the account switch is intended.** Every claude-code
+  start carries `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (`claude_code.ACCOUNT_SWITCH_ENV`),
+  because from 2.1.341 `claude -p` stops before a `--resume` under another
+  account or key, and the swap and every other resume here may run on a pool
+  account other than the session's first -- the platform's own rotation within
+  the accounts the tenant may use; it is the variable and not
+  `--allow-account-switch` because an older CLI ignores an unknown variable but
+  refuses an unknown flag.
 * **The record.** `result_summary.runner.output.context_ceiling` holds the
   limits, the fresh sessions started, and one entry per stop: where it
   happened (`turn_boundary` or `resume`), why (`context_tokens` or
