@@ -420,7 +420,7 @@ terraform providers -chdir=terraform/infra
 for kubectl, where an old client is worse than a missing one because it fails
 silently.
 
-## node-tar bundled in npm (accepted 2026-12-06, extended to 2026-12-20)
+## node-tar bundled in npm (accepted 2026-12-06, extended to 2026-12-27)
 
 npm bundles its own `tar` (`node_modules/npm/node_modules/tar`, 7.5.22 in npm
 11.19.1 on Node 24.22.3), which the image scan refuses in every runtime image
@@ -429,13 +429,13 @@ package tar (CVE-2026-140229 to CVE-2026-140252 except 140232, 140233 and
 140243); 20 are HIGH and 140237 is MEDIUM. 18 are fixed only in tar 8.0.0,
 CVE-2026-140240 in 8.0.2 and CVE-2026-140242 in 7.5.24, the last 7.x release.
 No fix can be pinned: tar 8 is a rewrite, npm 11.19.1 fails `npm pack` and
-`npm install` of a local tarball with it, and npm 11.19.1 and the newest npm,
-12.2.3, still depend on tar ^7.5.22 (corrected 2026-12-18: not every npm
-release was measured). `TAR_MIN_VERSION` is only a floor and replaces nothing, so it
-stays 7.5.22. The owner accepted the 20 HIGH ids on 2026-12-06 for one week
-(`.trivyignore.yaml`, scoped to npm's own `package.json` path, expiring
-2026-12-13, re-measured on 2026-12-11) with a forced security review; they
-are removed when an npm release bundles tar 8.0.2 or newer.
+`npm install` of a local tarball with it, and npm 11.19.1 and the newest
+npm, 12.2.3, still depend on tar ^7.5.22 (corrected 2026-12-18: not every npm
+release was measured). `TAR_MIN_VERSION` is only a floor and replaces nothing,
+so it stays 7.5.22. The owner accepted the 20 HIGH ids on 2026-12-06 for one
+week (`.trivyignore.yaml`, scoped to npm's own `package.json` path, expiring
+2026-12-13, a re-measure planned for 2026-12-11) with a forced security
+review; they are removed when an npm release bundles tar 8.0.2 or newer.
 
 Measured 2026-12-08: two further HIGH advisories for the same bundled copy,
 CVE-2026-140118 and CVE-2026-140119 (both tar < 8.0.0, fixed only in 8.0.0,
@@ -444,7 +444,8 @@ the newest npm 11, 11.21.3, both depend on tar ^7.5.22 and bundle tar 7.5.22;
 tar 7.5.24 fixes neither. Their entries in `.trivyignore.yaml` carry the same
 path scope and the same 2026-12-13 expiry, and the owner accepted
 both advisories on 2026-12-09, until 2026-12-13 with the others and never
-later; npm's releases are re-measured on 2026-12-11.
+later. A re-measure was planned for 2026-12-11; none of that day is recorded.
+They were re-measured on 2026-12-18 and on 2026-12-24, below.
 
 Re-measured 2026-12-18, at expiry, under the owner's standing rule of
 2026-11-25. `npm view npm version` is still 12.2.3 (published 2026-11-18;
@@ -456,6 +457,21 @@ measured bundles tar 8, so nothing can be pinned: all 22 entries (the 20 of
 2026-12-06, and CVE-2026-140118 and CVE-2026-140119, which the owner accepted
 on 2026-12-09) are extended one week from their 2026-12-13 expiry, to
 2026-12-20.
+
+Re-measured 2026-12-24, at expiry, under the owner's standing rule of
+2026-11-25. `npm view npm version` is still 12.2.3 (`npm view npm time`:
+published 2026-11-18, nothing newer; `next-11` is 11.21.3).
+`npm view npm@'>=11.19.1' dependencies.tar` gives ^7.5.22 or ^7.5.19 for all
+14 releases from 11.19.1 to 12.2.3. `npm pack` of npm 12.2.3, 11.21.3 and
+11.19.1 (the image's) each bundles tar 7.5.22. The newest Node 24 is 24.24.0
+(`nodejs.org/dist/index.json`: npm 11.21.3), and the newest
+`node:24-bookworm-slim` (linux/amd64, `NODE_VERSION=24.24.0`) carries npm
+11.21.3 with tar 7.5.22. The newest tar is 8.2.0 and the newest 7.x is still
+7.5.24. No npm release measured, nor the npm in the newest Node 24 image,
+bundles tar 8, so nothing can be pinned and the Node pin does not move: all 22
+entries (CVE-2026-140118 and CVE-2026-140119, accepted by the owner on
+2026-12-09, among them) are extended one week from their 2026-12-20 expiry, to
+2026-12-27.
 
 ## Packages transitive under the agent CLIs (deleted 2026-12-18)
 
