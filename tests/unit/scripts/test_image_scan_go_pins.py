@@ -70,8 +70,14 @@ REFUSED = {
 
 #: The Go that links the indexer's gopls and terraform-ls, and ships as its
 #: toolchain: CVE-2026-78667, -78669 and -97031 are fixed in 1.27.2,
-#: CVE-2026-111943 in 1.27.3 and CVE-2026-97054 in 1.27.4.
-MIN_GO = (1, 27, 4)
+#: CVE-2026-111943 in 1.27.3, CVE-2026-97054 in 1.27.4, and CVE-2026-97044,
+#: -97048, -97049, -97050 and -97053 in 1.27.5 (1.27.4's ten toolchain binaries
+#: carried all five, measured 2026-12-24).
+MIN_GO = (1, 27, 5)
+
+#: The x/net the indexer's terraform-ls is raised to: v0.62.0 carries
+#: CVE-2026-97044, fixed in 0.64.0 (measured 2026-12-24).
+MIN_INDEXER_X_NET = (0, 64, 0)
 
 #: pyasn1 0.6.4 carries the findings 0.6.5 fixes on the swarm-api image.
 MIN_PYASN1 = (0, 6, 5)
@@ -119,6 +125,13 @@ def test_the_installers_kubectl_is_the_images_kubectl() -> None:
 def test_the_indexers_go_carries_the_fixed_standard_library() -> None:
     go = _args(INDEXER)["GO_VERSION"]
     assert _version(go) >= MIN_GO, f"GO_VERSION={go} is below {'.'.join(map(str, MIN_GO))}"
+
+
+def test_the_indexers_terraform_ls_links_the_fixed_x_net() -> None:
+    net = _args(INDEXER)["X_NET_VERSION"]
+    assert _version(net) >= MIN_INDEXER_X_NET, (
+        f"X_NET_VERSION={net} is below {'.'.join(map(str, MIN_INDEXER_X_NET))}"
+    )
 
 
 def test_every_lock_that_carries_pyasn1_locks_the_fixed_release() -> None:

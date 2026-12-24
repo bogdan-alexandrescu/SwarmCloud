@@ -219,7 +219,20 @@ the same files. Pinned: `gh` 2.108.0 (go1.27.5, x/net v0.64.0: clean),
 go1.27.5: clean) and workspace-apply's base `google-cloud-cli:596.0.2-stable`
 (digest `sha256:b4da8a04...`), and `gke-gcloud-auth-plugin` 596.0.2 (go1.27.5,
 which fixes the five in its standard library; its x/net v0.63.0 still carries
-CVE-2026-97044). Not fixed by any release: `kubectl` (1.37.4, the newest
+CVE-2026-97044). The indexer's Go toolchain moved from 1.27.4 to 1.27.5
+(sha256 from go.dev's `?mode=json` list, recomputed over the download): the
+1.27.4 tree's ten binaries (`bin/go`, `bin/gofmt` and the eight in
+`pkg/tool/linux_amd64`) and the gopls and terraform-ls it linked each carried
+all five, and 1.27.5 fixes them, in gopls and terraform-ls too, since both are
+compiled from source with it. terraform-ls's x/net moved from 0.62.0 to 0.65.0,
+the newest on proxy.golang.org, which fixes x/net CVE-2026-97044. Its go.mod
+forces x/crypto 0.58.0 -> 0.61.0 and x/text 0.43.0 -> 0.45.0, and x/text
+0.45.0 forces terraform-ls's x/mod 0.42.0 -> 0.43.0 (and x/tools 0.52.0 ->
+0.53.0); `go get` refuses the old pins. gopls links no x/net, so its x/mod
+0.41.0 and x/text 0.42.0 stay, as do gopls v0.24.0-pre.1 and terraform-ls
+0.39.1. Built with the Dockerfile's commands and read with `go version -m`,
+the twelve binaries (the ten, gopls and terraform-ls) are go1.27.5 and
+scan clean. Not fixed by any release: `kubectl` (1.37.4, the newest
 1.37, is go1.26.11 with x/net v0.62.0; 1.38.0, stable.txt, is go1.27.5 with
 x/net v0.63.0 and would still be refused on x/net CVE-2026-97044),
 `terraform` (1.17.3, still the newest, go1.26.11 with x/net v0.62.0) and
