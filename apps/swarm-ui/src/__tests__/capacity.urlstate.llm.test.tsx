@@ -24,6 +24,7 @@ import { act, configure, fireEvent, render, screen, waitFor, within } from '@tes
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { ROUTE_PARAMS } from '../routeParams'
+import { withWorkspace } from '../workspaceAddress'
 import { serve, visible } from './repofixture'
 
 const { ErrorBoundary } = await import('../ErrorBoundary')
@@ -91,6 +92,15 @@ function notices(): string[] {
 
 const bar = () => window.location.pathname + window.location.search
 
+// THE ADDRESS ONCE IT HAS SETTLED. App names the workspace in hand on a scoped
+// page (`&workspace=eng`, issue 521) once /v1/tenants/me answers, some tens of
+// milliseconds after the route's own rewrite. Expecting the bar without it
+// passed only while `waitFor` happened to sample inside that window, and on a
+// loaded runner it sampled after and timed out at ten seconds. So each case
+// waits for the whole settled bar: the route's keys exactly, then the
+// workspace, as the last pair.
+const settled = (landed: string) => withWorkspace(landed, me().tenant.tenant_id)
+
 describe('LLM providers carries account and no view', () => {
   it('the registry\'s entry has account alone', () => {
     expect(Object.keys(ROUTE_PARAMS['capacity/llm-providers'].params)).toEqual(['account'])
@@ -104,7 +114,7 @@ describe('LLM providers carries account and no view', () => {
   it.each(CASES)('%s says Ignored view=timeline and keeps only ?account=', async (path, landed) => {
     await mountApp(path)
     await waitFor(() => expect(notices()).toEqual(['Ignored view=timeline']))
-    await waitFor(() => expect(bar()).toBe(landed))
+    await waitFor(() => expect(bar()).toBe(settled(landed)))
   })
 })
 
@@ -118,14 +128,14 @@ describe('a sub-page segment that is not one', () => {
   it.each(CASES)('%s opens Plans with one Page notice', async (path, landed) => {
     await mountApp(path)
     await waitFor(() => expect(notices()).toEqual(['Page in this link not found.']))
-    await waitFor(() => expect(bar()).toBe(landed))
+    await waitFor(() => expect(bar()).toBe(settled(landed)))
     await screen.findByRole('heading', { level: 1, name: 'LLM Providers' })
   })
 
   it('with an ignored key too, keeps one notice: the not-found one', async () => {
     await mountApp('/capacity/llm-providers/nonsense?bogus=1')
     await waitFor(() => expect(notices()).toEqual(['Page in this link not found.']))
-    await waitFor(() => expect(bar()).toBe('/capacity/llm-providers/plans'))
+    await waitFor(() => expect(bar()).toBe(settled('/capacity/llm-providers/plans')))
   })
 
   const PLAIN = ['/capacity/llm-providers', '/capacity/llm-providers/plans', '/capacity/llm-providers/api-keys', '/capacity/accounts', '/#capacity/accounts']
