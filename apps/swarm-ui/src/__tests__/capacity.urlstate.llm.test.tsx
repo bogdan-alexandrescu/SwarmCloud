@@ -67,12 +67,20 @@ async function freshGraph(): Promise<void> {
   vi.resetModules()
 }
 
-async function mountApp(path: string) {
+async function mountApp(path: string, holdMe?: Promise<void>) {
   serve((_m, url) => {
     if (url.includes('/v1/tenants/mine')) return { status: 200, body: [] }
     if (url.includes('/v1/tenants/me')) return { status: 200, body: me() }
     return null
   })
+  if (holdMe !== undefined) {
+    // The same stub, with /v1/tenants/me answered only once `holdMe` resolves.
+    const stub = globalThis.fetch
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/v1/tenants/me')) await holdMe
+      return stub(input, init)
+    }) as unknown as typeof fetch
+  }
   vi.stubEnv('VITE_LIVE', '1')
   await freshGraph()
   window.history.replaceState(null, '', path)
@@ -100,6 +108,26 @@ const bar = () => window.location.pathname + window.location.search
 // waits for the whole settled bar: the route's keys exactly, then the
 // workspace, as the last pair.
 const settled = (landed: string) => withWorkspace(landed, me().tenant.tenant_id)
+
+describe('the settled bar is reached in two steps', () => {
+  // The cause, shown rather than argued: with /v1/tenants/me held back, the
+  // route's rewrite lands the bar WITHOUT the workspace; releasing the answer
+  // adds `workspace=eng`. A bare `expect(bar()).toBe(landed)` can therefore
+  // only pass while it samples between the two, a window as wide as the
+  // tenants/me round trip.
+  it('rewrites first, names the workspace when /v1/tenants/me answers', async () => {
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const landed = '/capacity/llm-providers/plans?account=a'
+    await mountApp('/capacity/llm-providers/plans?account=a&view=timeline', held)
+    await waitFor(() => expect(bar()).toBe(landed))
+    expect(bar()).not.toBe(settled(landed))
+    release()
+    await waitFor(() => expect(bar()).toBe(settled(landed)))
+  })
+})
 
 describe('LLM providers carries account and no view', () => {
   it('the registry\'s entry has account alone', () => {
