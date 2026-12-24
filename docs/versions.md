@@ -428,11 +428,13 @@ built from `agent-runtime-base`. Measured 2026-12-06: 21 advisories for npm
 package tar (CVE-2026-140229 to CVE-2026-140252 except 140232, 140233 and
 140243); 20 are HIGH and 140237 is MEDIUM. 18 are fixed only in tar 8.0.0,
 CVE-2026-140240 in 8.0.2 and CVE-2026-140242 in 7.5.24, the last 7.x release.
-No fix can be pinned: tar 8 is a rewrite, npm 11.19.1 fails `npm pack` and
-`npm install` of a local tarball with it, and npm 11.19.1 and the newest
-npm, 12.2.3, still depend on tar ^7.5.22 (corrected 2026-12-18: not every npm
-release was measured). `TAR_MIN_VERSION` is only a floor and replaces nothing,
-so it stays 7.5.22. The owner accepted the 20 HIGH ids on 2026-12-06 for one
+For the 20 fixed in tar 8 no fix can be pinned: tar 8 is a rewrite, npm 11.19.1
+fails `npm pack` and `npm install` of a local tarball with it, and npm 11.19.1
+and the newest npm, 12.2.3, still depend on tar ^7.5.22 (corrected 2026-12-18:
+not every npm release was measured). CVE-2026-140242 can be pinned (corrected
+2026-12-24): tar 7.5.24 fits npm's ^7.5.22 with the same dependencies, and the
+image replaces npm's bundled tar with it (`TAR_VERSION`, checksummed); its
+entry was deleted on 2026-12-24. The owner accepted the 20 HIGH ids on 2026-12-06 for one
 week (`.trivyignore.yaml`, scoped to npm's own `package.json` path, expiring
 2026-12-13, a re-measure planned for 2026-12-11) with a forced security
 review; they are removed when an npm release bundles tar 8.0.2 or newer.
@@ -468,10 +470,13 @@ published 2026-11-18, nothing newer; `next-11` is 11.21.3).
 `node:24-bookworm-slim` (linux/amd64, `NODE_VERSION=24.24.0`) carries npm
 11.21.3 with tar 7.5.22. The newest tar is 8.2.0 and the newest 7.x is still
 7.5.24. No npm release measured, nor the npm in the newest Node 24 image,
-bundles tar 8, so nothing can be pinned and the Node pin does not move: all 22
-entries (CVE-2026-140118 and CVE-2026-140119, accepted by the owner on
-2026-12-09, among them) are extended one week from their 2026-12-20 expiry, to
-2026-12-27.
+bundles tar 8, so for the 21 advisories fixed only in tar 8 nothing can be
+pinned and the Node pin does not move: their entries (CVE-2026-140118 and
+CVE-2026-140119, accepted by the owner on 2026-12-09, among them) are extended
+one week from their 2026-12-20 expiry, to 2026-12-27. CVE-2026-140242 is
+instead pinned (tar 7.5.24, above) and its entry deleted. The claim about
+npm 11.21.3 in the newest `node:24-bookworm-slim` rests on nodejs.org's index
+and Docker Hub's push date; the image itself was not pulled.
 
 ## Packages transitive under the agent CLIs (deleted 2026-12-18)
 

@@ -570,7 +570,9 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # ships and API-compatible, and stay. tar is NOT replaced any more: npm 11.19.1
 # already bundles 7.5.22, the version this step used to install, so the build
 # now only asserts the bundled copy is not below 7.5.22 (TAR_MIN_VERSION) --
-# a later npm that ships a newer tar is kept, never downgraded. The history
+# a later npm that ships a newer tar is kept, never downgraded.
+# SUPERSEDED 2026-12-24: tar is replaced again, by exactly 7.5.24 (TAR_VERSION
+# below), for CVE-2026-140242. The history
 # below is what was checked for npm 11.19.0 (Node 24.21.0) and is kept for the
 # reasoning behind each replacement.
 #
@@ -664,8 +666,8 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 #     in mapHas/filesFilter, an uncatchable stack-overflow DoS from a crafted
 #     long-path tar with member selection (GHSA-r292-9mhp-454m, fixed
 #     >7.5.20). Was bumped to 7.5.22 here; npm 11.19.1 (Node 24.22.3) bundles
-#     7.5.22 itself, so the replacement is gone and TAR_MIN_VERSION keeps the
-#     floor.
+#     7.5.22 itself, so the replacement was dropped until 2026-12-24, when 7.5.24
+#     (CVE-2026-140242) brought it back.
 #   - ip-address 10.2.0 (node_modules/npm/node_modules/ip-address): the worst
 #     of eight advisories on this bundled version is HIGH
 #     (GHSA-mwp4-54f8-5fhr, leading-zero octet decoding lets Address4 admit
@@ -691,9 +693,14 @@ ARG BRACE_EXPANSION_SHA512=628bd0debce168b308ac38cd0cc90d4b4d6d79af77aa11211b9c7
 # dependencies (registry package.json), same index.js exports.
 ARG UNDICI_VERSION=6.29.1
 ARG UNDICI_SHA512=12f46552dfd0a8012f5dd41e44c6147f0390b1fce90f3b7292b1b6a3018413fac1381a18bfdb85dfd673b0d0e1e254c51e14ebd973998ca91882e783d7666618
-# The lowest tar npm's bundled copy may be (GHSA-r292-9mhp-454m is fixed
-# >7.5.20); npm 11.19.1 ships exactly this, so nothing is replaced.
-ARG TAR_MIN_VERSION=7.5.22
+# tar 7.5.24 (2026-12-24): fixes CVE-2026-140242 (GHSA-ph3c-p786-j4rp, fixed in
+# 7.5.24), which npm 11.19.1's bundled 7.5.22 carries. Still major 7 for npm's
+# "^7.5.22", same five dependencies at the same ranges (registry package.json),
+# same c/x/create/extract exports; the other tar advisories need tar 8 and stay
+# accepted in .trivyignore.yaml. TAR_VERSION is exact: a later npm that bundles
+# a newer tar fails this build, to be re-pinned deliberately.
+ARG TAR_VERSION=7.5.24
+ARG TAR_SHA512=b68fcec6e0a4e4379538d7238ce0d3eda7a846ae4d20f3e57cf734b4d30bfb02e59dfeaee41709cfded4ba4bf7a53de3ce8ae416151ebf296402206bf99995db
 ARG IP_ADDRESS_VERSION=10.7.2
 ARG IP_ADDRESS_SHA512=ec7ff68054888adc5cd211b79ce2358254bc40ba3f10704514b93cbc45235d8ff1bb401d2fc8d9f54d48cced8f526d1dd83fe87d070089f6f483a38192df14ef
 RUN BE_DIR=/usr/local/lib/node_modules/npm/node_modules/brace-expansion \
@@ -703,21 +710,26 @@ RUN BE_DIR=/usr/local/lib/node_modules/npm/node_modules/brace-expansion \
  && BE_TGZ="/tmp/brace-expansion-${BRACE_EXPANSION_VERSION}.tgz" \
  && UNDICI_TGZ="/tmp/undici-${UNDICI_VERSION}.tgz" \
  && IPADDR_TGZ="/tmp/ip-address-${IP_ADDRESS_VERSION}.tgz" \
+ && TAR_TGZ="/tmp/tar-${TAR_VERSION}.tgz" \
  && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o "${BE_TGZ}" \
       "https://registry.npmjs.org/brace-expansion/-/brace-expansion-${BRACE_EXPANSION_VERSION}.tgz" \
  && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o "${UNDICI_TGZ}" \
       "https://registry.npmjs.org/undici/-/undici-${UNDICI_VERSION}.tgz" \
+ && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o "${TAR_TGZ}" \
+      "https://registry.npmjs.org/tar/-/tar-${TAR_VERSION}.tgz" \
  && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o "${IPADDR_TGZ}" \
       "https://registry.npmjs.org/ip-address/-/ip-address-${IP_ADDRESS_VERSION}.tgz" \
  && echo "${BRACE_EXPANSION_SHA512}  ${BE_TGZ}" | sha512sum -c - \
  && echo "${UNDICI_SHA512}  ${UNDICI_TGZ}" | sha512sum -c - \
+ && echo "${TAR_SHA512}  ${TAR_TGZ}" | sha512sum -c - \
  && echo "${IP_ADDRESS_SHA512}  ${IPADDR_TGZ}" | sha512sum -c - \
- && rm -rf "${BE_DIR}" "${UNDICI_DIR}" "${IPADDR_DIR}" \
- && mkdir -p "${BE_DIR}" "${UNDICI_DIR}" "${IPADDR_DIR}" \
+ && rm -rf "${BE_DIR}" "${UNDICI_DIR}" "${TAR_DIR}" "${IPADDR_DIR}" \
+ && mkdir -p "${BE_DIR}" "${UNDICI_DIR}" "${TAR_DIR}" "${IPADDR_DIR}" \
  && tar -xzf "${BE_TGZ}" -C "${BE_DIR}" --strip-components=1 \
  && tar -xzf "${UNDICI_TGZ}" -C "${UNDICI_DIR}" --strip-components=1 \
+ && tar -xzf "${TAR_TGZ}" -C "${TAR_DIR}" --strip-components=1 \
  && tar -xzf "${IPADDR_TGZ}" -C "${IPADDR_DIR}" --strip-components=1 \
- && rm -f "${BE_TGZ}" "${UNDICI_TGZ}" "${IPADDR_TGZ}" \
+ && rm -f "${BE_TGZ}" "${UNDICI_TGZ}" "${TAR_TGZ}" "${IPADDR_TGZ}" \
  && node -e "\
 const assertVersion = (dir, want) => { \
   const pkg = require(dir + '/package.json'); \
@@ -739,13 +751,7 @@ for (const [name, sym] of [['Agent', Agent], ['EnvHttpProxyAgent', EnvHttpProxyA
 const probeAgent = new Agent(); \
 probeAgent.close().catch(() => {}); \
 console.log('undici', undiciV, 'ok'); \
-const atLeast = (have, floor) => { \
-  const h = have.split('.').map(Number), f = floor.split('.').map(Number); \
-  for (let i = 0; i < 3; i++) { if (h[i] !== f[i]) { return h[i] > f[i]; } } \
-  return true; \
-}; \
-const tarV = require('${TAR_DIR}/package.json').version; \
-if (!atLeast(tarV, '${TAR_MIN_VERSION}')) { throw new Error('npm bundles tar ' + tarV + ', below ${TAR_MIN_VERSION} (GHSA-r292-9mhp-454m)'); } \
+const tarV = assertVersion('${TAR_DIR}', '${TAR_VERSION}'); \
 const tarLib = require('${TAR_DIR}'); \
 for (const name of ['c', 'x', 'create', 'extract']) { \
   if (typeof tarLib[name] !== 'function') { throw new Error('tar has no ' + name + '() export'); } \
