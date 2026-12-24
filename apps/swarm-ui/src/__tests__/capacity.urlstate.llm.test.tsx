@@ -127,6 +127,23 @@ describe('the settled bar is reached in two steps', () => {
     release()
     await waitFor(() => expect(bar()).toBe(settled(landed)))
   })
+
+  // The old form of the nonsense?account=a case, run against the same hold:
+  // once /v1/tenants/me has answered, `expect(bar()).toBe(landed)` can never
+  // pass again, so on a runner where the answer beat the first sample it
+  // timed out. A short timeout here only keeps the demonstration quick.
+  it('the bare bar of the nonsense?account=a case never matches once the answer is in', async () => {
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const landed = '/capacity/llm-providers/plans?account=a'
+    await mountApp('/capacity/llm-providers/nonsense?account=a', held)
+    await waitFor(() => expect(bar()).toBe(landed))
+    release()
+    await waitFor(() => expect(bar()).toBe(settled(landed)))
+    await expect(waitFor(() => expect(bar()).toBe(landed), { timeout: 300 })).rejects.toThrow()
+  })
 })
 
 describe('LLM providers carries account and no view', () => {
