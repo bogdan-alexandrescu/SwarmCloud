@@ -567,10 +567,9 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # node-gyp 12.4.0 (undici ^6.25.0) and socks 2.8.9 (ip-address ^10.1.1) --
 # the same consumers and ranges as npm 11.19.0. So brace-expansion 5.0.12,
 # undici 6.29.1 and ip-address 10.7.2 below are still newer than what npm
-# ships and API-compatible, and stay. tar is NOT replaced any more: npm 11.19.1
-# already bundles 7.5.22, the version this step used to install, so the build
-# now only asserts the bundled copy is not below 7.5.22 (TAR_MIN_VERSION) --
-# a later npm that ships a newer tar is kept, never downgraded. The history
+# ships and API-compatible, and stay. tar was left as npm ships it from
+# 2026-11-12 to 2026-12-24 and since 2026-12-24 is replaced by exactly 7.5.24
+# (TAR_VERSION below), for CVE-2026-140242. The history
 # below is what was checked for npm 11.19.0 (Node 24.21.0) and is kept for the
 # reasoning behind each replacement.
 #
@@ -664,8 +663,8 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 #     in mapHas/filesFilter, an uncatchable stack-overflow DoS from a crafted
 #     long-path tar with member selection (GHSA-r292-9mhp-454m, fixed
 #     >7.5.20). Was bumped to 7.5.22 here; npm 11.19.1 (Node 24.22.3) bundles
-#     7.5.22 itself, so the replacement is gone and TAR_MIN_VERSION keeps the
-#     floor.
+#     7.5.22 itself, so the replacement was dropped until 2026-12-24, when 7.5.24
+#     (CVE-2026-140242) brought it back.
 #   - ip-address 10.2.0 (node_modules/npm/node_modules/ip-address): the worst
 #     of eight advisories on this bundled version is HIGH
 #     (GHSA-mwp4-54f8-5fhr, leading-zero octet decoding lets Address4 admit
@@ -691,33 +690,69 @@ ARG BRACE_EXPANSION_SHA512=628bd0debce168b308ac38cd0cc90d4b4d6d79af77aa11211b9c7
 # dependencies (registry package.json), same index.js exports.
 ARG UNDICI_VERSION=6.29.1
 ARG UNDICI_SHA512=12f46552dfd0a8012f5dd41e44c6147f0390b1fce90f3b7292b1b6a3018413fac1381a18bfdb85dfd673b0d0e1e254c51e14ebd973998ca91882e783d7666618
-# The lowest tar npm's bundled copy may be (GHSA-r292-9mhp-454m is fixed
-# >7.5.20); npm 11.19.1 ships exactly this, so nothing is replaced.
-ARG TAR_MIN_VERSION=7.5.22
+# tar 7.5.24 (2026-12-24): fixes CVE-2026-140242 (GHSA-ph3c-p786-j4rp, fixed in
+# 7.5.24), which npm 11.19.1's bundled 7.5.22 carries. Still major 7 for npm's
+# "^7.5.22", same five dependencies at the same ranges (registry package.json),
+# same c/x/create/extract exports; the other tar advisories need tar 8 and stay
+# accepted in .trivyignore.yaml. TAR_VERSION is exact: a later npm that bundles
+# a newer tar fails this build, to be re-pinned deliberately.
+ARG TAR_VERSION=7.5.24
+ARG TAR_SHA512=b68fcec6e0a4e4379538d7238ce0d3eda7a846ae4d20f3e57cf734b4d30bfb02e59dfeaee41709cfded4ba4bf7a53de3ce8ae416151ebf296402206bf99995db
 ARG IP_ADDRESS_VERSION=10.7.2
 ARG IP_ADDRESS_SHA512=ec7ff68054888adc5cd211b79ce2358254bc40ba3f10704514b93cbc45235d8ff1bb401d2fc8d9f54d48cced8f526d1dd83fe87d070089f6f483a38192df14ef
+# http-cache-semantics 4.3.0 (2026-12-24): npm 11.19.1 bundles 4.2.0
+# (node_modules/npm/node_modules/http-cache-semantics, read from the real
+# npm-11.19.1.tgz; no nested second copy, and neither agent CLI's package
+# carries one), which trivy 0.77.0 (DB of 2026-12-24 07:22Z) refuses on
+# CVE-2026-93750 (HIGH, fixed in 4.3.0). Its sole consumer in npm's tree is
+# make-fetch-happen 15.0.6 (lib/cache/policy.js), which declares
+# "http-cache-semantics": "^4.1.1"; 4.3.0 satisfies it, has no dependencies
+# and no engines field (registry package.json), keeps index.js as main and
+# every method make-fetch-happen calls (storable, satisfiesWithoutRevalidation,
+# responseHeaders, revalidationHeaders, revalidatedPolicy; it only adds
+# status()). The sha512 is `npm view http-cache-semantics@4.3.0
+# dist.integrity`, decoded to hex and checked against the download. With it in
+# place npm 11.19.1 still ran `npm pack`, an `npm install` of the packed local
+# tarball and a registry install, and `npm ls` reported no invalid range.
+# Exact, like TAR_VERSION: a later npm that bundles a newer one fails here.
+ARG HTTP_CACHE_SEMANTICS_VERSION=4.3.0
+ARG HTTP_CACHE_SEMANTICS_SHA512=339b792e52694b5507323bf045055d147bcf21219e2c0c4d72b5ae2647868742b1b2a0876753b7357654ffcc7b703d010dc196f246a9c4c293bf096aacd90790
 RUN BE_DIR=/usr/local/lib/node_modules/npm/node_modules/brace-expansion \
  && UNDICI_DIR=/usr/local/lib/node_modules/npm/node_modules/undici \
  && TAR_DIR=/usr/local/lib/node_modules/npm/node_modules/tar \
  && IPADDR_DIR=/usr/local/lib/node_modules/npm/node_modules/ip-address \
+ && HCS_DIR=/usr/local/lib/node_modules/npm/node_modules/http-cache-semantics \
+ && node -e "\
+const v = require('${HCS_DIR}/package.json').version; \
+if (v !== '4.2.0') { throw new Error('npm bundles http-cache-semantics ' + v + ', not the 4.2.0 this step replaces: re-measure and re-pin HTTP_CACHE_SEMANTICS_VERSION'); }" \
  && BE_TGZ="/tmp/brace-expansion-${BRACE_EXPANSION_VERSION}.tgz" \
  && UNDICI_TGZ="/tmp/undici-${UNDICI_VERSION}.tgz" \
  && IPADDR_TGZ="/tmp/ip-address-${IP_ADDRESS_VERSION}.tgz" \
+ && TAR_TGZ="/tmp/tar-${TAR_VERSION}.tgz" \
+ && HCS_TGZ="/tmp/http-cache-semantics-${HTTP_CACHE_SEMANTICS_VERSION}.tgz" \
  && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o "${BE_TGZ}" \
       "https://registry.npmjs.org/brace-expansion/-/brace-expansion-${BRACE_EXPANSION_VERSION}.tgz" \
  && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o "${UNDICI_TGZ}" \
       "https://registry.npmjs.org/undici/-/undici-${UNDICI_VERSION}.tgz" \
+ && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o "${TAR_TGZ}" \
+      "https://registry.npmjs.org/tar/-/tar-${TAR_VERSION}.tgz" \
  && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o "${IPADDR_TGZ}" \
       "https://registry.npmjs.org/ip-address/-/ip-address-${IP_ADDRESS_VERSION}.tgz" \
+ && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o "${HCS_TGZ}" \
+      "https://registry.npmjs.org/http-cache-semantics/-/http-cache-semantics-${HTTP_CACHE_SEMANTICS_VERSION}.tgz" \
  && echo "${BRACE_EXPANSION_SHA512}  ${BE_TGZ}" | sha512sum -c - \
  && echo "${UNDICI_SHA512}  ${UNDICI_TGZ}" | sha512sum -c - \
+ && echo "${TAR_SHA512}  ${TAR_TGZ}" | sha512sum -c - \
  && echo "${IP_ADDRESS_SHA512}  ${IPADDR_TGZ}" | sha512sum -c - \
- && rm -rf "${BE_DIR}" "${UNDICI_DIR}" "${IPADDR_DIR}" \
- && mkdir -p "${BE_DIR}" "${UNDICI_DIR}" "${IPADDR_DIR}" \
+ && echo "${HTTP_CACHE_SEMANTICS_SHA512}  ${HCS_TGZ}" | sha512sum -c - \
+ && rm -rf "${BE_DIR}" "${UNDICI_DIR}" "${TAR_DIR}" "${IPADDR_DIR}" "${HCS_DIR}" \
+ && mkdir -p "${BE_DIR}" "${UNDICI_DIR}" "${TAR_DIR}" "${IPADDR_DIR}" "${HCS_DIR}" \
  && tar -xzf "${BE_TGZ}" -C "${BE_DIR}" --strip-components=1 \
  && tar -xzf "${UNDICI_TGZ}" -C "${UNDICI_DIR}" --strip-components=1 \
+ && tar -xzf "${TAR_TGZ}" -C "${TAR_DIR}" --strip-components=1 \
  && tar -xzf "${IPADDR_TGZ}" -C "${IPADDR_DIR}" --strip-components=1 \
- && rm -f "${BE_TGZ}" "${UNDICI_TGZ}" "${IPADDR_TGZ}" \
+ && tar -xzf "${HCS_TGZ}" -C "${HCS_DIR}" --strip-components=1 \
+ && rm -f "${BE_TGZ}" "${UNDICI_TGZ}" "${TAR_TGZ}" "${IPADDR_TGZ}" "${HCS_TGZ}" \
  && node -e "\
 const assertVersion = (dir, want) => { \
   const pkg = require(dir + '/package.json'); \
@@ -739,13 +774,7 @@ for (const [name, sym] of [['Agent', Agent], ['EnvHttpProxyAgent', EnvHttpProxyA
 const probeAgent = new Agent(); \
 probeAgent.close().catch(() => {}); \
 console.log('undici', undiciV, 'ok'); \
-const atLeast = (have, floor) => { \
-  const h = have.split('.').map(Number), f = floor.split('.').map(Number); \
-  for (let i = 0; i < 3; i++) { if (h[i] !== f[i]) { return h[i] > f[i]; } } \
-  return true; \
-}; \
-const tarV = require('${TAR_DIR}/package.json').version; \
-if (!atLeast(tarV, '${TAR_MIN_VERSION}')) { throw new Error('npm bundles tar ' + tarV + ', below ${TAR_MIN_VERSION} (GHSA-r292-9mhp-454m)'); } \
+const tarV = assertVersion('${TAR_DIR}', '${TAR_VERSION}'); \
 const tarLib = require('${TAR_DIR}'); \
 for (const name of ['c', 'x', 'create', 'extract']) { \
   if (typeof tarLib[name] !== 'function') { throw new Error('tar has no ' + name + '() export'); } \
@@ -760,7 +789,15 @@ if (a6.correctForm() !== '::1' || !a6.isLoopback()) { throw new Error('ip-addres
 let rejected = false; \
 try { new Address4('999.999.999.999'); } catch (e) { rejected = e instanceof AddressError; } \
 if (!rejected) { throw new Error('ip-address Address4 accepted an invalid literal'); } \
-console.log('ip-address', ipV, 'ok');" \
+console.log('ip-address', ipV, 'ok'); \
+const hcsV = assertVersion('${HCS_DIR}', '${HTTP_CACHE_SEMANTICS_VERSION}'); \
+const CacheSemantics = require('${HCS_DIR}'); \
+const hcsPolicy = new CacheSemantics({ url: '/', method: 'GET', headers: {} }, { status: 200, headers: { 'cache-control': 'max-age=60' } }); \
+for (const name of ['storable', 'satisfiesWithoutRevalidation', 'responseHeaders', 'revalidationHeaders', 'revalidatedPolicy']) { \
+  if (typeof hcsPolicy[name] !== 'function') { throw new Error('http-cache-semantics has no ' + name + '() -- make-fetch-happen lib/cache/policy.js calls it'); } \
+} \
+if (!hcsPolicy.storable() || hcsPolicy.timeToLive() <= 0) { throw new Error('http-cache-semantics regressed on a cacheable response'); } \
+console.log('http-cache-semantics', hcsV, 'ok');" \
  && export HOME=/tmp \
  && rm -rf /tmp/npm-patch-smoke \
  && mkdir -p /tmp/npm-patch-smoke \
@@ -775,6 +812,12 @@ const tarLib = require('${TAR_DIR}'); \
 tarLib.x({ file: 'npm-patch-smoke-1.0.0.tgz', sync: true, C: '/tmp/npm-patch-smoke' }); \
 console.log('npm pack + tar round-trip ok');" \
  && test -f package/index.js \
+ && mkdir -p /tmp/npm-patch-smoke/consumer \
+ && cd /tmp/npm-patch-smoke/consumer \
+ && npm init -y >/dev/null \
+ && npm install --offline --no-audit --no-fund ../npm-patch-smoke-1.0.0.tgz >/dev/null \
+ && node -e "require('npm-patch-smoke')" \
+ && npm ls --all >/dev/null \
  && cd / \
  && rm -rf /tmp/npm-patch-smoke \
  && echo "npm pack (minimatch/glob/tar path) ok"
@@ -912,13 +955,37 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # declares a Depends. The auth plugin is not on the §2.12 list, but kubectl
 # cannot authenticate to a GKE cluster without it, so without it the kubectl
 # below would only reach clusters nobody here runs.
-ARG GCLOUD_VERSION=591.0.0
-ARG GCLOUD_POOL_ID=a9222e6bee57d1c0f6eb73c93218c714
-ARG GCLOUD_SHA256=e11c443efa5d59bbb457cdf28e025246483d01db5b7fde772fe8a339a7ca20d0
+# Both moved to 595.0.0 on 2026-12-10, the newest in that index and in the
+# rapid channel's components-2.json (revision 20261204081843; gcloud-crc32c
+# and auth-plugin build 20261204081843). Each .deb's SHA256 matched the index;
+# read with `go version -m`, its gcloud-crc32c is go1.27.4 (591.0.0's was
+# go1.27.2) and its gke-gcloud-auth-plugin is go1.27.4 with golang.org/x/net
+# v0.62.0 (592.0.0's was go1.27.3 with v0.61.0), which fixes CVE-2026-111943,
+# CVE-2026-97054 and CVE-2026-78661 in them. trivy 0.77.0 (DB of 2026-12-10
+# 01:14Z) finds nothing in either binary, and no HIGH or CRITICAL in the
+# unpacked CLI once platform/bundledpythonunix is removed as below. 595.0.0's
+# launcher accepts Python 3.10 through 3.14 (591.0.0's: 3.9 through 3.14), so
+# the image's 3.11 still runs it.
+# Both moved to 596.0.2 on 2026-12-24, the newest in that index. Each .deb's
+# SHA256 matched the index; read with `go version -m` (go1.27.5 from go.dev,
+# checksum matched), its gcloud-crc32c is go1.27.5 (595.0.0's: go1.27.4) and
+# its gke-gcloud-auth-plugin is go1.27.5 with golang.org/x/net v0.63.0
+# (595.0.0's: go1.27.4 with v0.62.0). go1.27.5 fixes CVE-2026-97044 (in the
+# standard library), -97048, -97049, -97050 and -97053 in both. trivy 0.77.0
+# (DB of 2026-12-24 07:22Z) finds nothing in gcloud-crc32c and nothing else
+# HIGH or CRITICAL in the unpacked CLI once platform/bundledpythonunix is
+# removed; in the plugin it still finds CVE-2026-97044 in x/net v0.63.0
+# (fixed in 0.64.0), which no Google build fixes yet (re-measured 2026-12-25:
+# 596.0.2 is still the newest); the owner accepted that one finding on
+# 2026-12-25 until 2026-12-31 (.trivyignore.yaml). 596.0.2's launcher accepts
+# Python 3.11 through 3.14, so the image's 3.11 still runs it.
+ARG GCLOUD_VERSION=596.0.2
+ARG GCLOUD_POOL_ID=127762155e6c7c3d7a5a9c022c8ecf16
+ARG GCLOUD_SHA256=1d77a598bf3a0bd5bfa736a1e003076fcf8106579ccaccec1bc9c8e75c1eb9cb
 # Named GKE_PLUGIN_*, not GKE_AUTH_PLUGIN_*: Trivy DS-0031 reads "AUTH" in an ARG name as a secret and fails the PR; these are public package pool ids and checksums.
-ARG GKE_PLUGIN_VERSION=592.0.0
-ARG GKE_PLUGIN_POOL_ID=a8fc8016eccf144b786a0d64a6f464aa
-ARG GKE_PLUGIN_SHA256=3a1da42673e0df59b86958c817d2369ef89d5b435767d1fea85e453707007df4
+ARG GKE_PLUGIN_VERSION=596.0.2
+ARG GKE_PLUGIN_POOL_ID=1506194543422a0e53082ce3e198ec53
+ARG GKE_PLUGIN_SHA256=e9306e9e96889020a8df4967e05b06b2307b66906fafb53a341954d21999b9b2
 # kubectl 1.37.2: the newest release (https://dl.k8s.io/release/stable.txt on
 # 2026-11-24), built on go1.26.10 and linking golang.org/x/net v0.57.0 and
 # x/text v0.40.0 (read from the binary's build info after its checksum
@@ -934,15 +1001,31 @@ ARG GKE_PLUGIN_SHA256=3a1da42673e0df59b86958c817d2369ef89d5b435767d1fea85e453707
 # stable-1.37.txt), built on go1.26.11, which fixes Go CVE-2026-97054 (fixed in
 # 1.26.11); it still links x/net v0.57.0 and x/text v0.40.0 (read from the
 # binary's build info after its checksum matched, 2026-12-06).
+# Moved to 1.37.4 on 2026-12-10: the newest release (stable.txt and
+# stable-1.37.txt), go1.26.11 with golang.org/x/net v0.62.0 and x/text v0.43.0
+# (read with `go version -m` after its checksum matched), which fixes x/net
+# CVE-2026-78669 and CVE-2026-78661 and x/text CVE-2026-56851; trivy 0.77.0
+# (DB of 2026-12-10 01:14Z) finds no HIGH or CRITICAL in it.
+# NOT moved on 2026-12-24: 1.37.4 (go1.26.11, x/net v0.62.0) carries
+# CVE-2026-97044, -97048, -97049 and -97053 (Go, fixed in 1.26.12 / 1.27.5)
+# and CVE-2026-97044 in x/net (fixed in 0.64.0). stable-1.37.txt is still
+# 1.37.4. stable.txt is 1.38.0: go1.27.5 with x/net v0.63.0 (checksum matched,
+# `go version -m`), which trivy 0.77.0 still refuses on x/net CVE-2026-97044,
+# and which would need a 1.37 or newer control plane. No release passes, so
+# the pin stays; re-measured 2026-12-25 (stable-1.37.txt still 1.37.4), the
+# owner accepted the four for this binary on 2026-12-25 until 2026-12-31
+# (.trivyignore.yaml) and keeps kubectl on the 1.37 line.
 # The static binary from dl.k8s.io rather than Google's `kubectl` .deb, which
 # is 141 MB of several bundled versions. Checksum:
-# https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl.sha256.
+# https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl.sha256.
 # Google's newest gcloud, 594.0.0, ships gcloud-crc32c on go1.27.2 and
 # gke-gcloud-auth-plugin on go1.27.3 (each .deb's SHA256 matched the index,
 # 2026-11-20), so CVE-2026-97054 is accepted for them too. The newest on
 # 2026-12-06, 594.0.1, still ships both on the same Go (go1.27.2, go1.27.3).
-ARG KUBECTL_VERSION=1.37.3
-ARG KUBECTL_SHA256=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c
+# 595.0.0 ships both on go1.27.4 (2026-12-10) and is pinned above.
+# 596.0.2 ships both on go1.27.5 (2026-12-24) and is pinned above.
+ARG KUBECTL_VERSION=1.37.4
+ARG KUBECTL_SHA256=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
 # dpkg runs with /usr/sbin on PATH because it refuses to start without
 # ldconfig and start-stop-daemon, which live there and which the runtime PATH
 # deliberately omits; /usr/local/bin is there for the postinst's python3.
@@ -989,8 +1072,16 @@ RUN mkdir -p /tmp/toolbox \
 # vendor's own
 # https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_checksums.txt
 # (gh_2.105.0_linux_amd64.tar.gz). Scan, 2026-11-20: clean.
-ARG GH_VERSION=2.105.0
-ARG GH_SHA256=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+# Moved to gh 2.108.0 on 2026-12-24: the newest release (releases/latest,
+# published 2026-12-16), built with go1.27.5 and golang.org/x/net v0.64.0
+# (read with `go version -m` after its checksum matched), which fix
+# CVE-2026-97044 (stdlib and x/net), -97048, -97049, -97050 and -97053
+# (2.105.0 is go1.27.4 with x/net v0.62.0). Checksum from the vendor's own
+# https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_checksums.txt
+# (gh_2.108.0_linux_amd64.tar.gz). Scan, trivy 0.77.0, DB of 2026-12-24
+# 07:22Z: clean.
+ARG GH_VERSION=2.108.0
+ARG GH_SHA256=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
 # docker CLI 29.10.0 (newest on 2026-11-20), built with go1.27.4, which fixes
 # CVE-2026-97054 (29.9.2 and 29.9.3 are go1.26.10), as 29.9.2's go1.26.10
 # fixed CVE-2026-78667 and CVE-2026-78669 (29.8.2 was go1.26.8). Docker publishes no checksum beside its static tarballs,
@@ -999,8 +1090,14 @@ ARG GH_SHA256=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
 # (Version 5:29.10.0-1~debian.12~bookworm), with that index's SHA256. It is the
 # CLI alone -- Depends: libc6 only -- installed without its Recommends
 # (buildx, compose), and with no daemon. Scan, 2026-11-20: clean.
-ARG DOCKER_CLI_VERSION=29.10.0
-ARG DOCKER_CLI_SHA256=f77d8aba85291cb24f9f017bd036aca26cbdb6d169e5d1f335fe948899514079
+# Moved to 29.10.2 on 2026-12-24: the newest docker-ce-cli for bookworm in
+# that index (Version 5:29.10.2-1~debian.12~bookworm, still Depends: libc6
+# only), built with go1.27.5 (read with `go version -m` after the index's
+# SHA256 matched), which fixes CVE-2026-97044, -97048, -97049, -97050 and
+# -97053 (29.10.0 is go1.27.4). Scan, trivy 0.77.0, DB of 2026-12-24 07:22Z:
+# clean.
+ARG DOCKER_CLI_VERSION=29.10.2
+ARG DOCKER_CLI_SHA256=a6e5b68281f6410909cb248cfd11d934a4824f2aa69763b32c580c7a6c12f16a
 RUN --mount=type=bind,source=build/tool-mirror,target=/tmp/tool-mirror \
     mkdir -p /tmp/toolbox \
  && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o /tmp/toolbox/gh.tar.gz \
@@ -1038,6 +1135,10 @@ RUN --mount=type=bind,source=build/tool-mirror,target=/tmp/tool-mirror \
 # built on go1.26.11 with golang.org/x/net v0.62.0, read from the binary's
 # build info after its SHA256SUMS matched; it fixes CVE-2026-97054 here, and
 # `trivy rootfs --severity HIGH,CRITICAL --ignore-unfixed` finds nothing in it.
+# Not moved on 2026-12-24 or 2026-12-25: 1.17.3 is still the newest, and its
+# go1.26.11 and x/net v0.62.0 carry Go CVE-2026-97044, -97048, -97049 and
+# -97053 (fixed in Go 1.26.12 / 1.27.5 and x/net 0.64.0), which the owner
+# accepted for this binary on 2026-12-25 until 2026-12-31 (.trivyignore.yaml).
 # Checksum: https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS.
 ARG TERRAFORM_VERSION=1.17.3
 ARG TERRAFORM_SHA256=c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
@@ -1145,6 +1246,11 @@ RUN --mount=type=bind,source=build/tool-mirror,target=/tmp/tool-mirror \
 # after the checksum from trivy_0.77.0_checksums.txt matched; it fixes
 # CVE-2026-97054 here, and `trivy rootfs --severity HIGH,CRITICAL
 # --ignore-unfixed` finds nothing in it.
+# Not moved on 2026-12-24 or 2026-12-25: 0.77.0 is still the newest, and its
+# go1.27.4 and x/net v0.62.0 carry Go CVE-2026-97044, -97048, -97049, -97050
+# and -97053 (fixed in Go 1.26.12 / 1.27.5, -97050 in 1.27.5, and x/net
+# 0.64.0), which the owner accepted for this binary on 2026-12-25 until
+# 2026-12-31 (.trivyignore.yaml).
 ARG SHELLCHECK_VERSION=0.11.0
 ARG SHELLCHECK_SHA256=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
 ARG TRIVY_VERSION=0.77.0
