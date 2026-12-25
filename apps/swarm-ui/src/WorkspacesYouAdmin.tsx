@@ -58,7 +58,7 @@
  * never calls it a stored role, and marks such a row "admin as a platform
  * admin", the words People and roles uses for the same answer.
  */
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react'
+import { useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react'
 import { loadAdminWorkspaceRoles, loadMe, loadMyTenants, type TenantChoice } from './api'
 import { SetupProgress, behindOf, setupCount, setupNext, setupSteps, type SetupStep } from './ConfigSetup'
 import { loadWorkspaceJoined, loadWorkspaceRoster, loadWorkspaceSetup } from './configSetupApi'
@@ -71,6 +71,8 @@ import { feedData, notificationsSnapshot, subscribeNotifications } from './notif
 import { addressToPath, addressToPathIn, workspacePageAddress } from './paths'
 import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
 import { roleOf } from './roles'
+import { LinkNotice, RouteParamsContext, useRouteParamOrLocal } from './routeParam'
+import { WORKSPACES_ORDERS, refusedPairs, type WorkspacesOrderKey } from './routeParams'
 import { PageHead } from './Shell'
 import { adminWorkspaces, isReach, joinsToDecide, nameTenants } from './Spine'
 import { WORKSPACE_NEW_ADDRESS } from './WorkspaceSettings'
@@ -104,7 +106,8 @@ export function listedWorkspaces(
   return { view: 'member', listed: groups.filter((c) => !isReach(c)), personal }
 }
 
-export type WorkspacesOrder = 'behind' | 'name'
+/** The list's order, as the registry's `?order=` names it (routeParams.ts `WORKSPACES_ORDERS`). */
+export type WorkspacesOrder = WorkspacesOrderKey
 
 /**
  * Furthest behind first: fewest setup steps done first, ties by name; a
@@ -242,7 +245,12 @@ function Counts({ view, total, setUp, behind }: { view: WorkspacesView; total: n
 }
 
 function WorkspaceList({ choices, platformAdmin, open, openPage }: { choices: readonly TenantChoice[]; platformAdmin: boolean; open: Open; openPage: OpenPage }) {
-  const [order, setOrder] = useState<WorkspacesOrder>('behind')
+  // THE ORDER RIDES ON THE ADDRESS (issue 527): A to Z is `?order=name`,
+  // written in place; Furthest behind is the bare address; a value it does
+  // not take is said once. Mounted alone (no route) it is the list's own state.
+  const [order, setOrder] = useRouteParamOrLocal<WorkspacesOrder>('order', { fallback: 'behind' })
+  const route = useContext(RouteParamsContext)
+  const refused = refusedPairs(route?.view, { order: (raw) => (WORKSPACES_ORDERS as readonly string[]).includes(raw) })
   const { view, listed, personal } = listedWorkspaces(choices, platformAdmin)
   const admins = new Set(listed.filter((c) => view === 'platform' || roleOf(c) === 'admin').map((c) => c.tenant_id))
   // `nameTenants` keeps no role, so whose admin role is a platform admin's is read before naming.
@@ -282,6 +290,7 @@ function WorkspaceList({ choices, platformAdmin, open, openPage }: { choices: re
           }
         />
       )}
+      <LinkNotice notice={refused.length === 0 ? null : { kind: 'ignored', pairs: refused }} />
       <Segmented
         small
         label="Order"

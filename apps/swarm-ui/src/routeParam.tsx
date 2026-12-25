@@ -134,3 +134,26 @@ export function LinkNotice({ notice, onDismiss }: Readonly<{ notice?: LinkNotice
     </div>
   )
 }
+
+/**
+ * SEVERAL KEYS OF THE ROUTE IN ONE WRITE (issue 526): `write(patch, push)`
+ * sets each key of `patch` (null or '' removes it) and hands the router ONE
+ * new view, so an interaction that moves several keys is one history step or
+ * one in-place replace, never one per key. `view` is the route's query; with
+ * no provider it is '' and `write` does nothing.
+ */
+export function useRouteWrite(): { view: string; write: (patch: Readonly<Record<string, string | null>>, push: boolean) => void } {
+  const ctx = useContext(RouteParamsContext)
+  const view = ctx?.view ?? ''
+  const onView = ctx?.onView
+  const write = useCallback(
+    (patch: Readonly<Record<string, string | null>>, push: boolean) => {
+      if (onView === undefined) return
+      let next = view
+      for (const [k, v] of Object.entries(patch)) next = writeRaw(next, k, v === '' ? null : v)
+      if (next !== view) onView(next, { push })
+    },
+    [onView, view],
+  )
+  return { view, write }
+}

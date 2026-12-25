@@ -261,7 +261,7 @@ describe('the sheet’s actions', () => {
     const row = screen.getByTestId('as-acts')
     const acts = screen.getByTestId('sc-acts-head')
     expect(row.contains(acts)).toBe(true)
-    expect(within(row).getByRole('button', { name: 'Edit' })).toBeTruthy()
+    expect(within(row).getByRole('link', { name: 'Edit' })).toBeTruthy()
     for (const width of [390, 1024, 1440]) {
       const env = { width }
       // MUTATION: drop the wrap and Edit runs off the right edge (owner's screenshot, 1440-1500px).

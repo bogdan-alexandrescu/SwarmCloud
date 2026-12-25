@@ -167,7 +167,7 @@ describe('the Approvals page', () => {
     // An empty inbox draws only the Every kind chip (visual QA automate-22,
     // 2026-10-28: a kind with nothing waiting has no chip), so the words are
     // the chips' own table, the one the filter draws from.
-    expect(within(screen.getByRole('group', { name: 'Kind' })).getAllByRole('button').map((b) => visible(b))).toEqual(['Every kind · 0'])
+    expect(within(screen.getByRole('group', { name: 'Kind' })).getAllByRole('link').map((b) => visible(b))).toEqual(['Every kind · 0'])
     // The kinds the list keeps (plans-pipeline §2.2): the board draws the others.
     const chips = Object.entries(APPROVAL_KIND)
       .filter(([k]) => !BOARD_KINDS.includes(k))
@@ -215,7 +215,8 @@ describe('one item', () => {
     await waitFor(() => expect(sent(calls, 'POST', '/v1/approvals/run%3Arun_8f2a:approve')).toHaveLength(1), WAIT)
     // MUTATION: send no digest, or one the page made up, and a changed plan is approved unread.
     expect(sent(calls, 'POST', '/v1/approvals/run%3Arun_8f2a:approve')[0]!.body).toEqual({ digest: 'plan-digest-1' })
-    expect(go).toHaveBeenCalledWith('automate/approvals')
+    // In place (issue 524 row 16): Back does not reopen the decided item.
+    expect(go).toHaveBeenCalledWith('automate/approvals', { replace: true })
     await screen.findByText(/Approved\. The inbox was read again\./, undefined, WAIT)
   })
 
@@ -544,12 +545,14 @@ describe('live QA: automate, approvals', () => {
     await waitFor(() => expect(calls.some((c) => c.url === '/v1/approvals?kind=spec&state=all')).toBe(true), WAIT)
     const group = screen.getByRole('group', { name: 'Kind' })
     // The chosen chip carries its count (archived issue 2417 A4).
-    expect(within(group).getByRole('button', { name: /^Spec/ }).getAttribute('aria-pressed')).toBe('true')
-    // The other chips keep their counts from the whole inbox (automate-05).
-    fireEvent.click(within(group).getByRole('button', { name: 'Run · 1' }))
-    expect(go).toHaveBeenLastCalledWith('automate/approvals?kind=run')
-    fireEvent.click(within(group).getByRole('button', { name: 'Every kind · 2' }))
-    expect(go).toHaveBeenLastCalledWith('automate/approvals')
+    expect(within(group).getByRole('link', { name: /^Spec/ }).getAttribute('aria-current')).toBe('true')
+    // The other chips keep their counts from the whole inbox (automate-05);
+    // each is a link written in place (issue 524 row 14).
+    expect(within(group).getByRole('link', { name: 'Run · 1' }).getAttribute('href')).toBe('/automate/approvals?kind=run')
+    fireEvent.click(within(group).getByRole('link', { name: 'Run · 1' }))
+    expect(go).toHaveBeenLastCalledWith('automate/approvals?kind=run', { replace: true })
+    fireEvent.click(within(group).getByRole('link', { name: 'Every kind · 2' }))
+    expect(go).toHaveBeenLastCalledWith('automate/approvals', { replace: true })
     // An item opened from a filtered list keeps the filter.
     await waitFor(() => expect(document.querySelectorAll('.apc-card[data-approval]').length).toBeGreaterThan(0), WAIT)
     expect(document.querySelector('.apc-card[data-approval="apr_spec1"] a')!.getAttribute('href')).toBe('/automate/approvals/apr_spec1?kind=spec')

@@ -44,7 +44,6 @@ import { painted } from './marks'
 import { holdScheduleClock, minutesAgo } from './scheduleclock'
 
 const WAIT = { timeout: 4000 }
-const KEY = 'swarm.schedule.history.view'
 
 type Json = Record<string, unknown>
 
@@ -146,7 +145,6 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  window.localStorage.removeItem(KEY)
 })
 
 describe("a schedule's History timeline", () => {

@@ -17,7 +17,7 @@
  *
  * The page is exported for the shared wiring lane, which routes to it.
  */
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import {
   applyPluginVersion,
   checkPluginUpdate,
@@ -46,9 +46,12 @@ import { InfoTip } from './InfoTip'
 import { HookLine, PluginDiff, bytesWords, shortSha } from './PluginDiff'
 import { UrRefresh, UrRegion, useUrRead, type UrRead } from './RepositoriesParts'
 import { formatDateTime } from './timezone'
+import { linkPath } from './paths'
+import { LinkNotice, RouteParamsContext, useRouteParamOrLocal } from './routeParam'
+import { PLUGIN_PAGE_TABS, refusedPairs, type PluginPageTab } from './routeParams'
 import './styles/plugin-detail.css'
 
-export type PluginTab = 'overview' | 'settings' | 'versions' | 'usage'
+export type PluginTab = PluginPageTab
 
 const TAB_WORDS: Readonly<Record<PluginTab, string>> = {
   overview: 'Overview',
@@ -91,6 +94,7 @@ export function PluginDetailScreen({
   installId,
   tenantId,
   backHref = null,
+  pageHref = null,
   initialTab = 'overview',
   onRemoved,
   settings,
@@ -100,6 +104,12 @@ export function PluginDetailScreen({
   tenantId: string | null
   /** The catalogue's address, for the breadcrumb; the wiring lane passes it. */
   backHref?: string | null
+  /**
+   * This page's own address (`/config/plugins/<id>`, `/admin/plugins/<id>`):
+   * set, each tab is a link to it with `?tab=` (issue 526), written through
+   * the router with push so Back undoes a tab. Unset, the tabs are buttons.
+   */
+  pageHref?: string | null
   initialTab?: PluginTab
   onRemoved?: (install: ManagedInstall) => void
   /**
@@ -115,7 +125,10 @@ export function PluginDetailScreen({
     () => (tenantId === null ? Promise.resolve({ status: 'ok', fetchedAt: Date.now(), data: null }) : loadPluginInWorkspace(tenantId, installId)),
     `plugin-in-workspace:${tenantId ?? ''}:${installId}`,
   )
-  const [tab, setTab] = useState<PluginTab>(initialTab)
+  // THE TAB RIDES ON THE ADDRESS (issue 526): `?tab=<id>`, pushed, on the
+  // route's view; mounted with no route, the page's own state.
+  const [tab, setTab] = useRouteParamOrLocal<PluginTab>('tab', { fallback: initialTab, history: 'push', parse: (raw) => ((PLUGIN_PAGE_TABS as readonly string[]).includes(raw) ? (raw as PluginTab) : null) })
+  const route = useContext(RouteParamsContext)
   const [removed, setRemoved] = useState<ManagedInstall | null>(null)
 
   const v = okData(versions.state)
@@ -126,7 +139,13 @@ export function PluginDetailScreen({
   const canChange = removed === null && (scope === 'platform' ? v !== null : w?.can_install === true)
   const tabs: PluginTab[] = tenantId === null ? ['overview', 'versions', 'usage'] : ['overview', 'settings', 'versions', 'usage']
   const shown = tabs.includes(tab) ? tab : 'overview'
+  // A tab this page does not draw is said once, then Overview.
+  const refused = refusedPairs(route?.view, { tab: (raw) => (tabs as string[]).includes(raw) })
   const name = install?.name ?? installId
+  const tabHref = (t: PluginTab): string | undefined => {
+    if (pageHref === null) return undefined
+    return linkPath(t === 'overview' ? pageHref : `${pageHref}?tab=${t}`)
+  }
 
   return (
     <div className="pd-page">
@@ -148,12 +167,15 @@ export function PluginDetailScreen({
           <InfoTip about="removing" tip={TIPS.remove} />
         </Banner>
       )}
+      {refused.length > 0 && <LinkNotice notice={{ kind: 'ignored', pairs: refused }} />}
       <Tabs
         className="pd-tabs"
         label={name}
         current={shown}
-        onSelect={(k) => setTab(k as PluginTab)}
-        tabs={tabs.map((t) => ({ key: t, label: TAB_WORDS[t] }))}
+        {...(pageHref === null
+          ? { onSelect: (k: string) => setTab(k as PluginTab) }
+          : { onGo: (href: string) => setTab(tabs.find((t) => tabHref(t) === href) ?? 'overview') })}
+        tabs={tabs.map((t) => ({ key: t, label: TAB_WORDS[t], href: tabHref(t) }))}
       />
       <div role="tabpanel" aria-label={TAB_WORDS[shown]} className="pd-panel">
         {shown === 'overview' && <Overview versions={versions} fallback={w?.entry ?? null} />}

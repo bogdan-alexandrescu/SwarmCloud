@@ -8,12 +8,20 @@
  * (`/automate/schedules/<id>/edit`), so a reload or a link lands there (AUT-11).
  */
 export const SCHEDULES_ADDRESS = 'automate/schedules'
-export function scheduleAddress(id: string, at: { tab?: string; edit?: boolean; type?: string } = {}): string {
+export function scheduleAddress(id: string, at: { tab?: string; edit?: boolean; type?: string; state?: string | null } = {}): string {
   const q = new URLSearchParams({ schedule: id })
   if (at.tab !== undefined && at.tab !== 'history') q.set('tab', at.tab)
   if (at.edit === true) q.set('edit', '1')
   if (at.type !== undefined) q.set('type', at.type)
+  // The list's state word rides along (issue 524), so the list drawn under
+  // the sheet, and the way back to it, keep the filter.
+  if (at.state !== undefined && at.state !== null && at.state !== '') q.set('state', at.state)
   return `${SCHEDULES_ADDRESS}?${q.toString()}`
+}
+
+/** The list's address with its state word (`?state=paused`), the way back from a schedule; none is the whole list. */
+export function listAddress(state?: string | null): string {
+  return state === undefined || state === null || state === '' ? SCHEDULES_ADDRESS : `${SCHEDULES_ADDRESS}?${new URLSearchParams({ state }).toString()}`
 }
 
 /**

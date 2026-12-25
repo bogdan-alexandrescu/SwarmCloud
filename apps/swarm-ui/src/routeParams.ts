@@ -105,10 +105,69 @@ export function flag(history: HistoryKind): ParamSpec<boolean> {
 
 // ---------------------------------------------------------------- the registry
 
+/** A plugin page's tabs (PluginDetail.tsx, ConfigPlugins.tsx), its `?tab=` values. */
+export const PLUGIN_PAGE_TABS = ['overview', 'settings', 'versions', 'usage'] as const
+export type PluginPageTab = (typeof PLUGIN_PAGE_TABS)[number]
+/** Config › Plugins' catalogue filter, its `?filter=` values (`all`: absent). */
+export const PLUGIN_FILTERS = ['all', 'built_in', 'platform', 'workspace'] as const
+export type PluginFilter = (typeof PLUGIN_FILTERS)[number]
+/** Admin › Plugins' catalogue filter (AdminPlugins.tsx's card scopes), its `?scope=` values (`all`: absent). */
+export const ADMIN_PLUGIN_SCOPES = ['all', 'builtin', 'platform', 'workspace'] as const
+export type AdminPluginScope = (typeof ADMIN_PLUGIN_SCOPES)[number]
+/** Admin › Workspaces' list order, its `?order=` values (`behind`, Furthest behind first: absent). */
+export const WORKSPACES_ORDERS = ['behind', 'name'] as const
+export type WorkspacesOrderKey = (typeof WORKSPACES_ORDERS)[number]
+/** GitHub access' tabs as `?view=` names them: Choose repositories; Connection is the bare path. */
+export const GITHUB_ACCESS_VIEWS = ['choose'] as const
+export type GitHubAccessView = (typeof GITHUB_ACCESS_VIEWS)[number]
+/** The repository chooser's Show filter, its `?only=` values (`all`: absent). */
+export const GITHUB_CHOOSER_ONLY = ['all', 'chosen'] as const
+export type GitHubChooserOnly = (typeof GITHUB_CHOOSER_ONLY)[number]
+
+
+/** A repository Graph's views, its `?view=` values (`modules`: absent). */
+export const REPO_GRAPH_VIEWS = ['modules', 'calls', 'tests'] as const
+export type RepoGraphView = (typeof REPO_GRAPH_VIEWS)[number]
+/** The Graph's colouring, its `?colour=` values (`hot-spots`: absent). */
+export const REPO_GRAPH_COLOURS = ['hot-spots', 'test-reach'] as const
+export type RepoGraphColour = (typeof REPO_GRAPH_COLOURS)[number]
+/** The call graph's direction, its `?dir=` values (`both`: absent). */
+export const REPO_GRAPH_DIRECTIONS = ['both', 'callers', 'callees'] as const
+export type RepoGraphDirection = (typeof REPO_GRAPH_DIRECTIONS)[number]
+/** The legend's heat bands, `?heat=` a comma list of the hidden ones. */
+export const REPO_GRAPH_HEATS = ['hot', 'warm', 'cool', 'unmeasured'] as const
+export type RepoGraphHeat = (typeof REPO_GRAPH_HEATS)[number]
+/** The canvas card's drawing, its `?drawing=` values (absent: the one this browser remembers). */
+export const REPO_GRAPH_DRAWINGS = ['structure', 'network'] as const
+export type RepoGraphDrawing = (typeof REPO_GRAPH_DRAWINGS)[number]
+
+/** `?heat=`: hidden bands, each one of REPO_GRAPH_HEATS; null for any other word. */
+export function repoGraphHeats(raw: string): RepoGraphHeat[] | null {
+  const parts = raw.split(',')
+  return parts.length > 0 && parts.every((h) => (REPO_GRAPH_HEATS as readonly string[]).includes(h)) ? (parts as RepoGraphHeat[]) : null
+}
+
+/** `?zoom=k,tx,ty`: the canvas's scale (0.4..4, zoomAbout's bound) and pan; null for anything else. */
+export function repoGraphZoom(raw: string): { k: number; tx: number; ty: number } | null {
+  const m = /^(\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(raw)
+  if (m === null) return null
+  const k = Number(m[1])
+  return k >= 0.4 && k <= 4 ? { k, tx: Number(m[2]), ty: Number(m[3]) } : null
+}
+
+
 /** THE REGISTRY, keyed `<sectionId>/<tab>`: each route's keys, in the order canonical writes them. */
 export const ROUTE_PARAMS = {
   // THE ROW A LINK NAMED on Pool limits (the Tenants roster's Enforced figure).
-  'admin/limits': { params: { pool: text('push') } },
+  // Its 'filter pools' text (issue 527), typed in place.
+  'admin/limits': { params: { pool: text('push'), q: text('replace') } },
+  // Platform people (issue 527): the grid's workspace filter (the address
+  // wins over the device's stored choice), the person whose Manage drawer is
+  // open (an opened item Back closes), and 'Find a person', typed in place.
+  // Admin is not workspace-scoped, so `workspace` is this page's own key.
+  'admin/people': { params: { workspace: text('replace'), person: text('push'), q: text('replace') } },
+  // Admin › Setup's checklist step picked (issue 527), a step Back undoes.
+  'admin/setup': { params: { step: text('push') } },
   // One schedule, its tab and its editor; the All tenants scope; New
   // schedule's preselected type; the proposes-only filter.
   'automate/schedules': {
@@ -119,6 +178,12 @@ export const ROUTE_PARAMS = {
       scope: oneOf<'mine' | 'all'>(['mine', 'all'], 'mine', 'replace'),
       type: text('push'),
       proposes: flag('replace'),
+      // The list's state-word filter, the Firings view and page, and the
+      // history timeline's page (issue 524): written in place.
+      state: text('replace', { sharesReservedName: true }),
+      firings: oneOf<'table' | 'timeline'>(['table', 'timeline'], 'table', 'replace'),
+      page: text('replace'),
+      hpage: text('replace'),
     },
   },
   // One inbox item, the kind filter, and the Pipeline board it was opened from with that board's filters.
@@ -132,12 +197,22 @@ export const ROUTE_PARAMS = {
       waits: text('replace'),
     },
   },
-  // The Pipeline board's filters.
+  // The Pipeline board's filters, and the stage a phone shows (one at a time).
   'automate/pipeline': {
-    params: { source: text('replace'), state: text('replace', { sharesReservedName: true }), waits: text('replace') },
+    params: { source: text('replace'), state: text('replace', { sharesReservedName: true }), waits: text('replace'), stage: text('replace') },
   },
-  // GitHub access' Choose repositories tab.
-  'config/github': { params: { view: text('push') } },
+  // GitHub access' Choose repositories tab (any other view opens Connection,
+  // said once), the owner picked there, and its repository list's search,
+  // page and All | Chosen filter (issue 526).
+  'config/github': {
+    params: {
+      view: oneOfOrNone<GitHubAccessView>(GITHUB_ACCESS_VIEWS, 'push'),
+      owner: text('replace'),
+      q: text('replace'),
+      page: { parse: (raw: string) => (/^[1-9]\d{0,4}$/.test(raw) ? Number(raw) : null), fallback: 1, history: 'replace' as const },
+      only: oneOf<GitHubChooserOnly>(GITHUB_CHOOSER_ONLY, 'all', 'replace'),
+    },
+  },
   // A Pools row a link named; Holders filtered by pool and tenant.
   'capacity/pools': { params: { pool: text('push') } },
   'capacity/holders': { params: { pool: text('replace'), tenant: text('replace') } },
@@ -238,8 +313,25 @@ export const ROUTE_PARAMS = {
       tab: text('push'),
       view: text('push'),
       pr: text('push'),
+      // Impact's asked commit, the Graph's picked module and symbol (issue
+      // 526 rows 15 and 18): opened items, so Back undoes them.
+      commit: text('push'),
+      node: text('push'),
+      symbol: text('push'),
       q: text('replace'),
       page: text('replace'),
+      // The Graph's view options (row 21), the drawing (row 22) and the Test
+      // map's path lookup (row 24): written in place, one replace per change.
+      colour: oneOf<RepoGraphColour>(REPO_GRAPH_COLOURS, 'hot-spots', 'replace'),
+      cluster: oneOf<'on' | 'off'>(['on', 'off'], 'on', 'replace'),
+      open: { parse: (raw: string) => (raw === '' ? null : raw.split(',').filter((c) => c !== '')), fallback: [] as string[], history: 'replace' as const },
+      depth: { parse: (raw: string) => (/^[1-6]$/.test(raw) ? Number(raw) : null), fallback: 2, history: 'replace' as const },
+      dir: oneOf<RepoGraphDirection>(REPO_GRAPH_DIRECTIONS, 'both', 'replace'),
+      heat: { parse: (raw: string) => repoGraphHeats(raw), fallback: [] as RepoGraphHeat[], history: 'replace' as const },
+      hide: { parse: (raw: string) => (raw === '' ? null : raw.split(',').filter((c) => c !== '')), fallback: [] as string[], history: 'replace' as const },
+      zoom: { parse: (raw: string) => repoGraphZoom(raw), fallback: null, history: 'replace' as const },
+      drawing: oneOfOrNone<RepoGraphDrawing>(REPO_GRAPH_DRAWINGS, 'replace'),
+      path: text('replace'),
       // One QA dispatch's run page (`/qa-runs/<group_id>`).
       qarun: text('push'),
       // The environment picked on that run page (issue 523).
@@ -260,12 +352,44 @@ export const ROUTE_PARAMS = {
       add: text('push'),
       consumer: text('replace'),
       view: text('push'),
+      // Add a secret's wizard step, beside `add=secret`, written in place (issue 526).
+      step: text('replace'),
     },
   },
+  // Help's search across every topic, and the user guide's title search (issue 526), typed in place.
+  help: { params: { q: text('replace') } },
+  guide: { params: { q: text('replace') } },
+  // One registered MCP server, its row picked (issue 526).
+  'config/mcp-servers': { params: { server: text('push') } },
   'config/workspace': { open: true, params: { part: text('push'), tab: text('push') } },
-  'admin/workspaces': { open: true, params: { workspace: text('push'), tab: text('push') } },
-  'admin/plugins': { open: true, params: { part: text('push'), plugin: text('push') } },
-  'config/plugins': { open: true, params: { plugin: text('push') } },
+  // One workspace's page and its tab, pushed; and the list's order (issue
+  // 527), written in place, Furthest behind first the bare address.
+  'admin/workspaces': {
+    open: true,
+    params: { workspace: text('push'), tab: text('push'), order: oneOf<WorkspacesOrderKey>(WORKSPACES_ORDERS, 'behind', 'replace') },
+  },
+  // A plugin catalogue's pages (issue 526): Add plugin (`part=add`, both
+  // catalogues), one plugin and its page's tab, opened items Back undoes; and
+  // Config's catalogue filter, written in place; Admin's catalogue filter
+  // (`scope`, issue 527) the same way.
+  'admin/plugins': {
+    open: true,
+    params: {
+      part: text('push'),
+      plugin: text('push'),
+      tab: oneOfOrNone<PluginPageTab>(PLUGIN_PAGE_TABS, 'push'),
+      scope: oneOf<AdminPluginScope>(ADMIN_PLUGIN_SCOPES, 'all', 'replace'),
+    },
+  },
+  'config/plugins': {
+    open: true,
+    params: {
+      part: text('push'),
+      plugin: text('push'),
+      tab: oneOfOrNone<PluginPageTab>(PLUGIN_PAGE_TABS, 'push'),
+      filter: oneOf<PluginFilter>(PLUGIN_FILTERS, 'all', 'replace'),
+    },
+  },
   // WORK › AGENTS (issue 522): the list's and an open agent's query, one view
   // on both. The Browser pane's theater and the workflow it follows; the
   // theater's side tab, replay segment and position (`at`, in seconds: `t` is
@@ -619,10 +743,15 @@ export function decodeSegment(seg: string): string | null {
 // ---------------------------------------------------------------- the notice
 
 /** What a link carried that the page could not honour: keys it does not take, or an id it could not find. */
-export type LinkNoticeData = { kind: 'ignored'; pairs: Array<[string, string]> } | { kind: 'not-found'; thing: string }
+export type LinkNoticeData =
+  | { kind: 'ignored'; pairs: Array<[string, string]> }
+  // Keys alone, where a value may be a one-time link's and is never shown (Config › Secrets, issue 526).
+  | { kind: 'ignored-keys'; keys: string[] }
+  | { kind: 'not-found'; thing: string }
 
-/** 'Ignored bogus=1' (several: 'Ignored a=1, b=2'), or '<Thing> in this link not found.' */
+/** 'Ignored bogus=1' (several: 'Ignored a=1, b=2'; keys alone: 'Ignored a, b'), or '<Thing> in this link not found.' */
 export function linkNoticeText(n: LinkNoticeData): string {
   if (n.kind === 'ignored') return `Ignored ${n.pairs.map(([k, v]) => k + '=' + v).join(', ')}`
+  if (n.kind === 'ignored-keys') return `Ignored ${n.keys.join(', ')}`
   return `${n.thing} in this link not found.`
 }

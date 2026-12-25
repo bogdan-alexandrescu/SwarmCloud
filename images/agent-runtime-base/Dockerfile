@@ -570,12 +570,9 @@ RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # node-gyp 12.4.0 (undici ^6.25.0) and socks 2.8.9 (ip-address ^10.1.1) --
 # the same consumers and ranges as npm 11.19.0. So brace-expansion 5.0.12,
 # undici 6.29.1 and ip-address 10.7.2 below are still newer than what npm
-# ships and API-compatible, and stay. tar is NOT replaced any more: npm 11.19.1
-# already bundles 7.5.22, the version this step used to install, so the build
-# now only asserts the bundled copy is not below 7.5.22 (TAR_MIN_VERSION) --
-# a later npm that ships a newer tar is kept, never downgraded.
-# SUPERSEDED 2026-12-24: tar is replaced again, by exactly 7.5.24 (TAR_VERSION
-# below), for CVE-2026-140242. The history
+# ships and API-compatible, and stay. tar was left as npm ships it from
+# 2026-11-12 to 2026-12-24 and since 2026-12-24 is replaced by exactly 7.5.24
+# (TAR_VERSION below), for CVE-2026-140242. The history
 # below is what was checked for npm 11.19.0 (Node 24.21.0) and is kept for the
 # reasoning behind each replacement.
 #
@@ -981,8 +978,9 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # (DB of 2026-12-24 07:22Z) finds nothing in gcloud-crc32c and nothing else
 # HIGH or CRITICAL in the unpacked CLI once platform/bundledpythonunix is
 # removed; in the plugin it still finds CVE-2026-97044 in x/net v0.63.0
-# (fixed in 0.64.0), which no Google build fixes yet and which is NOT
-# accepted here (the owner's decision alone). 596.0.2's launcher accepts
+# (fixed in 0.64.0), which no Google build fixes yet (re-measured 2026-12-25:
+# 596.0.2 is still the newest); the owner accepted that one finding on
+# 2026-12-25 until 2026-12-31 (.trivyignore.yaml). 596.0.2's launcher accepts
 # Python 3.11 through 3.14, so the image's 3.11 still runs it.
 ARG GCLOUD_VERSION=596.0.2
 ARG GCLOUD_POOL_ID=127762155e6c7c3d7a5a9c022c8ecf16
@@ -1017,7 +1015,9 @@ ARG GKE_PLUGIN_SHA256=e9306e9e96889020a8df4967e05b06b2307b66906fafb53a341954d219
 # 1.37.4. stable.txt is 1.38.0: go1.27.5 with x/net v0.63.0 (checksum matched,
 # `go version -m`), which trivy 0.77.0 still refuses on x/net CVE-2026-97044,
 # and which would need a 1.37 or newer control plane. No release passes, so
-# the pin stays and the finding is the owner's to decide.
+# the pin stays; re-measured 2026-12-25 (stable-1.37.txt still 1.37.4), the
+# owner accepted the four for this binary on 2026-12-25 until 2026-12-31
+# (.trivyignore.yaml) and keeps kubectl on the 1.37 line.
 # The static binary from dl.k8s.io rather than Google's `kubectl` .deb, which
 # is 141 MB of several bundled versions. Checksum:
 # https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl.sha256.
@@ -1138,6 +1138,10 @@ RUN --mount=type=bind,source=build/tool-mirror,target=/tmp/tool-mirror \
 # built on go1.26.11 with golang.org/x/net v0.62.0, read from the binary's
 # build info after its SHA256SUMS matched; it fixes CVE-2026-97054 here, and
 # `trivy rootfs --severity HIGH,CRITICAL --ignore-unfixed` finds nothing in it.
+# Not moved on 2026-12-24 or 2026-12-25: 1.17.3 is still the newest, and its
+# go1.26.11 and x/net v0.62.0 carry Go CVE-2026-97044, -97048, -97049 and
+# -97053 (fixed in Go 1.26.12 / 1.27.5 and x/net 0.64.0), which the owner
+# accepted for this binary on 2026-12-25 until 2026-12-31 (.trivyignore.yaml).
 # Checksum: https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS.
 ARG TERRAFORM_VERSION=1.17.3
 ARG TERRAFORM_SHA256=c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
@@ -1245,6 +1249,11 @@ RUN --mount=type=bind,source=build/tool-mirror,target=/tmp/tool-mirror \
 # after the checksum from trivy_0.77.0_checksums.txt matched; it fixes
 # CVE-2026-97054 here, and `trivy rootfs --severity HIGH,CRITICAL
 # --ignore-unfixed` finds nothing in it.
+# Not moved on 2026-12-24 or 2026-12-25: 0.77.0 is still the newest, and its
+# go1.27.4 and x/net v0.62.0 carry Go CVE-2026-97044, -97048, -97049, -97050
+# and -97053 (fixed in Go 1.26.12 / 1.27.5, -97050 in 1.27.5, and x/net
+# 0.64.0), which the owner accepted for this binary on 2026-12-25 until
+# 2026-12-31 (.trivyignore.yaml).
 ARG SHELLCHECK_VERSION=0.11.0
 ARG SHELLCHECK_SHA256=b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
 ARG TRIVY_VERSION=0.77.0

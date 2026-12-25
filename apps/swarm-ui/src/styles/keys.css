@@ -145,6 +145,8 @@ fieldset.jb-options > legend { padding: 0; margin-bottom: var(--ctl-s1); font-si
 .mcp-registered > tbody > tr.is-need > th,
 .mcp-registered > tbody > tr.is-need > td { background: color-mix(in srgb, var(--warn-ink) 6%, var(--surface)); }
 .mcp-registered > tbody > tr.is-need > th { box-shadow: inset 3px 0 0 var(--warn-ink); padding-left: 10px; }
+/* The server a link names (`?server=`, issue 526). */
+.mcp-registered > tbody > tr.is-picked > th { box-shadow: inset 3px 0 0 var(--info); padding-left: 10px; }
 /* Its own line under the credential name, sized to its text. Not `display: table`:
    that makes a table box, which inherits `border-collapse: collapse` from
    table.mcp-servers and then ignores its own padding and border-radius. */

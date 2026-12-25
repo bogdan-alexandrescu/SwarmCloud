@@ -24,14 +24,15 @@
  *
  * A waiting item holds no capacity (invariant 1): nothing here is running.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { loadApprovals, loadPipeline } from './api'
 import type { Result } from './fetch'
-import { Button, Dash, Tag } from './components'
+import { Dash, Tag, buttonClass } from './components'
 import { InfoTip } from './InfoTip'
 import { PersonName } from './PersonName'
 import { untilWords } from './Schedules'
 import { InApp } from './InApp'
+import { addressToPath } from './paths'
 import { useScheduleName } from './scheduleNames'
 import { Screen, timeAgo } from './Shell'
 import { pluralise } from './types'
@@ -39,7 +40,8 @@ import { useNow } from './useNow'
 import { ApprovalDecisionScreen, BackToList, decidersWords, when, type InboxItem } from './ApprovalDecision'
 import { APPROVAL_KIND, BOARD_KINDS, approvalAddress, approvalsAddress, boardOf, pipelineAddress } from './approvalPaths'
 import './styles/schedules.css'
-import { readParam } from './routeParams'
+import { readParam, readRaw } from './routeParams'
+import { LinkNotice } from './routeParam'
 import './styles/automate-approvals.css'
 
 export { APPROVAL_KIND, APPROVALS_ADDRESS, approvalAddress, approvalsAddress } from './ApprovalDecision'
@@ -66,6 +68,22 @@ function kindOf(view: string | null): string | null {
   const kind = readParam('automate/approvals', view, 'kind')
   return kind !== null && Object.prototype.hasOwnProperty.call(KEPT_KIND, kind) ? kind : null
 }
+
+/**
+ * WHAT A ?kind= THE LIST CANNOT TAKE SAYS (issue 524 row 15): a kind no table
+ * knows is one 'Ignored kind=x' notice over every kind, never a silent
+ * fallback; a board kind (plan, hold, merge, proposal) is the Pipeline
+ * board's, which a list address naming it goes to in place. An item address
+ * keeps its board kind: its decision page opens as it did.
+ */
+function badKindOf(view: string | null): { unknown: string | null; board: boolean } {
+  const raw = view === null || view === '' ? null : readRaw('automate/approvals', view, 'kind')
+  if (raw === null || raw === '' || Object.prototype.hasOwnProperty.call(KEPT_KIND, raw)) return { unknown: null, board: false }
+  return BOARD_KINDS.includes(raw) ? { unknown: null, board: true } : { unknown: raw, board: false }
+}
+
+/** App's navigation, with the in-place write a chip and a decision use. */
+type Go = (to: string, opts?: { replace?: boolean }) => void
 
 /**
  * EVERY KIND, IN THE CHIPS' OWN WORDS (visual QA QA-048, 2026-10-20). The
@@ -225,7 +243,10 @@ function Panel({ title, note, tip, testId, children }: { title: string; note: st
  * at 0, so the filter in force is always shown; a kind whose count was not
  * read keeps its chip, since nobody measured it empty.
  */
-function KindFilter({ kind, items, every, go }: { kind: string | null; items: InboxItem[]; every: InboxItem[] | null; go: (to: string) => void }) {
+function KindFilter({ kind, items, every, go }: { kind: string | null; items: InboxItem[]; every: InboxItem[] | null; go: Go }) {
+  // A chip is a link (issue 524 row 14): an href for a new tab, and a plain
+  // click writes the kind in place, so pressing chips adds no Back steps.
+  const inPlace = (to: string) => go(to, { replace: true })
   const kinds: [string | null, string][] = [[null, 'Every kind'], ...Object.entries(KEPT_KIND)]
   const waiting = (kind === null ? items : (every ?? [])).filter(isWaiting)
   const count = (k: string | null): number | null => {
@@ -238,13 +259,36 @@ function KindFilter({ kind, items, every, go }: { kind: string | null; items: In
         const n = count(k)
         if (n === 0 && k !== null && k !== kind) return null
         return (
-          <Button key={k ?? 'all'} size="sm" kind={k === kind ? 'primary' : 'secondary'} aria-pressed={k === kind} onClick={() => go(approvalsAddress(k))}>
+          <InApp key={k ?? 'all'} go={inPlace} to={approvalsAddress(k)} current={k === kind} className={buttonClass({ size: 'sm', kind: k === kind ? 'primary' : 'secondary' })}>
             {word}
             {n !== null && <span className="apl-n"> · {n}</span>}
-          </Button>
+          </InApp>
         )
       })}
     </div>
+  )
+}
+
+/**
+ * WHAT WAITS ON THE BOARD, AS A LINK (issue 524 row 18): the board filtered to
+ * what waits on a person, an href for a new tab and `go` for a plain click,
+ * as `InApp` does; drawn here so the control itself carries its test id.
+ */
+function BoardLink({ go, children }: Readonly<{ go: Go; children: ReactNode }>) {
+  const to = pipelineAddress('waits=person')
+  return (
+    <a
+      href={addressToPath(to)}
+      className={buttonClass({ size: 'sm' })}
+      data-testid="apl-board"
+      onClick={(e: MouseEvent) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+        e.preventDefault()
+        go(to)
+      }}
+    >
+      {children}
+    </a>
   )
 }
 
@@ -258,7 +302,7 @@ const byAsked = (a: InboxItem, b: InboxItem) => (Date.parse(a.requested_at ?? ''
  * drawn, rather than drawn empty, which would read as "nothing was decided".
  * An answered await-input step is decided (QA2B-E review).
  */
-function ApprovalsList({ items, every, onBoard, kind, go }: { items: InboxItem[]; every: InboxItem[] | null; onBoard: number | null; kind: string | null; go: (to: string) => void }) {
+function ApprovalsList({ items, every, onBoard, kind, go }: { items: InboxItem[]; every: InboxItem[] | null; onBoard: number | null; kind: string | null; go: Go }) {
   const waiting = items.filter(isWaiting).sort(byAsked)
   const decided = items
     .filter(isDecided)
@@ -273,9 +317,8 @@ function ApprovalsList({ items, every, onBoard, kind, go }: { items: InboxItem[]
         {onBoard !== null && onBoard > 0 && (
           // §2.2: what waits on a person on the board, counted by the same
           // read the board draws, so the two pages cannot disagree on it.
-          <Button size="sm" data-testid="apl-board" onClick={() => go(pipelineAddress('waits=person'))}>
-            {onBoard} waiting on the Pipeline board
-          </Button>
+          // A link (issue 524 row 18), so it opens in a new tab too.
+          <BoardLink go={go}>{onBoard} waiting on the Pipeline board</BoardLink>
         )}
       </div>
       <Panel title="Waiting" note={waiting.length === 0 ? null : `${waiting.length}, oldest first`} testId="apl-waiting">
@@ -464,12 +507,30 @@ async function readList(kind: string | null): Promise<Result<ListRead>> {
   return r
 }
 
-export function ApprovalsScreen({ view, go }: { view: string | null; go: (to: string) => void }) {
+export function ApprovalsScreen({ view, go }: { view: string | null; go: Go }) {
   const selected = approvalOf(view)
   const kind = kindOf(view)
   const board = boardOf(view)
+  const bad = badKindOf(view)
+  const toBoard = selected === null && bad.board
   const [round, setRound] = useState(0)
   const [said, setSaid] = useState<string | null>(null)
+  // A board kind on the list's address is the board's (row 15), written in place.
+  useEffect(() => {
+    if (toBoard) go(pipelineAddress(), { replace: true })
+  }, [toBoard, go])
+  // THE SAID LINE LIVES FOR ONE VIEW (issue 524 row 17): it is drawn on the
+  // address a decision goes to and cleared on the next change of view, so it
+  // never stays on later items and kinds. `keepSaid` lets the decision's own
+  // view change through once.
+  const keepSaid = useRef(false)
+  useEffect(() => {
+    if (keepSaid.current) {
+      keepSaid.current = false
+      return
+    }
+    setSaid(null)
+  }, [view])
   // WHAT A DECISION SAID TAKES FOCUS (QA1 automate-15): Reject's button is
   // disabled while busy and gone once the item is read again, so focus fell
   // to <body> and a keyboard reader started again from the top of the page.
@@ -479,11 +540,15 @@ export function ApprovalsScreen({ view, go }: { view: string | null; go: (to: st
   }, [said])
   const decided = (word: string) => {
     setSaid(`${word}. The inbox was read again.`)
-    go(board !== null ? pipelineAddress(board) : approvalsAddress(kind))
+    keepSaid.current = true
+    // In place (issue 524 row 16): Back does not reopen the item just decided.
+    go(board !== null ? pipelineAddress(board) : approvalsAddress(kind), { replace: true })
     setRound((n) => n + 1)
   }
+  if (toBoard) return null
   return (
     <>
+      {bad.unknown !== null && <LinkNotice notice={{ kind: 'ignored', pairs: [['kind', bad.unknown]] }} />}
       {said !== null && (
         <p ref={saidLine} tabIndex={-1} className="sb-note" role="status">
           {said}

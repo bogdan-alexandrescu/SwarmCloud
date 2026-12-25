@@ -171,12 +171,12 @@ describe('the Approvals list (A4)', () => {
     await mount('', routes(LIST))
     await screen.findByTestId('apl-waiting', undefined, WAIT)
     const chips = within(screen.getByRole('group', { name: 'Kind' }))
-    expect(visible(chips.getByRole('button', { name: /^Every kind/ }))).toBe('Every kind · 3')
-    expect(visible(chips.getByRole('button', { name: /^Spec/ }))).toBe('Spec · 2')
+    expect(visible(chips.getByRole('link', { name: /^Every kind/ }))).toBe('Every kind · 3')
+    expect(visible(chips.getByRole('link', { name: /^Spec/ }))).toBe('Spec · 2')
     // Visual QA automate-22: a zero chip is not drawn unless it is the chosen kind.
-    expect(chips.queryByRole('button', { name: /^Answer/ })).toBeNull()
+    expect(chips.queryByRole('link', { name: /^Answer/ })).toBeNull()
     // plans-pipeline §2.2: the board's kinds have no chip here.
-    expect(chips.queryByRole('button', { name: /^Merge/ })).toBeNull()
+    expect(chips.queryByRole('link', { name: /^Merge/ })).toBeNull()
   })
 
   it('draws decided, expired and superseded items the read serves in their own panels, with who decided', async () => {

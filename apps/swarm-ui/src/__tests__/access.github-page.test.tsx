@@ -132,8 +132,9 @@ describe('GitHub access is the GitHub App integration and Choose repositories', 
     fireEvent.click(within(lead).getByRole('button', { name: 'Choose repositories' }))
     expect(tab('Choose repositories').getAttribute('aria-selected')).toBe('true')
     expect(document.getElementById('ac-choose')).not.toBeNull()
-    // MUTATION: drop writeViewToUrl from the tab switch (a reload would land on Connection).
-    expect(window.location.search).toBe('?view=choose')
+    // The router writes the tab (issue 526; urlstate.config.github.test.tsx);
+    // the tab is a link to the address a reload lands on.
+    expect(tab('Choose repositories').getAttribute('href')).toBe('/config/github?view=choose')
     // The Connection card is on its own tab, not drawn under the chooser too.
     expect(screen.queryByRole('button', { name: 'Disconnect GitHub' })).toBeNull()
   })

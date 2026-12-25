@@ -95,7 +95,7 @@ const page = () =>
   }, WAIT)
 
 const chipWords = () =>
-  [...within(screen.getByRole('group', { name: 'Kind' })).getAllByRole('button')].map((b) => visible(b))
+  [...within(screen.getByRole('group', { name: 'Kind' })).getAllByRole('link')].map((b) => visible(b))
 
 afterEach(() => {
   vi.unstubAllEnvs()

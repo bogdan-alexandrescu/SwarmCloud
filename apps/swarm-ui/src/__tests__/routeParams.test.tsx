@@ -30,11 +30,12 @@ import { RouteHarness, fakeHistory } from './routeharness'
 
 describe('the registry', () => {
   it("carries today's kept keys for each route, in the order canonical writes them", () => {
-    expect(routeKeys('admin/limits')).toEqual(['pool'])
-    expect(routeKeys('automate/schedules')).toEqual(['schedule', 'tab', 'edit', 'scope', 'type', 'proposes'])
+    // Pool limits' filter text rides beside the linked row (issue 527).
+    expect(routeKeys('admin/limits')).toEqual(['pool', 'q'])
+    expect(routeKeys('automate/schedules')).toEqual(['schedule', 'tab', 'edit', 'scope', 'type', 'proposes', 'state', 'firings', 'page', 'hpage'])
     expect(routeKeys('automate/approvals')).toEqual(['approval', 'kind', 'from', 'source', 'state', 'waits'])
-    expect(routeKeys('automate/pipeline')).toEqual(['source', 'state', 'waits'])
-    expect(routeKeys('config/github')).toEqual(['view'])
+    expect(routeKeys('automate/pipeline')).toEqual(['source', 'state', 'waits', 'stage'])
+    expect(routeKeys('config/github')).toEqual(['view', 'owner', 'q', 'page', 'only'])
     expect(routeKeys('capacity/pools')).toEqual(['pool'])
     expect(routeKeys('capacity/holders')).toEqual(['pool', 'tenant'])
     expect(routeKeys('capacity/llm-providers')).toEqual(['account'])

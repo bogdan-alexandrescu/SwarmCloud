@@ -25,6 +25,7 @@ import { PageHead } from './Shell'
 import { GraphTab, type GraphOpen } from './RepoGraph'
 import { AlwaysRun, EdgeGroups, PathLookup, Suites } from './RepoTestMap'
 import { ImpactTab } from './RepoImpact'
+import { LinkNotice, useRouteParamOrLocal } from './routeParam'
 import { formatDuration, pluralise, timeAgo, TERMINAL_STATES } from './types'
 
 /**
@@ -127,9 +128,13 @@ export function RepositoryDetail({
       </div>
     )
   }
+  // A TAB THIS PAGE DOES NOT HAVE (issue 526 row 14), named on the address
+  // rather than the path (which says so itself), is said once over Overview.
+  const badTab = tab !== null && tab !== '' && !TABS.some((x) => x.key === tab) ? tab : null
   return (
     <div className="ur-page ur-detail">
       {crumb}
+      {badTab !== null && <LinkNotice notice={{ kind: 'ignored', pairs: [['tab', badTab]] }} />}
       <DetailBody d={d} index={index} tab={tabOf(tab)} go={go} onRead={detail.reload} pr={pr} graph={graph} reads={[detail, index]} />
     </div>
   )
@@ -560,7 +565,8 @@ function HotSpotRows({ doc, limit }: { doc: IndexDoc; limit?: number }) {
 }
 
 function TestMapTab({ r, index, go, cut }: { r: RepoRecord; index: IndexRead; go: (to: string) => void; cut: boolean }) {
-  const [filter, setFilter] = useState('')
+  // The filter rides on the address (issue 526 row 24), written in place.
+  const [filter, setFilter] = useRouteParamOrLocal<string>('q', { fallback: '', history: 'replace' })
   const doc = index.state.status === 'ok' || index.state.status === 'stale' ? index.state.data : null
   return (
     <>

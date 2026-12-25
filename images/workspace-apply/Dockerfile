@@ -191,7 +191,8 @@ RUN rm -rf /usr/lib/google-cloud-sdk/platform/bundledpythonunix \
 # (go1.27.3, golang.org/x/net v0.61.0, read 2026-11-06); since 2026-12-10
 # 595.0.0-0 (go1.27.4, golang.org/x/net v0.62.0); since 2026-12-24
 # 596.0.2-0 (go1.27.5, golang.org/x/net v0.63.0: x/net CVE-2026-97044, fixed
-# in 0.64.0, is still in it, unfixed upstream and not accepted), the same
+# in 0.64.0, is still in it, unfixed upstream, and accepted by the owner on
+# 2026-12-25 until 2026-12-31 at this same path), the same
 # build agent-runtime-base pins.
 # The .deb declares no Depends, so it installs beside an SDK this image did not
 # install through dpkg. Named GKE_PLUGIN_*, not GKE_AUTH_PLUGIN_*: Trivy DS-0031

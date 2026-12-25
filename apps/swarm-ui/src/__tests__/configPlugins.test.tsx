@@ -187,10 +187,9 @@ describe('Config › Plugins: the catalogue', () => {
     render(<ConfigPluginsScreen />)
     const grid = await screen.findByRole('list', { name: 'The plugin catalogue' })
     const cards = within(grid).getAllByRole('listitem')
-    // A built-in opens this screen's Overview; an install's card links its routed page.
-    // MUTATION: draw every card a button again -> lint-kit and docs-helper have no link and this fails.
-    expect(within(cards[0]!).getByRole('button', { name: 'Open gstack' })).toBeTruthy()
-    expect(cards.slice(1).map((c) => within(c).getByRole('link', { name: /^Open / }).getAttribute('href'))).toEqual([`/config/plugins/${PLATFORM_ID}`, `/config/plugins/${OWN_ID}`])
+    // Every card, a built-in's too, links its own page (issue 526).
+    // MUTATION: draw a card a button again -> that card has no link and this fails.
+    expect(cards.map((c) => within(c).getByRole('link', { name: /^Open / }).getAttribute('href'))).toEqual(['/config/plugins/builtin%3Agstack', `/config/plugins/${PLATFORM_ID}`, `/config/plugins/${OWN_ID}`])
     expect(visible(cards[0]!)).toMatch(/gstack\s*1\.92\.55\.0\s*Built in/)
     expect(visible(cards[1]!)).toMatch(/lint-kit\s*2\.4\.0\s*Platform/)
     expect(visible(cards[1]!)).toContain('example-org/lint-kit')
@@ -199,7 +198,7 @@ describe('Config › Plugins: the catalogue', () => {
     const own = within(cards[2]!).getByRole('switch', { name: 'docs-helper: allowed in this workspace' }) as HTMLInputElement
     expect(own.checked).toBe(true)
     expect(own.disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Add plugin' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Add plugin' }).getAttribute('href')).toBe('/config/plugins/add')
   })
 
   it('saves the Allowed list with each plugin’s pinned copy: a built-in by name, an install by its id', async () => {
@@ -280,7 +279,7 @@ describe('Config › Plugins: the catalogue', () => {
     for (const s of screen.getAllByRole('switch')) expect((s as HTMLInputElement).disabled).toBe(true)
     fireEvent.click(screen.getAllByRole('switch')[0]!)
     expect(screen.queryByRole('region', { name: 'Changes not saved' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add plugin' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Add plugin' })).toBeNull()
     expect(visible(document.body)).toContain('View only')
   })
 
@@ -499,9 +498,8 @@ describe('Config › Plugins: a workspace install', () => {
       return null
     })
     const { ConfigPluginsScreen } = await load()
-    render(<ConfigPluginsScreen />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Add plugin' }))
-    const install = screen.getByRole('button', { name: 'Install' }) as HTMLButtonElement
+    render(<ConfigPluginsScreen page={{ kind: 'add' }} />)
+    const install = (await screen.findByRole('button', { name: 'Install' })) as HTMLButtonElement
     expect(install.disabled).toBe(true)
     fireEvent.change(screen.getByLabelText(/^Repository/, { selector: 'input' }), { target: { value: 'example-org/example-repo' } })
     fireEvent.change(screen.getByLabelText('Tag, branch or commit'), { target: { value: 'v0.3.1' } })
@@ -519,15 +517,15 @@ describe('Config › Plugins: a workspace install', () => {
     expect(visible(preview)).toMatch(/write-docs/)
     expect(visible(preview)).toMatch(/PostToolUse\s*Edit\s*lint-docs/)
     expect(visible(preview)).toContain('node 20')
-    expect(within(preview).getByRole('button', { name: 'Settings' })).toBeTruthy()
+    expect(within(preview).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe(`/config/plugins/${OWN_ID}?tab=settings`)
   })
 
   it('refuses an overlay that is not one JSON object before anything is sent', async () => {
     const seen: unknown[] = []
     api({ write: (_m, _u, b) => { seen.push(b); return null } })
     const { ConfigPluginsScreen } = await load()
-    render(<ConfigPluginsScreen />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Add plugin' }))
+    render(<ConfigPluginsScreen page={{ kind: 'add' }} />)
+    await screen.findByRole('button', { name: 'Install' })
     fireEvent.change(screen.getByLabelText(/^Repository/, { selector: 'input' }), { target: { value: 'example-org/example-repo' } })
     fireEvent.change(screen.getByLabelText('Tag, branch or commit'), { target: { value: 'main' } })
     fireEvent.change(screen.getByLabelText(/^Overlay/, { selector: 'textarea' }), { target: { value: '[1, 2]' } })
@@ -540,8 +538,8 @@ describe('Config › Plugins: a workspace install', () => {
     const sentence = 'The archive holds a symbolic link out of the plugin: nothing was installed.'
     api({ write: () => ({ status: 202, body: { intake_id: 'i-0002', state: 'refused', install_id: null, refusal: { code: 'archive_link', sentence } } }) })
     const { ConfigPluginsScreen } = await load()
-    render(<ConfigPluginsScreen />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Add plugin' }))
+    render(<ConfigPluginsScreen page={{ kind: 'add' }} />)
+    await screen.findByRole('button', { name: 'Install' })
     fireEvent.change(screen.getByLabelText(/^Repository/, { selector: 'input' }), { target: { value: 'example-org/example-repo' } })
     fireEvent.change(screen.getByLabelText('Tag, branch or commit'), { target: { value: 'main' } })
     fireEvent.click(screen.getByRole('button', { name: 'Install' }))
@@ -554,8 +552,8 @@ describe('Config › Plugins: a workspace install', () => {
     const words = 'This repository could not be read through the workspace’s GitHub connection.'
     api({ write: () => ({ status: 422, body: { code: 'source_unreadable', message: words } }) })
     const { ConfigPluginsScreen } = await load()
-    render(<ConfigPluginsScreen />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Add plugin' }))
+    render(<ConfigPluginsScreen page={{ kind: 'add' }} />)
+    await screen.findByRole('button', { name: 'Install' })
     fireEvent.change(screen.getByLabelText(/^Repository/, { selector: 'input' }), { target: { value: 'example-org/example-repo' } })
     fireEvent.change(screen.getByLabelText('Tag, branch or commit'), { target: { value: 'main' } })
     fireEvent.click(screen.getByRole('button', { name: 'Install' }))

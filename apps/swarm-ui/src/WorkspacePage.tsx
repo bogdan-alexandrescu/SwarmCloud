@@ -90,15 +90,20 @@ function RoleChip({ role, def = false }: { role: string; def?: boolean }) {
   return <span className={`wpg-role is-${role}${def ? ' is-def' : ''}`}>{role}</span>
 }
 
-/** The header's setup chip: the Config setup strip's count, and its next step; opens the Setup tab. */
-function SetupChip({ onOpen }: { onOpen: () => void }) {
+/**
+ * The header's setup chip: the Config setup strip's count, and its next step;
+ * opens the Setup tab. Given `href` (the Setup tab's address, issue 527) it is
+ * a link, a plain click routed through `go`; else a button.
+ */
+function SetupChip({ onOpen, href, go }: { onOpen: () => void; href?: string; go?: (to: string) => void }) {
   const steps = useSetupSteps()
   const { done, of, unknown } = setupCount(steps)
   const failed = steps.find((s) => s.state === 'failed') ?? null
   const known = of > 0 && unknown < of
   const words = known ? `setup ${done} of ${of}` : 'setup not known'
-  return (
-    <button type="button" className={`wpg-setup-chip${known && done < of ? ' is-warn' : ''}`} onClick={onOpen} title="The setup checklist: the Setup tab">
+  const cls = `wpg-setup-chip${known && done < of ? ' is-warn' : ''}`
+  const body = (
+    <>
       <ProgressBar done={done} total={known ? of : 0} unread={unknown} tone={known && done === of ? 'live' : 'park'} label={known ? `Setup ${done} of ${of} steps` : 'Setup not known'} />
       {words}
       {failed !== null && (
@@ -107,6 +112,18 @@ function SetupChip({ onOpen }: { onOpen: () => void }) {
           <b className="is-bad">{failed.label} failed</b>
         </>
       )}
+    </>
+  )
+  if (href !== undefined) {
+    return (
+      <a className={cls} href={href} onClick={routed(href, go)} title="The setup checklist: the Setup tab">
+        {body}
+      </a>
+    )
+  }
+  return (
+    <button type="button" className={cls} onClick={onOpen} title="The setup checklist: the Setup tab">
+      {body}
     </button>
   )
 }
@@ -114,6 +131,7 @@ function SetupChip({ onOpen }: { onOpen: () => void }) {
 export function WorkspacePage({
   tab: routedTab,
   onTab,
+  tabHref,
   go,
   back,
 }: {
@@ -121,6 +139,12 @@ export function WorkspacePage({
   tab?: WorkspaceTab
   /** Told the tab picked, for whoever mounts the page to write it into the address. */
   onTab?: (tab: WorkspaceTab) => void
+  /**
+   * Each tab's address (issue 527). Given, the tabs and the Setup chip are
+   * links, a plain click routed through `go` (a push) and a modified one the
+   * browser's; absent (the page mounted alone), they are buttons.
+   */
+  tabHref?: (tab: WorkspaceTab) => string
   go?: (to: string) => void
   /** The list this page is reached from (Admin › Workspaces), as the breadcrumb's first segment. */
   back?: { label: string; href: string }
@@ -158,12 +182,13 @@ export function WorkspacePage({
   const peopleCount: TabDef['count'] =
     roles.state.status === 'error' || roles.state.status === 'empty' ? 'not known' : r === null ? undefined : personal ? undefined : r.people.length
 
-  const tabs: TabDef[] = [
+  const strip: (TabDef & { key: WorkspaceTab })[] = [
     { key: 'people', label: 'People', count: peopleCount, why: peopleCount === 'not known' ? 'The roles read did not answer' : 'People with a role of their own' },
     { key: 'roles', label: 'Roles' },
     { key: 'settings', label: 'Settings' },
     { key: 'setup', label: 'Setup' },
   ]
+  const tabs: TabDef[] = tabHref === undefined ? strip : strip.map((t) => ({ ...t, href: tabHref(t.key) }))
 
   return (
     <div className="wpg-page">
@@ -190,14 +215,18 @@ export function WorkspacePage({
             <span className="wpg-dim" data-testid="wpg-you">
               you {role === null || role.name === '' ? <Dash why="Your role is not known yet" /> : <RoleChip role={role.name} />}
             </span>
-            <SetupChip onOpen={() => select('setup')} />
+            <SetupChip onOpen={() => select('setup')} href={tabHref?.('setup')} go={go} />
             {platformAdmin && !personal && <Chip>as a platform admin</Chip>}
             {readOnly && <span className="wpg-tag">read only for you</span>}
           </p>
         </div>
         <UrRefresh reads={[profile, roles, me]} />
       </div>
-      <Tabs tabs={tabs} current={tab} label={name || 'This workspace'} className="wpg-tabs" onSelect={(k) => select(k as WorkspaceTab)} />
+      {tabHref === undefined ? (
+        <Tabs tabs={tabs} current={tab} label={name || 'This workspace'} className="wpg-tabs" onSelect={(k) => select(k as WorkspaceTab)} />
+      ) : (
+        <Tabs tabs={tabs} current={tab} label={name || 'This workspace'} className="wpg-tabs" onGo={go} />
+      )}
       <div className="wpg-body" role="tabpanel" aria-label={tabs.find((t) => t.key === tab)?.label}>
         {tab === 'people' && <PeopleTab platformAdmin={platformAdmin} />}
         {tab === 'roles' && <RolesTab roles={roles} canManage={canManage && !personal} />}

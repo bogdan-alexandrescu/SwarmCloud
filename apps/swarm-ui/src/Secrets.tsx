@@ -32,13 +32,14 @@ import { Banner, Button, ButtonLink, Card, Dash, Segmented, Tabs, TypedConfirm, 
 import { SetupContext, setupNext, useSetupSteps, type SetupStep } from './ConfigSetup'
 import { configSetupOf } from './configSetupApi'
 import { chooseTenant, type Result } from './fetch'
-import { QA_LINK_ADDRESS, SECRETS_LOGINS_VIEW, addressToPath, secretsLinkToken, secretsLinkView } from './paths'
+import { QA_LINK_ADDRESS, SECRETS_LOGINS_VIEW, addressToPath, secretsLinkToken, secretsLinkView, secretsWizardStep } from './paths'
 import { UrRefresh, UrRegion, useUrRead, type UrRead } from './RepositoriesParts'
 import type { RepoRecord } from './RepositoriesData'
 import { JevBackendCard } from './JudgmentBackend'
 import { SecretsActions, nameProblem, scLine, type ActionsFormLink } from './SecretsActions'
 import { readersOf, ruleWords } from './SecretsActionsWords'
 import { PageHead } from './Shell'
+import { useRouteParamOrLocal } from './routeParam'
 import { InfoTip, SaidLine, type Said } from './InfoTip'
 import { AboutTip } from './Profile'
 import { timeAgo } from './types'
@@ -314,10 +315,13 @@ const OVERVIEW_ROUTE = 'GET /v1/secrets/overview'
  * tab whatever the address says (`secretsLinkView` keeps `view` only alone),
  * because each is drawn there.
  */
-const SECRETS_TABS: readonly TabDef[] = [
-  { key: 'secrets', label: 'Secrets' },
-  { key: SECRETS_LOGINS_VIEW, label: 'Browser logins' },
-]
+function secretsTabs(): readonly TabDef[] {
+  // Each tab its address (issue 526), read as drawn so it names the workspace in hand.
+  return [
+    { key: 'secrets', label: 'Secrets', href: addressToPath(addressOf('')) },
+    { key: SECRETS_LOGINS_VIEW, label: 'Browser logins', href: addressToPath(addressOf(`view=${SECRETS_LOGINS_VIEW}`)) },
+  ]
+}
 const CATALOGUE_ROUTE = 'GET /v1/workspace/secrets/consumers'
 /** The Browser logins tab's (i), beside the page title: its lede before the no-prose rule. */
 const LOGINS_TIP =
@@ -389,7 +393,17 @@ export function SecretsScreen({ view, token = null }: { view: string | null; tok
   const [wizard, setWizard] = useState<WizardStart | null>(null)
   const [done, setDone] = useState<Said | null>(null)
   const [again, setAgain] = useState(0)
+  const addOpened = useRef(false)
   const go = (next: Partial<SecretsAt>) => goView(viewOf(next))
+  // ADD A SECRET IS AN ADDRESS (issue 526): `?add=secret` on the scope shown,
+  // pushed, with the sheet opened at once from what was clicked (a consumer
+  // the address cannot carry is still ticked); the effect below then leaves it.
+  const addView = (consumer: string | null) => viewOf({ scope: at.scope, repo: repoId, dest: at.dest, add: true, consumer })
+  const openAdd = (consumer: string | null) => {
+    addOpened.current = true
+    setWizard({ scope: at.scope, repo: repoId, consumer, dest: at.dest })
+    goView(addView(consumer))
+  }
   const back = (said: Said | null = null) => {
     setDone(said)
     go({ scope: at.scope, repo: repoId, dest: at.dest })
@@ -414,7 +428,6 @@ export function SecretsScreen({ view, token = null }: { view: string | null; tok
   // reader may add one and the catalogue has answered, open the sheet with
   // the address's consumer ticked if the catalogue lists it, and nothing
   // ticked otherwise. Once per arrival at the address, so closing it holds.
-  const addOpened = useRef(false)
   const catalogueSettled = catalogue.state.status !== 'loading'
   const catalogueData = dataOf(catalogue.state)
   useEffect(() => {
@@ -425,9 +438,10 @@ export function SecretsScreen({ view, token = null }: { view: string | null; tok
     if (addOpened.current || formOpen || !mayAdd || !catalogueSettled) return
     addOpened.current = true
     const listed = at.consumer !== null && (catalogueData?.consumers ?? []).some((c) => c.consumer === at.consumer)
-    setWizard({ scope: at.scope, repo: repoId, consumer: listed ? at.consumer : null })
-  }, [at.add, at.consumer, at.scope, repoId, formOpen, mayAdd, catalogueSettled, catalogueData])
+    setWizard({ scope: at.scope, repo: repoId, consumer: listed ? at.consumer : null, dest: at.dest })
+  }, [at.add, at.consumer, at.scope, at.dest, repoId, formOpen, mayAdd, catalogueSettled, catalogueData])
   const me = useSignedInEmail()
+  const tabs = secretsTabs()
   return (
     <SignedInEmail.Provider value={me}>
     <div className="pk-page sec-page">
@@ -443,13 +457,22 @@ export function SecretsScreen({ view, token = null }: { view: string | null; tok
       >
         {!logins && <UrRefresh reads={[overview, repos]} ageOf={[overview]} />}
         {!logins && !formOpen && mayAdd && !first && (
-          <Button kind="primary" size="sm" onClick={() => setWizard({ scope: at.scope, repo: repoId, consumer: null, dest: at.dest })}>
+          <ButtonLink
+            kind="primary"
+            size="sm"
+            href={addressToPath(addressOf(addView(null)))}
+            onClick={(e: MouseEvent<HTMLAnchorElement>) => {
+              if (!routedClick(e)) return
+              e.preventDefault()
+              openAdd(null)
+            }}
+          >
             Add a secret
-          </Button>
+          </ButtonLink>
         )}
       </PageHead>
       {/* `cfg-parts` (config.css): the Config pages' tab strip, as GitHub access draws it. */}
-      <Tabs tabs={SECRETS_TABS} current={logins ? SECRETS_LOGINS_VIEW : 'secrets'} label="Secrets" className="cfg-parts" onSelect={(k) => goView(k === SECRETS_LOGINS_VIEW ? `view=${SECRETS_LOGINS_VIEW}` : '')} />
+      <Tabs tabs={tabs} current={logins ? SECRETS_LOGINS_VIEW : 'secrets'} label="Secrets" className="cfg-parts" onGo={(href) => goView(href === tabs[1]!.href ? `view=${SECRETS_LOGINS_VIEW}` : '')} />
       {logins ? (
         <BrowserLoginsPane tenantId={ov?.tenant_id || null} />
       ) : formOpen ? (
@@ -515,7 +538,7 @@ export function SecretsScreen({ view, token = null }: { view: string | null; tok
                   catalogue={catalogue}
                   onChange={overview.reload}
                   go={go}
-                  onAdd={(consumer) => setWizard({ scope: at.scope, repo: repoId, consumer })}
+                  onAdd={openAdd}
                 />
               )}
             </UrRegion>
@@ -1338,7 +1361,8 @@ function AddWizard({
   onActions: (repo: string, name: string, environment: string | null, token: string) => void
 }) {
   const id = useId()
-  const [step, setStep] = useState(1)
+  // The step rides as `&step=` beside `add=secret`, in place (issue 526).
+  const [asked, setStep] = useRouteParamOrLocal<number>('step', { parse: secretsWizardStep, fallback: 1, history: 'replace' })
   const [scope, setScope] = useState<SecretsScope>(start.scope)
   const [repo, setRepo] = useState<string | null>(start.repo ?? repos[0]?.repo_id ?? null)
   const [name, setName] = useState('')
@@ -1422,6 +1446,8 @@ function AddWizard({
   const ok2 = !actions || (env !== undefined && listed?.can_write !== false)
   const ok3 = actions ? name !== '' && nameProblem(name) === null : NAME_RULE.test(name)
   const wrongScope = !actions && scope === 'personal' && personalHere !== true
+  // A linked step past one whose choice is not made yet shows that one.
+  const step = [ok1, ok2, ok3].findIndex((ok, i) => asked > i + 1 && !ok) + 1 || asked
   const open = () => {
     if (actions) {
       if (ok1 && ok2 && ok3) void openActions()

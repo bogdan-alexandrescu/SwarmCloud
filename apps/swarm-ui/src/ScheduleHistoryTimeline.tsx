@@ -4,7 +4,8 @@
  * each of its work items ran, over the time since that firing: solid while an
  * attempt held capacity, hatched while the work waited holding nothing, a
  * fenced generation drawn cut. The table it replaced (S7) stays behind the
- * Timeline / Table toggle, and the choice is remembered on this device.
+ * sheet's Timeline / Table toggle, which rides on the address (`?firings=`,
+ * issue 524) as this timeline's page does (`?hpage=`).
  *
  * THE BARS ARE THE TIMELINE PAGE'S (TimelineLanes.tsx): `lanes.buildLane`
  * turns a task and its attempts into the same segments, `Seg` draws them with
@@ -31,13 +32,14 @@
 import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
 
 import type { FiringWork, ScheduleFiring } from './api'
-import { Button, Segmented } from './components'
+import { Button } from './components'
 import { read, route, type ApiError, type Result } from './fetch'
 import { buildLane, type LaneSeg } from './lanes'
 import { usd } from './measure'
 import { Mark } from './primitives'
 import { SpendFigure, localTime } from './Schedules'
 import { InApp } from './InApp'
+import { useRouteParamOrLocal } from './routeParam'
 import { timeAgo } from './Shell'
 import { Seg, gridlineImage } from './TimelineLanes'
 import type { AttemptRow, Task } from './types'
@@ -125,60 +127,16 @@ export async function loadFiringSpans(scheduleId: string, firingIds: readonly st
 }
 
 // ---------------------------------------------------------------------------
-// The remembered view
+// The page on the address
 // ---------------------------------------------------------------------------
 
-export type HistoryView = 'timeline' | 'table'
-
 /**
- * THE CHOICE IS THIS DEVICE'S, AND THE PAGE IS RIGHT WITHOUT IT: storage
- * throws in a private window and in previews, and the tab then opens on the
- * timeline, the decided default.
+ * A PAGER'S PAGE AS THE ADDRESS CARRIES IT (issue 524): 1-based (`?hpage=2`
+ * is the second page; absent is the first), a positive integer or nothing.
+ * A value past the end is clamped where it is drawn.
  */
-export const HISTORY_VIEW_KEY = 'swarm.schedule.history.view'
-
-export function rememberedHistoryView(): HistoryView {
-  try {
-    return window.localStorage.getItem(HISTORY_VIEW_KEY) === 'table' ? 'table' : 'timeline'
-  } catch {
-    return 'timeline'
-  }
-}
-
-function rememberHistoryView(v: HistoryView): void {
-  try {
-    window.localStorage.setItem(HISTORY_VIEW_KEY, v)
-  } catch {
-    // Nothing to do: this visit still shows the choice.
-  }
-}
-
-/** The History tab: the toggle, then the timeline or the table. */
-export function HistoryPane({ timeline, table }: { timeline: ReactNode; table: ReactNode }) {
-  const [view, setView] = useState<HistoryView>(rememberedHistoryView)
-  return (
-    <>
-      <div className="sht-bar">
-        {/* THE PANE IS HEADED (schedules.html detail A, "Firings, last 7 days";
-            VQ-028). Not "last 7 days": the pane pages through every firing. */}
-        <h3 className="sc-h3 sht-h">Firings, newest first</h3>
-        <Segmented<HistoryView>
-          small
-          label="Draw the firings as"
-          value={view}
-          onChange={(v) => {
-            setView(v)
-            rememberHistoryView(v)
-          }}
-          options={[
-            { key: 'timeline', label: 'Timeline' },
-            { key: 'table', label: 'Table' },
-          ]}
-        />
-      </div>
-      {view === 'timeline' ? timeline : table}
-    </>
-  )
+export function pageOf(raw: string): number | null {
+  return /^[1-9]\d{0,5}$/.test(raw) ? Number(raw) : null
 }
 
 // ---------------------------------------------------------------------------
@@ -533,9 +491,12 @@ export function HistoryTimeline({
   outcome: (f: ScheduleFiring) => ReactNode
 }) {
   const now = useNow()
-  const [page, setPage] = useState(0)
+  // THE PAGE IS THE ROUTE'S (`?hpage=`, issue 524 row 4), written in place;
+  // drawn where no route is (a test, another host), it is this pager's own.
+  const [page, setPage1] = useRouteParamOrLocal<number>('hpage', { parse: pageOf, fallback: 1, history: 'replace' })
+  const setPage = (at0: number) => setPage1(at0 + 1)
   const pages = Math.max(1, Math.ceil(firings.length / SPAN_PAGE))
-  const at = Math.min(page, pages - 1)
+  const at = Math.min(page - 1, pages - 1)
   const shown = firings.slice(at * SPAN_PAGE, at * SPAN_PAGE + SPAN_PAGE)
   const asked = shown.filter((f) => f.work.length > 0).map((f) => f.firing_id)
   const askedKey = asked.join('|')

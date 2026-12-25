@@ -14,11 +14,13 @@
  * own page (lane 10b, `adminPluginPath` is its address) and the routing
  * (lane 10e wires `ADMIN_PLUGINS_PATH` and `ADMIN_PLUGIN_ADD_PATH`).
  */
-import { useState } from 'react'
+import { useContext } from 'react'
 import { loadPluginCatalogue, PLATFORM_PLUGIN_CATALOGUE, type CatalogueEntry, type CatalogueSource, type PluginCatalogue } from './api'
 import { ButtonLink, Segmented } from './components'
 import { InfoTip } from './InfoTip'
 import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
+import { LinkNotice, RouteParamsContext, useRouteParamOrLocal } from './routeParam'
+import { ADMIN_PLUGIN_SCOPES, refusedPairs, type AdminPluginScope } from './routeParams'
 import { PageHead } from './Shell'
 import { formatDateTime } from './timezone'
 import { ADMIN_PLUGIN_ADD_PATH, adminPluginPath, catalogueCards } from './pluginPaths'
@@ -42,7 +44,8 @@ const SCOPE_TIPS: Readonly<Record<CardScope, string>> = {
   workspace: 'One workspace’s private plugin, installed by its admin; only Remove is open to a platform admin.',
 }
 
-type Filter = 'all' | CardScope
+/** The catalogue's filter: every card, or one scope's (the registry's `?scope=` values). */
+type Filter = AdminPluginScope
 
 /** The source in one line: `owner/repo@ref`, the marketplace entry, the file, or the image. */
 export function sourceLine(s: CatalogueSource): string {
@@ -144,19 +147,25 @@ function PluginCard({ e }: { e: CatalogueEntry }) {
 }
 
 function CatalogueGrid({ data }: { data: PluginCatalogue }) {
-  const [filter, setFilter] = useState<Filter>('all')
+  // THE FILTER RIDES ON THE ADDRESS (issue 527): `?scope=`, written in
+  // place; a value it does not take is said once, then All. Mounted alone
+  // (no route) it is this grid's own state.
+  const [filter, setFilter] = useRouteParamOrLocal<Filter>('scope', { fallback: 'all' })
+  const route = useContext(RouteParamsContext)
+  const refused = refusedPairs(route?.view, { scope: (raw) => (ADMIN_PLUGIN_SCOPES as readonly string[]).includes(raw) })
   const cards = catalogueCards(data)
   const count = (f: Filter) => (f === 'all' ? cards.length : cards.filter((e) => cardScope(e) === f).length)
   const shown = cards.filter((e) => filter === 'all' || cardScope(e) === filter)
   return (
     <>
+      <LinkNotice notice={refused.length === 0 ? null : { kind: 'ignored', pairs: refused }} />
       <div className="ap-bar">
         <Segmented<Filter>
           label="Show"
           small
           value={filter}
           onChange={setFilter}
-          options={(['all', 'builtin', 'platform', 'workspace'] as const).map((k) => ({ key: k, label: k === 'all' ? 'All' : SCOPE_WORDS[k], count: count(k) }))}
+          options={ADMIN_PLUGIN_SCOPES.map((k) => ({ key: k, label: k === 'all' ? 'All' : SCOPE_WORDS[k], count: count(k) }))}
         />
         {data.can_install && (
           <ButtonLink kind="primary" size="sm" href={ADMIN_PLUGIN_ADD_PATH}>

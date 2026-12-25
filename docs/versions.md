@@ -90,13 +90,13 @@ release of either, and the same findings.
 | Tool | In the image | Default build | Why this version |
 |---|---|---|---|
 | `gh` | **2.108.0** | yes | newest; go1.27.5 and x/net 0.64.0 fix CVE-2026-97044, -97048, -97049, -97050 and -97053 (2.105.0 was go1.27.4, x/net 0.62.0; 2026-12-24); go1.27.4 fixed CVE-2026-97054 (2.103.3 was go1.27.3; 2026-11-20); go1.27.3 and x/net 0.60.0 had fixed CVE-2026-78667 and -78669 (2026-10-31) |
-| `gcloud` | **596.0.2** | yes | newest (2026-12-24); its `gcloud-crc32c` and `gke-gcloud-auth-plugin` are go1.27.5, which fixes CVE-2026-97044 (stdlib), -97048, -97049, -97050 and -97053 in them (595.0.0's were go1.27.4); the plugin's x/net v0.63.0 still carries CVE-2026-97044 (fixed in 0.64.0), unfixed upstream and not accepted; 596.0.2's launcher accepts Python 3.11 to 3.14; before that 595.0.0 (2026-12-10): its bundled Python 3.14 is removed (7 fixable HIGHs in its site-packages) and gcloud runs on the image's 3.11 (595.0.0's launcher accepts 3.10 to 3.14); its `gcloud-crc32c` is go1.27.4 and its `gke-gcloud-auth-plugin` (also 595.0.0) go1.27.4 with x/net v0.62.0, which fix CVE-2026-111943, -97054 and -78661 in them (591.0.0's `gcloud-crc32c` was go1.27.2; the 592.0.0 plugin was go1.27.3 with x/net v0.61.0); workspace-apply's base is `google-cloud-cli:596.0.2-stable` (595.0.0-stable before 2026-12-24) (see below the table) |
-| `kubectl` | **1.37.4** | yes | newest release; 1.37 is the only line that links x/net 0.57.0, which fixes CVE-2026-39821 (1.36.6, 1.35.10 and 1.34.13 link 0.56.0; refused from 2026-11-24); 1.37.4 is go1.26.11 with x/net v0.62.0 and x/text v0.43.0, which fix CVE-2026-78669, -78661 and -56851 (1.37.3 linked x/net v0.57.0 and x/text v0.40.0; 2026-12-10); go1.26.11 fixes CVE-2026-97054 (since 1.37.3), as go1.26.10 fixed CVE-2026-56857, -78667 and -111943; needs a **1.36 or newer** control plane (one minor of skew); operators pin 1.36.3 |
-| `terraform` | **1.17.3** | yes | newest; go1.26.11 fixes CVE-2026-97054 (1.17.1 and 1.17.2 are go1.26.10; 2026-12-06); x/net 0.62.0 and go-jose 4.1.6 (since 1.17.1) fix CVE-2026-78667, -78669 and -116587 (1.16.7 still has go-jose 4.1.4); operators and CI pin 1.16.2, whose Go 1.26.4 stdlib has 9 fixable HIGHs |
+| `gcloud` | **596.0.2** | yes | newest (2026-12-24); its `gcloud-crc32c` and `gke-gcloud-auth-plugin` are go1.27.5, which fixes CVE-2026-97044 (stdlib), -97048, -97049, -97050 and -97053 in them (595.0.0's were go1.27.4); the plugin's x/net v0.63.0 still carries CVE-2026-97044 (fixed in 0.64.0), unfixed upstream: that one finding is accepted by the owner on 2026-12-25 until 2026-12-31 (re-measured 2026-12-25: 596.0.2 is still the newest; see below the table); 596.0.2's launcher accepts Python 3.11 to 3.14; before that 595.0.0 (2026-12-10): its bundled Python 3.14 is removed (7 fixable HIGHs in its site-packages) and gcloud runs on the image's 3.11 (595.0.0's launcher accepts 3.10 to 3.14); its `gcloud-crc32c` is go1.27.4 and its `gke-gcloud-auth-plugin` (also 595.0.0) go1.27.4 with x/net v0.62.0, which fix CVE-2026-111943, -97054 and -78661 in them (591.0.0's `gcloud-crc32c` was go1.27.2; the 592.0.0 plugin was go1.27.3 with x/net v0.61.0); workspace-apply's base is `google-cloud-cli:596.0.2-stable` (595.0.0-stable before 2026-12-24) (see below the table) |
+| `kubectl` | **1.37.4** | yes | newest 1.37 release (re-measured 2026-12-25; the owner keeps the 1.37 line, 1.38.0 is not taken); its go1.26.11 and x/net v0.62.0 carry Go CVE-2026-97044, -97048, -97049 and -97053, accepted by the owner on 2026-12-25 until 2026-12-31 (see below the table); 1.37 is the only line that links x/net 0.57.0, which fixes CVE-2026-39821 (1.36.6, 1.35.10 and 1.34.13 link 0.56.0; refused from 2026-11-24); 1.37.4 is go1.26.11 with x/net v0.62.0 and x/text v0.43.0, which fix CVE-2026-78669, -78661 and -56851 (1.37.3 linked x/net v0.57.0 and x/text v0.40.0; 2026-12-10); go1.26.11 fixes CVE-2026-97054 (since 1.37.3), as go1.26.10 fixed CVE-2026-56857, -78667 and -111943; needs a **1.36 or newer** control plane (one minor of skew); operators pin 1.36.3 |
+| `terraform` | **1.17.3** | yes | newest (re-measured 2026-12-25); its go1.26.11 and x/net v0.62.0 carry Go CVE-2026-97044, -97048, -97049 and -97053, accepted by the owner on 2026-12-25 until 2026-12-31 (see below the table); go1.26.11 fixes CVE-2026-97054 (1.17.1 and 1.17.2 are go1.26.10; 2026-12-06); x/net 0.62.0 and go-jose 4.1.6 (since 1.17.1) fix CVE-2026-78667, -78669 and -116587 (1.16.7 still has go-jose 4.1.4); operators and CI pin 1.16.2, whose Go 1.26.4 stdlib has 9 fixable HIGHs |
 | `checkov` | **3.3.17** | yes | matches CI; isolated `uv tool` env, resolution pinned to 2026-10-01 |
 | `shellcheck` | **0.11.0** | yes | matches the operator pin |
 | `docker` | **29.10.2** | yes | CLI only, from Docker's bookworm `.deb`; no daemon, no socket; go1.27.5 fixes CVE-2026-97044, -97048, -97049, -97050 and -97053 (29.10.0 was go1.27.4; 2026-12-24); go1.27.4 fixed CVE-2026-97054 (29.9.2 and 29.9.3 are go1.26.10; 2026-11-20), as go1.26.10 fixed CVE-2026-78667 and -78669 |
-| `trivy` | **0.77.0** | yes | newest; go1.27.4 fixes CVE-2026-97054 (0.76.2 is go1.27.3; 2026-12-06); x/net 0.62.0; 0.76.2's go-jose 4.1.6 fixed CVE-2026-116587 (0.76.1 had 4.1.5); go1.27.3 and x/net 0.62.0 (0.76.1's go1.27.3 and x/net 0.60.0 fixed CVE-2026-78667 and -78669; 0.74.0 had grpc 1.82.1) |
+| `trivy` | **0.77.0** | yes | newest (re-measured 2026-12-25); its go1.27.4 and x/net v0.62.0 carry Go CVE-2026-97044, -97048, -97049, -97050 and -97053, accepted by the owner on 2026-12-25 until 2026-12-31 (see below the table); go1.27.4 fixes CVE-2026-97054 (0.76.2 is go1.27.3; 2026-12-06); x/net 0.62.0; 0.76.2's go-jose 4.1.6 fixed CVE-2026-116587 (0.76.1 had 4.1.5); go1.27.3 and x/net 0.62.0 (0.76.1's go1.27.3 and x/net 0.60.0 fixed CVE-2026-78667 and -78669; 0.74.0 had grpc 1.82.1) |
 | `coderabbit` | **0.9.1** | yes | the release the vendor's installer binds Linux to; checksum from its signed `SHA256SUMS`; 91.1 MiB on disk; nothing in it trivy can analyse (2026-10-26). Fetched from `cli.coderabbit.ai`, not the tool mirror; its key is a workspace secret ([worker-images.md](worker-images.md#coderabbit)) |
 | `pgvector` | **0.8.7** | yes | a floor, not a pin: PGDG's `postgresql-16-pgvector` beside the test services' PostgreSQL 16, which floats with `APT_REFRESH` as the server does; the build refuses anything older than `PGVECTOR_MIN_VERSION` (0.8.7-1.pgdg12+2 was bookworm-pgdg's on 2026-11-12) and a package without `vector.control`. A branch's migrations `CREATE EXTENSION vector` against the worker's server (archived issue 2442, the owner, 2026-11-12); trivy does not track PGDG's packages ([test-services.md](test-services.md#the-catalogue-postgresql-16-one-entry)) |
 | `tofu` | **1.13.1** | **no** | no release scans clean (2026-10-09): x/mod 0.39.0, grpc 1.83.1 (1.12.7 has eight) |
@@ -242,6 +242,42 @@ are unchanged. npm 11.19.1's bundled `http-cache-semantics` 4.2.0
 agent-runtime-base, as tar, undici, brace-expansion and ip-address are. Under
 the owner's rule of 2026-11-25 nothing was accepted or widened in
 `.trivyignore.yaml`: what no vendor has fixed is the owner's to decide.
+
+**Accepted by the owner on 2026-12-25, until 2026-12-31, after a re-measure
+that day.** The owner accepted, for one week with a forced security review and
+a re-measure two days before expiry (2026-12-29) under the standing rule of
+2026-11-25, exactly these findings and nothing more: `kubectl` 1.37.4
+(`usr/local/bin/kubectl`: CVE-2026-97044, -97048, -97049, -97053), `terraform`
+1.17.3 (`usr/local/bin/terraform`: the same four), `trivy` 0.77.0
+(`usr/local/bin/trivy`: all five) and `gke-gcloud-auth-plugin` 596.0.2
+(`usr/lib/google-cloud-sdk/bin/gke-gcloud-auth-plugin`: CVE-2026-97044, its
+golang.org/x/net finding only); `kubectl` stays on the 1.37 line. Re-measured
+2026-12-25 before any entry was written, and nothing could be pinned instead:
+`dl.k8s.io/release/stable-1.37.txt` is v1.37.4 (GitHub's releases list:
+1.37.4 published 2026-12-09, nothing newer on 1.37; stable.txt is v1.38.0);
+`checkpoint-api.hashicorp.com/v1/check/terraform` is 1.17.3 and
+releases.hashicorp.com's index lists nothing newer; GitHub's latest trivy
+release is v0.77.0 (published 2026-12-01); the cloud-sdk `Packages` index's
+newest `google-cloud-cli-gke-gcloud-auth-plugin` is 596.0.2-0. Each was
+downloaded as the Dockerfiles download it and checksum-matched against the
+vendor's own published checksum (`kubectl.sha256`,
+`terraform_1.17.3_SHA256SUMS`, `trivy_0.77.0_checksums.txt`, the `Packages`
+SHA256), each equal to the Dockerfile's pin, and read with `go version -m`
+(go1.27.5 from go.dev, checksum matched), never executed: kubectl go1.26.11 /
+x/net v0.62.0, terraform go1.26.11 / x/net v0.62.0, trivy go1.27.4 / x/net
+v0.62.0, the plugin go1.27.5 / x/net v0.63.0. trivy 0.77.0 (DB of 2026-12-25
+19:14Z, `rootfs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed`)
+over the four laid out at their image paths reports 17 findings, exactly the
+list above: CVE-2026-97044 twice in kubectl, terraform and trivy (stdlib and
+golang.org/x/net) and once in the plugin (x/net; its go1.27.5 already fixes
+the stdlib one). `.trivyignore.yaml` carries one entry per id and binary path
+(14), `paths` exactly the binary as the scan reports it, which is the same in
+every agent image and in workspace-apply (kubectl at `usr/local/bin`, the
+plugin from the same `.deb`), expiring 2026-12-31; the plugin's entry also
+carries the purl `pkg:golang/golang.org/x/net@v0.63.0`, because trivy matches
+`paths` and `purls` together and the owner accepted only that finding there.
+With the file as committed, the same scan reports zero findings and exits 0.
+No other finding was reported in these four binaries.
 
 ---
 
@@ -457,7 +493,7 @@ terraform providers -chdir=terraform/infra
 for kubectl, where an old client is worse than a missing one because it fails
 silently.
 
-## node-tar bundled in npm (accepted 2026-12-06, extended to 2026-12-27)
+## node-tar bundled in npm (accepted 2026-12-06, extended to 2027-01-03)
 
 npm bundles its own `tar` (`node_modules/npm/node_modules/tar`, 7.5.22 in npm
 11.19.1 on Node 24.22.3), which the image scan refuses in every runtime image
@@ -484,7 +520,7 @@ tar 7.5.24 fixes neither. Their entries in `.trivyignore.yaml` carry the same
 path scope and the same 2026-12-13 expiry, and the owner accepted
 both advisories on 2026-12-09, until 2026-12-13 with the others and never
 later. A re-measure was planned for 2026-12-11; none of that day is recorded.
-They were re-measured on 2026-12-18 and on 2026-12-24, below.
+They were re-measured on 2026-12-18, on 2026-12-24 and on 2026-12-25, below.
 
 Re-measured 2026-12-18, at expiry, under the owner's standing rule of
 2026-11-25. `npm view npm version` is still 12.2.3 (published 2026-11-18;
@@ -514,6 +550,24 @@ one week from their 2026-12-20 expiry, to 2026-12-27. CVE-2026-140242 is
 instead pinned (tar 7.5.24, above) and its entry deleted. The claim about
 npm 11.21.3 in the newest `node:24-bookworm-slim` rests on nodejs.org's index
 and Docker Hub's push date; the image itself was not pulled.
+
+Re-measured 2026-12-25, two days before the 2026-12-27 expiry, under the
+owner's standing rule of 2026-11-25. `npm view npm version` is still 12.2.3
+(`npm view npm time`: published 2026-11-18, nothing newer; `modified`
+2026-11-18). `npm view npm@'>=11.19.1' dependencies.tar` gives ^7.5.22 or
+^7.5.19 for all 14 releases from 11.19.1 to 12.2.3. `npm pack` of npm 12.2.3,
+11.21.3 and 11.19.1 (the image's) each bundles tar 7.5.22. The newest Node 24
+is still 24.24.0 (`nodejs.org/dist/index.json`: npm 11.21.3), and this time the
+newest `node:24-bookworm-slim` itself was read, by `trivy image --image-src
+remote --platform linux/amd64 --list-all-pkgs` (digest `sha256:57701ab7...`,
+`NODE_VERSION=24.24.0`): npm 11.21.3 with tar 7.5.22 at this path. The newest
+tar is 8.2.1 and the newest 7.x is still 7.5.24. trivy 0.77.0 (DB of
+2026-12-25 19:14Z, `--scanners vuln --severity HIGH,CRITICAL
+--ignore-unfixed`) over tar 7.5.24 at this path (the registry tarball, sha512
+matching `TAR_SHA512`) reports exactly the 21 accepted ids and nothing else.
+No npm release, nor the npm in the newest Node 24 image, bundles tar 8, so
+nothing can be pinned: all 21 entries are extended one week from their
+2026-12-27 expiry, to 2027-01-03, and no path or statement scope changes.
 
 ## Packages transitive under the agent CLIs (deleted 2026-12-18)
 

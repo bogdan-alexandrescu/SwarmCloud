@@ -372,7 +372,7 @@ describe('the edit form', () => {
       detail((m, url) => (m === 'PATCH' && url === '/v1/schedules/sch_a' ? { status: 200, body: { schedule: schedule({ revision: 3 }) } } : null)),
     )
     await screen.findByRole('heading', { name: 'Weekday sweep', level: 1 }, WAIT)
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Edit' }))
     await waitFor(() => expect(field('Cron expression').value).toBe('0 9 * * 1-5'), WAIT)
     expect(field('Type').readOnly).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Weekly on Monday' }))
@@ -386,7 +386,7 @@ describe('the edit form', () => {
     // MUTATION: drop the re-read on save and no GET follows the PATCH.
     const patched = calls.findIndex((c) => c.method === 'PATCH' && c.url === '/v1/schedules/sch_a')
     await waitFor(() => expect(calls.slice(patched + 1).some((c) => c.method === 'GET' && c.url.split('?')[0] === '/v1/schedules/sch_a')).toBe(true), WAIT)
-    await screen.findByRole('button', { name: 'Edit' }, WAIT)
+    await screen.findByRole('link', { name: 'Edit' }, WAIT)
   })
 
   it('changes the gate without restating it in the parameters', async () => {
@@ -395,7 +395,7 @@ describe('the edit form', () => {
       detail((m, url) => (m === 'PATCH' && url === '/v1/schedules/sch_a' ? { status: 200, body: { schedule: schedule({ revision: 3 }) } } : null)),
     )
     await screen.findByRole('heading', { name: 'Weekday sweep', level: 1 }, WAIT)
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Edit' }))
     await waitFor(() => expect(seg('Plan')).toBeTruthy(), WAIT)
     pick('Plan', 'approve')
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -411,7 +411,7 @@ describe('the edit form', () => {
       ),
     )
     await screen.findByRole('heading', { name: 'Weekday sweep', level: 1 }, WAIT)
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Edit' }))
     await waitFor(() => expect(field('Name')).toBeTruthy(), WAIT)
     fireEvent.change(field('Name'), { target: { value: 'Weekday sweep 2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))

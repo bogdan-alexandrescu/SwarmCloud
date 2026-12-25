@@ -11,6 +11,21 @@ export function adminPluginPath(installId: string): string {
   return `${ADMIN_PLUGINS_PATH}/${encodeURIComponent(installId)}`
 }
 
+/**
+ * CONFIG › PLUGINS' PAGES (issue 526): the catalogue, Add plugin and each
+ * plugin's page, a built-in's included, each its own address.
+ */
+export const CONFIG_PLUGINS_PATH = '/config/plugins'
+export const CONFIG_PLUGIN_ADD_PATH = '/config/plugins/add'
+export function configPluginPath(installId: string): string {
+  return `${CONFIG_PLUGINS_PATH}/${encodeURIComponent(installId)}`
+}
+
+/** A built-in's id (`builtin:` and its name, types.ts `BuiltInPluginEntry`): no install to read behind it. */
+export function isBuiltInPluginId(installId: string): boolean {
+  return installId.startsWith('builtin:')
+}
+
 /** Every card, built-ins first, then the platform's installs, then the workspaces'. */
 export function catalogueCards(c: PluginCatalogue): CatalogueEntry[] {
   const byName = (a: CatalogueEntry, b: CatalogueEntry) => a.name.localeCompare(b.name)

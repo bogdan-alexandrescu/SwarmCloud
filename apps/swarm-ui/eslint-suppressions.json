@@ -11012,7 +11012,7 @@
       "count": 2
     },
     "testing-library/no-node-access": {
-      "count": 45
+      "count": 43
     }
   },
   "src/__tests__/repositories.graph.test.tsx": {
