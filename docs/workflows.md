@@ -1634,8 +1634,13 @@ reached at the probe fails the attempt retryably instead (`forge_unreachable`),
 as it already did for a pull-request step. A push whose stderr says the forge
 did not answer (a reset connection, a 5xx or its reason phrase, a timeout;
 git's own words, read by `gitops.transient_git_failure`) is tried again after
-5, 10 and 20 s (`gitops.push_branch`). A refusal or a non-fast-forward
-is not retried. A push that fails every try fails the attempt retryably
+5, 10 and 20 s (`gitops.push_branch`). A try that outlasts its own timeout
+(`gitops.GitTimedOut`, issue 686) is tried again after the same waits too, but
+at most twice in all (`gitops.PUSH_TIMED_OUT_TRIES`), and then ends the attempt
+retryably the same way: each such try already held the worker, with its lease
+and capacity, for the whole timeout (300 s by default), so four of them would
+hold it about 20 minutes, and the scheduler's retry does the longer wait with
+the capacity released. A refusal or a non-fast-forward is not retried. A push that fails every try fails the attempt retryably
 (`forge_unreachable`), its work kept in `swarm-work.patch` and the final
 checkpoint, and the retry publishes that work without running the agent again
 when the restored clone is still at the head and base the push carried.

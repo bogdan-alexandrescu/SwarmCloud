@@ -29,6 +29,11 @@ skip test sees the runner's own artifact and no carried one. Drop the HEAD
 check in `_push_to_republish` -- the moved-head test sees a republish.
 Drop `fatal error in commit_refs` from `_GIT_TRANSIENT` -- the commit_refs
 classification and retry-then-land tests fail (archived issue 3222).
+Raise a plain `GitError` again for a timeout in `_git_text_full` -- the
+timed-out-once test raises `git publish-push timed out` and the outage test
+sees `publish_failed` (issue 686). Drop the `PUSH_TIMED_OUT_TRIES` cap -- the
+timed-out-throughout test sees four tries, not two. Make `GitTimedOut` a
+`GitTransient` -- the local-command test fails.
 """
 
 from __future__ import annotations
@@ -40,7 +45,9 @@ from typing import Any
 
 import pytest
 
-from agent_worker import gitops, lifecycle
+from pathlib import Path
+
+from agent_worker import gitops, lifecycle, procman
 from agent_worker.gitops import GitError, PushRejected
 from agent_worker.lifecycle import PATCH_NAME
 from swarm_common.states import EventType, TaskState
@@ -259,6 +266,155 @@ def test_a_push_the_forge_never_answers_is_recorded_as_an_outage_not_a_failure(
     assert marker["head"] == out["head"]
     assert marker["base"] == first.checkpoints.clone_base == out["base"]
     assert (first.ws.artifacts / PATCH_NAME).is_file(), "the patch was not kept"
+
+
+# ---------------------------------------------------------------------------
+# A push try that outlasts its timeout (issue 686)
+# ---------------------------------------------------------------------------
+
+#: The cap on timed-out tries; read with a default so this module collects on
+#: a main without it and each test fails on its own.
+TIMED_OUT_TRIES = getattr(gitops, "PUSH_TIMED_OUT_TRIES", 2)
+
+
+def _timed_out_result() -> procman.ChildResult:
+    return procman.ChildResult(
+        exit_code=None, term_signal=None, timed_out=True, killed=True, duration_seconds=0.0,
+        stdout_bytes=0, stderr_bytes=0, stdout_truncated=False, stderr_truncated=False,
+    )
+
+
+def _timing_out_pushes(monkeypatch, outcomes: list[str | None]) -> list[int]:
+    """The first `len(outcomes)` publish pushes never run git: None is a try
+    that outlasted its timeout, a string is a try git ended with exit 128 and
+    those words on stderr. Later pushes, and every other git command, run.
+
+    `gitops.run_child` is faked rather than `_git_text`, so the real
+    `_git_text_full` timeout path is what the push meets.
+    """
+    real = gitops.run_child
+    calls: list[int] = []
+
+    def run_child(argv, **kwargs: Any) -> procman.ChildResult:
+        stderr_path = Path(kwargs["stderr_path"])
+        if "push" not in argv or stderr_path.name != "git-publish-push.err.log":
+            return real(argv, **kwargs)
+        calls.append(1)
+        if len(calls) > len(outcomes):
+            return real(argv, **kwargs)
+        outcome = outcomes[len(calls) - 1]
+        if outcome is None:
+            return _timed_out_result()
+        stderr_path.write_text(outcome + "\n")
+        Path(kwargs["stdout_path"]).write_text("")
+        return procman.ChildResult(
+            exit_code=128, term_signal=None, timed_out=False, killed=False,
+            duration_seconds=0.0, stdout_bytes=0, stderr_bytes=len(outcome) + 1,
+            stdout_truncated=False, stderr_truncated=False,
+        )
+
+    monkeypatch.setattr(gitops, "run_child", run_child)
+    return calls
+
+
+@pytest_git
+def test_a_push_that_times_out_once_and_then_lands_is_published(
+    tmp_path, monkeypatch, origin, local_urls
+):
+    repo = _publish_repo(tmp_path, origin)
+    calls = _timing_out_pushes(monkeypatch, [None])
+    slept = _sleeps(monkeypatch)
+
+    pushed = _push(tmp_path, origin, repo)
+
+    assert len(calls) == 2
+    assert refs(origin).get("swarm/t-retry") == pushed
+    assert slept == [WAITS[0]]
+
+
+@pytest_git
+def test_a_push_that_times_out_on_every_try_raises_push_unreachable(
+    tmp_path, monkeypatch, origin, local_urls
+):
+    repo = _publish_repo(tmp_path, origin)
+    calls = _timing_out_pushes(monkeypatch, [None] * 10)
+    slept = _sleeps(monkeypatch)
+
+    with pytest.raises(gitops.PushUnreachable) as raised:
+        _push(tmp_path, origin, repo)
+
+    # Two timed-out tries, not four: each already held the worker for its
+    # whole timeout.
+    assert TIMED_OUT_TRIES == 2
+    assert len(calls) == TIMED_OUT_TRIES and raised.value.tries == TIMED_OUT_TRIES
+    assert "swarm/t-retry" not in refs(origin)
+    assert "timed out" in str(raised.value)
+    assert slept == list(WAITS[: TIMED_OUT_TRIES - 1])
+
+
+@pytest_git
+def test_a_timed_out_try_after_500s_still_ends_as_push_unreachable(
+    tmp_path, monkeypatch, origin, local_urls
+):
+    repo = _publish_repo(tmp_path, origin)
+    calls = _timing_out_pushes(monkeypatch, [HTTP_500, None, None, None, None])
+    _sleeps(monkeypatch)
+
+    with pytest.raises(gitops.PushUnreachable) as raised:
+        _push(tmp_path, origin, repo)
+
+    assert len(calls) == raised.value.tries == 1 + TIMED_OUT_TRIES
+    assert raised.value.tries <= gitops.PUSH_TRIES
+    assert "swarm/t-retry" not in refs(origin)
+
+
+@pytest_git
+def test_a_push_that_only_times_out_is_recorded_as_an_outage_not_a_failure(
+    db, worker_factory, monkeypatch, origin, local_urls, forge
+):
+    first, _, task = _attempt(
+        worker_factory, monkeypatch, origin, task_id="t-push-hang", attempt=1, dispatch=CONTRIBUTOR
+    )
+    assert first._maybe_clone(task)["commit"], "the clone did not land"
+    repo = first.ws.work / lifecycle.REPO_DIR_NAME
+    (repo / "committed.txt").write_text("work the agent committed\n")
+    for args in (["add", "committed.txt"], ["commit", "--quiet", "-m", "agent work"]):
+        subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.invalid", *args],
+                       cwd=str(repo), check=True, capture_output=True)
+    (repo / "agent.txt").write_text("work the agent never committed\n")
+    first.checkpoints.create(first.ws, label="final")
+    calls = _timing_out_pushes(monkeypatch, [None] * 10)
+    _sleeps(monkeypatch)
+
+    out = first._harvest_git(publish=True)
+
+    assert len(calls) == TIMED_OUT_TRIES
+    assert out["published"] is False
+    assert out.get(lifecycle.PUBLISH_FAILED_FIELD) is not True, out.get("publish_reason")
+    marker = out[lifecycle.PUBLISH_UNREACHABLE_FIELD]
+    assert marker["publish"] == "push" and marker["tries"] == TIMED_OUT_TRIES
+    assert marker["head"] == out["head"]
+    assert marker["base"] == first.checkpoints.clone_base == out["base"]
+    assert (first.ws.artifacts / PATCH_NAME).is_file(), "the patch was not kept"
+
+
+def test_a_timed_out_local_git_command_is_still_a_plain_git_error(tmp_path, monkeypatch):
+    """Only the push knows its command talks to the forge: a local command
+    that times out is never something `retry_clone` or the lifecycle retries."""
+    monkeypatch.setattr(gitops, "run_child", lambda argv, **kwargs: _timed_out_result())
+    logs = tmp_path / "logs"
+    logs.mkdir()
+
+    with pytest.raises(GitError) as raised:
+        gitops._git_text(
+            ["git", "status"], repo=tmp_path, private_dir=tmp_path / "private", logs_dir=logs,
+            slug="status", timeout_seconds=7, logger=None,
+        )
+
+    assert str(raised.value) == "git status timed out after 7s"
+    assert not isinstance(raised.value, gitops.GitTransient)
+    assert isinstance(raised.value, getattr(gitops, "GitTimedOut", ()))
+    assert raised.value.timeout_seconds == 7
 
 
 def _finish_with(db, worker_factory, git: dict[str, Any]) -> dict[str, Any]:
