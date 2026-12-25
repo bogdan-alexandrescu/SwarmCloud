@@ -18,8 +18,12 @@
  * (Telemetry.tsx) beside it for platform admins only, the readers swarm-api's
  * platform telemetry view has.
  * Each tab has its own path, `/voice/settings` and `/voice/telemetry`, and
- * its own menu entry (owner's pick, 2026-11-08): the route says which tab
- * opens, and the tablist still switches between them in place.
+ * its own menu entry (owner's pick, 2026-11-08). THE TABLIST NO LONGER
+ * SWITCHES IN PLACE (issue 528): each tab is a link to its own path, so a
+ * plain press is App's push (Back returns to the tab before it), cmd-press
+ * opens a new browser tab, and the tab shown is the route's and nothing else.
+ * Someone Telemetry is not open to who opens /voice/telemetry is moved by App
+ * to /voice/settings in place, with one notice.
  *
  * ONLY TALK LISTENS, AND ONLY WHEN ASKED. Nothing asks for the microphone
  * until the person presses Start talking; Projects and Preferences open no
@@ -28,6 +32,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { loadMe } from '../api'
+import { FIXED } from '../paths'
 import { PageHead } from '../Shell'
 import { Absent } from '../primitives'
 import { VoicePreferences, VoiceStandingPreferences } from './Preferences'
@@ -122,20 +127,22 @@ export type VoiceSettingsTab = 'settings' | 'telemetry'
  * Settings and is shown Telemetry; anyone else sees Settings read only (or its
  * refusal, as swarm-api answers) and no Telemetry tab at all. Unread is not
  * "no": nothing is drawn until the identity read answers.
+ *
+ * THE TAB SHOWN IS THE `tab` PROP, the route's (issue 528). Each tab is an
+ * anchor to its own path with no click handler of its own: App's document
+ * click handler turns a plain press into a push. When Telemetry is refused,
+ * `onRefused` (App's) moves the route to Settings in place and nothing is
+ * drawn meanwhile, so Settings never shows under the /voice/telemetry
+ * address; mounted alone, without it, the screen draws Settings.
  */
-export function VoiceSettingsSectionScreen({ tab = 'settings' }: { tab?: VoiceSettingsTab }) {
+export function VoiceSettingsSectionScreen({ tab = 'settings', onRefused }: { tab?: VoiceSettingsTab; onRefused?: () => void }) {
   const open = useVoiceItOpen()
-  const [picked, setPicked] = useState<VoiceSettingsTab>(tab)
-  // A NEW ROUTE OPENS ITS OWN TAB: going from /voice/settings to
-  // /voice/telemetry keeps this component mounted, so the tab the route names
-  // replaces the one picked in place, during render rather than after a paint.
-  const [routed, setRouted] = useState<VoiceSettingsTab>(tab)
-  if (routed !== tab) {
-    setRouted(tab)
-    setPicked(tab)
-  }
-  if (open === null) return null
-  const shown: VoiceSettingsTab = open ? picked : 'settings'
+  const refused = open === false && tab === 'telemetry' && onRefused !== undefined
+  useEffect(() => {
+    if (refused) onRefused?.()
+  }, [refused, onRefused])
+  if (open === null || refused) return null
+  const shown: VoiceSettingsTab = open ? tab : 'settings'
   const tabs: readonly { key: VoiceSettingsTab; label: string }[] = open
     ? [
         { key: 'settings', label: 'Settings' },
@@ -147,9 +154,17 @@ export function VoiceSettingsSectionScreen({ tab = 'settings' }: { tab?: VoiceSe
       {tabs.length > 1 && (
         <div className="vtel-tabs" role="tablist" aria-label="Voice it settings">
           {tabs.map((t) => (
-            <button key={t.key} type="button" role="tab" id={`vtab-${t.key}`} aria-selected={t.key === shown} aria-controls={`vpanel-${t.key}`} className="vtel-tab" onClick={() => setPicked(t.key)}>
+            <a
+              key={t.key}
+              role="tab"
+              id={`vtab-${t.key}`}
+              href={FIXED[`voice/${t.key}`]}
+              aria-selected={t.key === shown}
+              aria-controls={`vpanel-${t.key}`}
+              className="vtel-tab"
+            >
               {t.label}
-            </button>
+            </a>
           ))}
         </div>
       )}

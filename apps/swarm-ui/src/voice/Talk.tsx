@@ -23,11 +23,14 @@
  * stop does not pause the screens of someone who is only talking. When the
  * session ends the call is hung up and nothing calls it.
  *
- * RESUME (§3.7). Projects.tsx hands over the project a Resume continues
- * (`takeResumedProject`); the first Start talking takes it and sends it as
- * `project_id`, so the session continues that project. It is kept until a
- * start succeeds, so a refused start (no mic, swarm-voice away) retries the
- * same project; after that, a start opens a new project.
+ * RESUME (§3.7) IS THE ADDRESS (issue 528). Projects' Resume links to
+ * /voice/talk?project=<id>; App hands that project to the session holder,
+ * whose next Start talking sends it as `project_id`, so the session continues
+ * that project, and a refused start (no mic, swarm-voice away) retries the
+ * same one. While a session is connecting or live, Talk keeps its project on
+ * the address by a replace (swarm-api may open another), and drops a value
+ * that is no project id. Nothing restores a live session after a reload: the
+ * address names the project the next Start talking continues.
  *
  * TWO MODES (the owner's choice, 4 November 2026). The start answers "live"
  * (an OpenAI API key is in the Voice it pool: the GPT-Live call above) or
@@ -108,10 +111,12 @@
  * person's next word wakes it (session.tsx). The why is the control's tooltip.
  */
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type MouseEvent } from 'react'
 
 import { USE_FIXTURES, type VoiceTraceTurnEvent } from '../api'
-import { Button, buttonClass, Segmented, ToneMark } from '../components'
+import { Button, ButtonLink, buttonClass, Segmented, ToneMark } from '../components'
+import { addressToPath } from '../paths'
+import { useRouteParam } from '../routeParam'
 import { CardList } from './CardList'
 import { type CaptionLine } from './captions'
 import { CostPill } from './CostPill'
@@ -152,14 +157,24 @@ const NONE_WORDS: Readonly<Record<string, string>> = {
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
 const named = (d: { kind: string; title: string | null }): string => (d.title ? `${d.kind} “${d.title}”` : d.kind)
 
-/** The turn in full on Telemetry, out of the router as the console's other navigations go. */
-function openTrace(sessionId: string, n: number): void {
-  window.history.pushState(null, '', `/voice/telemetry?${new URLSearchParams({ s: sessionId, open: String(n) })}`)
-  window.dispatchEvent(new PopStateEvent('popstate'))
+/** The turn in full on Telemetry: Telemetry's `?s=` and `?open=` (issue 528). */
+function traceHref(sessionId: string, n: number): string {
+  return addressToPath(`voice/telemetry?${new URLSearchParams({ s: sessionId, open: String(n) }).toString()}`)
+}
+
+/**
+ * A plain press on one of Talk's links navigates in the console through the
+ * session's `navigate`; a cmd/ctrl/shift/alt or middle press is the browser's
+ * (a new tab), as the console's other in-app links leave it.
+ */
+function inApp(e: MouseEvent<HTMLAnchorElement>, navigate: (to: string) => void): void {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+  e.preventDefault()
+  navigate(e.currentTarget.getAttribute('href') ?? '')
 }
 
 /** Debug mode's one line under the Stage: the last planner turn's outcome, what it drew and refused in its tooltip. */
-function TurnLine({ turn, sessionId }: { turn: VoiceTraceTurnEvent; sessionId: string | null }) {
+function TurnLine({ turn, sessionId, navigate }: { turn: VoiceTraceTurnEvent; sessionId: string | null; navigate: (to: string) => void }) {
   const cards = turn.drawn.length
   const out = [
     plural(cards, 'card'),
@@ -180,9 +195,9 @@ function TurnLine({ turn, sessionId }: { turn: VoiceTraceTurnEvent; sessionId: s
         </span>
       </TalkTip>
       {sessionId !== null && (
-        <Button kind="ghost" size="sm" onClick={() => openTrace(sessionId, turn.n)}>
+        <ButtonLink kind="ghost" size="sm" href={traceHref(sessionId, turn.n)} onClick={(e) => inApp(e, navigate)}>
           Trace
-        </Button>
+        </ButtonLink>
       )}
     </div>
   )
@@ -315,6 +330,17 @@ export function TalkPane() {
   // On screen, the pane reads Settings' engine and lets the mic's keys answer.
   useEffect(() => attach(), [attach])
 
+  // THE PROJECT ON THE ADDRESS (issue 528): a connecting or live session's
+  // project replaces `?project=` when they differ, and a value that is no
+  // project id is dropped; neither adds a Back step.
+  const [addressProject, setAddressProject] = useRouteParam<string | null>('project', { fallback: null, history: 'replace' })
+  useEffect(() => {
+    const running = phase === 'connecting' || phase === 'live'
+    if (running && projectId !== null && projectId.startsWith('vp_')) {
+      if (projectId !== addressProject) setAddressProject(projectId)
+    } else if (addressProject !== null && !addressProject.startsWith('vp_')) setAddressProject(null)
+  }, [phase, projectId, addressProject, setAddressProject])
+
   const speaking = textMode ? level !== null : voicePlaying || lines.some((l) => l.side === 'agent' && !l.final)
   const booting = speechMode && boot.length > 0
   const state: ScopeState = phase === 'connecting' || booting ? 'connecting' : live ? (speaking ? 'speaking' : 'listening') : 'idle'
@@ -416,7 +442,7 @@ export function TalkPane() {
       ) : (
         <TalkStage projectId={projectId} sessionId={live ? sessionId : null} live={live} feed={feed} />
       )}
-      {debug && turn !== null && <TurnLine turn={turn} sessionId={sessionId} />}
+      {debug && turn !== null && <TurnLine turn={turn} sessionId={sessionId} navigate={held.navigate} />}
 
       <div className="vt-presence" aria-label="Voice it">
         <div className="vt-core">

@@ -334,7 +334,7 @@ describe('where it sits', () => {
     fireEvent.pointerDown(ring(), { clientX: 900, clientY: 700, pointerId: 1 })
     fireEvent.pointerUp(ring(), { clientX: 900, clientY: 700, pointerId: 1 })
     expect(ring().getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByRole('button', { name: 'Open Voice it' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open Voice it' })).toBeNull()
     // A drag to the top left keeps it there.
     fireEvent.pointerDown(ring(), { clientX: 900, clientY: 700, pointerId: 1 })
     fireEvent.pointerMove(ring(), { clientX: 400, clientY: 300, pointerId: 1 })
@@ -363,7 +363,7 @@ describe('where it sits', () => {
 
     // Unfolded, "Open Voice it" goes to Talk.
     fireEvent.click(screen.getByRole('button', { name: /^Voice it, listening/ }), { detail: 0 })
-    fireEvent.click(screen.getByRole('button', { name: 'Open Voice it' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Open Voice it' }))
     expect(go).toHaveBeenCalledWith('voice/talk')
   })
 })

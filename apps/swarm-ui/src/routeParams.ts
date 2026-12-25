@@ -123,7 +123,20 @@ export type GitHubAccessView = (typeof GITHUB_ACCESS_VIEWS)[number]
 /** The repository chooser's Show filter, its `?only=` values (`all`: absent). */
 export const GITHUB_CHOOSER_ONLY = ['all', 'chosen'] as const
 export type GitHubChooserOnly = (typeof GITHUB_CHOOSER_ONLY)[number]
-
+/**
+ * Voice it › Telemetry's day-chart range, its `?range=` values (`30d`: absent).
+ * Thirty days is the default because it is the range the page opened on before
+ * it was on the address, so a bare /voice/telemetry draws what it always drew.
+ */
+export const VOICE_RANGES = ['7d', '30d', '90d'] as const
+export type VoiceRange = (typeof VOICE_RANGES)[number]
+/**
+ * Voice it › Telemetry's day-chart metric, its `?metric=` values (`minutes`:
+ * absent). Minutes talked is the default because it is the chart's first
+ * metric and the one the page drew before it was on the address.
+ */
+export const VOICE_DAY_METRICS = ['minutes', 'cost', 'utterances', 'p90', 'stockouts'] as const
+export type VoiceDayMetric = (typeof VOICE_DAY_METRICS)[number]
 
 /** A repository Graph's views, its `?view=` values (`modules`: absent). */
 export const REPO_GRAPH_VIEWS = ['modules', 'calls', 'tests'] as const
@@ -168,6 +181,20 @@ export const ROUTE_PARAMS = {
   'admin/people': { params: { workspace: text('replace'), person: text('push'), q: text('replace') } },
   // Admin › Setup's checklist step picked (issue 527), a step Back undoes.
   'admin/setup': { params: { step: text('push') } },
+  // VOICE IT (issue 528). Telemetry's picked session is an opened item, so
+  // Back closes it (push); the trace's open turn, the day chart's range and
+  // its metric are written in place (replace). Talk keeps the project it was
+  // opened on (replace: the conversation is the page, not a step). Settings,
+  // Projects and Preferences carry nothing, so a key on them is said and dropped.
+  'voice/telemetry': {
+    params: {
+      s: text('push'),
+      open: text('replace'),
+      range: oneOf<VoiceRange>(VOICE_RANGES, '30d', 'replace'),
+      metric: oneOf<VoiceDayMetric>(VOICE_DAY_METRICS, 'minutes', 'replace'),
+    },
+  },
+  'voice/talk': { params: { project: text('replace') } },
   // One schedule, its tab and its editor; the All tenants scope; New
   // schedule's preselected type; the proposes-only filter.
   'automate/schedules': {
@@ -748,10 +775,16 @@ export type LinkNoticeData =
   // Keys alone, where a value may be a one-time link's and is never shown (Config › Secrets, issue 526).
   | { kind: 'ignored-keys'; keys: string[] }
   | { kind: 'not-found'; thing: string }
+  // A page the reader may not see, opened by its link and moved to one they may (Voice it › Telemetry, issue 528).
+  | { kind: 'not-open'; thing: string }
 
-/** 'Ignored bogus=1' (several: 'Ignored a=1, b=2'; keys alone: 'Ignored a, b'), or '<Thing> in this link not found.' */
+/**
+ * 'Ignored bogus=1' (several: 'Ignored a=1, b=2'; keys alone: 'Ignored a, b'),
+ * '<Thing> in this link not found.', or '<Thing> is not open to you.'
+ */
 export function linkNoticeText(n: LinkNoticeData): string {
   if (n.kind === 'ignored') return `Ignored ${n.pairs.map(([k, v]) => k + '=' + v).join(', ')}`
   if (n.kind === 'ignored-keys') return `Ignored ${n.keys.join(', ')}`
+  if (n.kind === 'not-open') return `${n.thing} is not open to you.`
   return `${n.thing} in this link not found.`
 }
