@@ -350,7 +350,13 @@ anything else is `bad_depth`, and a rebase takes none.
   --stdin --fix-thin --strict`) and takes every depth-1 tip whose parents are
   now present out of `.git/shallow`. The base branch's history therefore
   costs exactly what it cost before archived issue 2442, and only when the agent asks for
-  it.
+  it. The same skip hits a deepened answer (a re-fetch, after a checkpoint
+  restore, of a tip the agent already merged): when an unshallowed line
+  still lacks a parent after the fetch, the worker indexes the bundle's pack
+  itself, and when the pack does not bring those parents it refuses
+  `fetch_failed` and puts the old `.git/shallow` back (issue 690). A cut-off
+  that is no longer in `.git/shallow` but whose parents are absent breaks
+  every history walk ("Could not read <sha>") and the end-of-task publish.
 * **A push.** A depth-1 tip IS a have for the push: the agent may build on
   it (`git reset --hard origin/main`, then commit). The bundle is then
   `HEAD ^<tip> ^<other haves>`, whose prerequisite is the tip; the bundle
