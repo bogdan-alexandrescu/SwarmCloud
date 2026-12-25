@@ -316,9 +316,13 @@ _RETRY_AFTER_PATTERNS = (
 # A RATE LIMIT IS NOT ONE OF THEM. A 429 or a REJECTED `rate_limit_event` is
 # `detect_rate_limit`'s, and is judged first; a refused credential is the
 # worker's (`auth`, `lifecycle`), judged second. What is left and matches below
-# is reported -- and the run fails exactly as it did before, as an ordinary
-# runner failure the task's attempts budget covers: nothing parks, nothing
-# moves, nothing halves.
+# is reported to the account's health record AND carried on the run's
+# `RunnerFailure` into result.json (`base.PROVIDER_ERROR_OUTPUT_KEY`), on a pool
+# account or none, where the worker ends the ATTEMPT retryably
+# (`Worker._record_finalised`, issue 625): the task goes back to READY from its
+# checkpoint while `max_attempts` lasts, so the task's attempts budget really
+# does cover it. It is still not a rate limit: nothing parks, nothing moves,
+# nothing halves (AIMD untouched).
 
 #: The kinds the runner writes to the account channel. The broker's
 #: `/account-error` route accepts these and `auth`, which the worker reports.
@@ -2637,6 +2641,7 @@ def run_cli_agent(
                 spend=spend,
             )
 
+        provider_error: dict[str, str] | None = None
         if run_result.exit_code != 0 or run_result.timed_out:
             if detect_credit_exhausted(combined):
                 # THE KEY'S CREDIT IS GONE (§5.2), judged before the rate
@@ -2678,13 +2683,16 @@ def run_cli_agent(
                 )
             # Neither: a provider error the CLI gave up on, if it is one. On a
             # pool account its kind goes to the channel for the account's
-            # health record (the worker reports it); the run fails below
-            # exactly as it always has. On no account there is no channel and
-            # nothing to report.
+            # health record (the worker reports it). On a pool account or none,
+            # the kind and its redacted line ride on the RunnerFailure below
+            # into result.json, and the worker ends the attempt retryably
+            # (issue 625); nothing parks, moves or halves.
             error = classify_account_error(combined)
-            if error is not None and run_watcher is not None:
-                run_watcher.error = {"kind": error[0], "message": error[1]}
-                run_watcher.write()
+            if error is not None:
+                provider_error = {"kind": error[0], "message": error[1]}
+                if run_watcher is not None:
+                    run_watcher.error = dict(provider_error)
+                    run_watcher.write()
         if run_result.timed_out:
             raise RunnerFailure(
                 f"{spec.name} timed out after {limits.timeout_seconds:.0f}s", spend=spend
@@ -2696,6 +2704,7 @@ def run_cli_agent(
                     result_reason=redact_text(scrub_text(_result_error(parsed_run), secrets)).text,
                 ),
                 spend=spend,
+                provider_error=provider_error,
             )
 
     def detection_text(raw: str, parsed_run: Any) -> str:
