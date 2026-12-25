@@ -24,6 +24,7 @@ import { act, configure, fireEvent, render, screen, waitFor, within } from '@tes
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { ROUTE_PARAMS } from '../routeParams'
+import { withWorkspace } from '../workspaceAddress'
 import { serve, visible } from './repofixture'
 
 const { ErrorBoundary } = await import('../ErrorBoundary')
@@ -66,12 +67,20 @@ async function freshGraph(): Promise<void> {
   vi.resetModules()
 }
 
-async function mountApp(path: string) {
+async function mountApp(path: string, holdMe?: Promise<void>) {
   serve((_m, url) => {
     if (url.includes('/v1/tenants/mine')) return { status: 200, body: [] }
     if (url.includes('/v1/tenants/me')) return { status: 200, body: me() }
     return null
   })
+  if (holdMe !== undefined) {
+    // The same stub, with /v1/tenants/me answered only once `holdMe` resolves.
+    const stub = globalThis.fetch
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/v1/tenants/me')) await holdMe
+      return stub(input, init)
+    }) as unknown as typeof fetch
+  }
   vi.stubEnv('VITE_LIVE', '1')
   await freshGraph()
   window.history.replaceState(null, '', path)
@@ -91,6 +100,52 @@ function notices(): string[] {
 
 const bar = () => window.location.pathname + window.location.search
 
+// THE ADDRESS ONCE IT HAS SETTLED. App names the workspace in hand on a scoped
+// page (`&workspace=eng`, issue 521) once /v1/tenants/me answers, some tens of
+// milliseconds after the route's own rewrite. Expecting the bar without it
+// passed only while `waitFor` happened to sample inside that window, and on a
+// loaded runner it sampled after and timed out at ten seconds. So each case
+// waits for the whole settled bar: the route's keys exactly, then the
+// workspace, as the last pair.
+const settled = (landed: string) => withWorkspace(landed, me().tenant.tenant_id)
+
+describe('the settled bar is reached in two steps', () => {
+  // The cause, shown rather than argued: with /v1/tenants/me held back, the
+  // route's rewrite lands the bar WITHOUT the workspace; releasing the answer
+  // adds `workspace=eng`. A bare `expect(bar()).toBe(landed)` can therefore
+  // only pass while it samples between the two, a window as wide as the
+  // tenants/me round trip.
+  it('rewrites first, names the workspace when /v1/tenants/me answers', async () => {
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const landed = '/capacity/llm-providers/plans?account=a'
+    await mountApp('/capacity/llm-providers/plans?account=a&view=timeline', held)
+    await waitFor(() => expect(bar()).toBe(landed))
+    expect(bar()).not.toBe(settled(landed))
+    release()
+    await waitFor(() => expect(bar()).toBe(settled(landed)))
+  })
+
+  // The old form of the nonsense?account=a case, run against the same hold:
+  // once /v1/tenants/me has answered, `expect(bar()).toBe(landed)` can never
+  // pass again, so on a runner where the answer beat the first sample it
+  // timed out. A short timeout here only keeps the demonstration quick.
+  it('the bare bar of the nonsense?account=a case never matches once the answer is in', async () => {
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const landed = '/capacity/llm-providers/plans?account=a'
+    await mountApp('/capacity/llm-providers/nonsense?account=a', held)
+    await waitFor(() => expect(bar()).toBe(landed))
+    release()
+    await waitFor(() => expect(bar()).toBe(settled(landed)))
+    await expect(waitFor(() => expect(bar()).toBe(landed), { timeout: 300 })).rejects.toThrow()
+  })
+})
+
 describe('LLM providers carries account and no view', () => {
   it('the registry\'s entry has account alone', () => {
     expect(Object.keys(ROUTE_PARAMS['capacity/llm-providers'].params)).toEqual(['account'])
@@ -104,7 +159,7 @@ describe('LLM providers carries account and no view', () => {
   it.each(CASES)('%s says Ignored view=timeline and keeps only ?account=', async (path, landed) => {
     await mountApp(path)
     await waitFor(() => expect(notices()).toEqual(['Ignored view=timeline']))
-    await waitFor(() => expect(bar()).toBe(landed))
+    await waitFor(() => expect(bar()).toBe(settled(landed)))
   })
 })
 
@@ -118,14 +173,14 @@ describe('a sub-page segment that is not one', () => {
   it.each(CASES)('%s opens Plans with one Page notice', async (path, landed) => {
     await mountApp(path)
     await waitFor(() => expect(notices()).toEqual(['Page in this link not found.']))
-    await waitFor(() => expect(bar()).toBe(landed))
+    await waitFor(() => expect(bar()).toBe(settled(landed)))
     await screen.findByRole('heading', { level: 1, name: 'LLM Providers' })
   })
 
   it('with an ignored key too, keeps one notice: the not-found one', async () => {
     await mountApp('/capacity/llm-providers/nonsense?bogus=1')
     await waitFor(() => expect(notices()).toEqual(['Page in this link not found.']))
-    await waitFor(() => expect(bar()).toBe('/capacity/llm-providers/plans'))
+    await waitFor(() => expect(bar()).toBe(settled('/capacity/llm-providers/plans')))
   })
 
   const PLAIN = ['/capacity/llm-providers', '/capacity/llm-providers/plans', '/capacity/llm-providers/api-keys', '/capacity/accounts', '/#capacity/accounts']
