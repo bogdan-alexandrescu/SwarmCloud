@@ -8,7 +8,8 @@ with HOME the work directory either way and `--model` the Job's `MODEL`.
 Its environment is built from scratch by `cliagent.run_cli_agent`, not
 inherited. It holds the platform's own values (`PATH`, `HOME`, the locale,
 `TERM`, `CI`, `NO_COLOR`, `SWARM_ARTIFACTS_DIR`, `SWARM_WORK_DIR`, and this
-runner's `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`), one provider credential,
+runner's `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` and
+`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`), one provider credential,
 and exactly these from the worker's own environment: `TMPDIR`; `HTTPS_PROXY`,
 `HTTP_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` when set (the two proxy
 URLs registered for redaction, since one can embed a password); and, when set,
@@ -367,6 +368,22 @@ from .cliagent import (
 #: The CLI's documented switch for every background-task feature: the Bash and
 #: subagent `run_in_background` parameter, auto-backgrounding and Ctrl+B.
 NO_BACKGROUND_ENV = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"
+
+#: The CLI's own way of saying that continuing a session under another account
+#: is intended. From 2.1.341 (and 2.1.348 for a plan chat continued on a Console
+#: key) `claude -p` stops before continuing a session another account or API
+#: key started, unless given `--allow-account-switch` or this variable. The
+#: worker does exactly that on purpose: the swap at a turn boundary resumes the
+#: session on the account the quota broker moved the attempt to, and the
+#: finish, wrap-up, repair, pre-publish, answered-question and next-attempt
+#: resumes may all run on an account other than the session's first. That
+#: rotation is the platform's own, within the pool accounts the task's tenant
+#: may use; this switch changes nothing about which account an attempt is
+#: given. The variable, not the flag: a release before 2.1.341 ignores an
+#: unknown variable but refuses an unknown flag, and the worker does not know
+#: the image's CLI version when it builds argv. A platform constant in the
+#: runner's `extra_env`, never read from the environment or a caller.
+ACCOUNT_SWITCH_ENV = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
 
 #: Where the generated settings and hook live: in the attempt's `work/`, which
 #: is HOME, never in the checkout (the harvest's patch) nor in `artifacts/`.
@@ -2284,7 +2301,7 @@ def body(ctx: RunnerContext) -> dict[str, Any]:
     # where there are no repository settings to apply.
     if ctx.repo_dir is not None:
         trust_workspace(Path(ctx.work_dir), agent_working_directory(ctx))
-    env = {NO_BACKGROUND_ENV: "1"}
+    env = {NO_BACKGROUND_ENV: "1", ACCOUNT_SWITCH_ENV: "1"}
     # The hand-off's variables, which the lifecycle sets only for an attempt
     # with a spool (`handoff.prepare`): what `swarm-handoff` and the agent's
     # Playwright read in the Bash tool (module docstring).
