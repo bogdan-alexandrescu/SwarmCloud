@@ -166,6 +166,23 @@ owns. Never the only tab: when every page would go, none does. It runs on a
 task of its own, because the reader must not wait on a reply, and only while
 the agent is not held.
 
+THE LAST PAGE (issue 683). Headed Chromium quits, with exit code 0, when its
+last window closes, and the gate counts every exit as a crash. MEASURED on two
+tasks on 2026-12-18: after the sweep above the agent's own page was the only
+tab, its script did Playwright's ordinary `new_page()` ... `close()`, and
+Chromium exited with code 0 three times 20 s apart, then live_browser_crashed,
+on every attempt. So before the proxy forwards an agent's `Target.closeTarget`,
+`Page.close` or `Target.disposeBrowserContext` (in `_forward`, so a close held
+through control is covered too) it reads `Target.getTargets`; when no page
+would be left -- leaving out the ones being closed, closes already forwarded
+and not yet answered, and pages in a context the gate owns -- it first opens
+an about:blank in the default context, in the background, and only then
+forwards the close. That blank is the gate's, like the launch tab: never one
+of the agent's targets. If the list cannot be read the blank is opened anyway;
+if the blank cannot be opened the close is refused (`last_page`), never
+forwarded. One lock serialises these checks, so two closes cannot each count
+the other's page as the one left. `Browser.close` stays denied.
+
 THE AGENT'S POINTER (LB-CURSOR; part of archived issue 1030). The x and y of every
 `Input.dispatchMouseEvent` the proxy forwards are handed to `on_pointer`, so
 the gate can paint the pointer where the agent left it (pointer.py). They go
@@ -360,8 +377,9 @@ def split_client(target: str) -> tuple[str, str | None]:
 
 #: Why the proxy refused an agent method, as the timeline names it: the method
 #: policy (cdppolicy.py), a session the agent's connection does not own, or a
-#: request body from a request made while a person was in control (§5.4.3).
-REFUSAL_CAUSES = ("method_policy", "not_its_session", "control_window_request")
+#: request body from a request made while a person was in control (§5.4.3),
+#: or a close of the browser's last page the gate could not keep (THE LAST PAGE).
+REFUSAL_CAUSES = ("method_policy", "not_its_session", "control_window_request", "last_page")
 
 
 def action_url(raw: Any) -> str | None:
@@ -675,6 +693,11 @@ class CdpProxy:
         self._agent_targets: set[str] = set()
         self._blank_swept = False
         self._sweeps: set[asyncio.Task[None]] = set()
+        #: The last page (module docstring): one close checked and forwarded
+        #: at a time, and the targets each forwarded close (by command id) is
+        #: still closing until Chromium answers it.
+        self._close_lock = asyncio.Lock()
+        self._closes_in_flight: dict[int, set[str]] = {}
 
     # ------------------------------------------------------------------ state
 
@@ -842,6 +865,7 @@ class CdpProxy:
             task.cancel()
         self._contexts.clear()
         self._journals.clear()
+        self._closes_in_flight.clear()
         pending, self._pending = self._pending, {}
         for entry in pending.values():
             if entry.future is not None and not entry.future.done():
@@ -1008,11 +1032,24 @@ class CdpProxy:
             self._scripts.removed_binding(session, params["name"])
         elif method == "Target.setAutoAttach" and session == connection.browser_session:
             connection.auto_attach = bool(params.get("autoAttach"))
-        self._note(method, params)
-        if method == "Input.dispatchMouseEvent":
-            self._pointer(params)
-        pending = _Pending(connection, message["id"], method, session, agent_session, params, None)
-        await self._write(self._allocate(pending), method, params, session)
+        closes = method in _CLOSE_METHODS
+        if closes:
+            await self._close_lock.acquire()
+        try:
+            closing = await self._keep_a_page(connection, message, params) if closes else set()
+            if closing is None:
+                return
+            self._note(method, params)
+            if method == "Input.dispatchMouseEvent":
+                self._pointer(params)
+            pending = _Pending(connection, message["id"], method, session, agent_session, params, None)
+            command_id = self._allocate(pending)
+            if closing:
+                self._closes_in_flight[command_id] = closing
+            await self._write(command_id, method, params, session)
+        finally:
+            if closes:
+                self._close_lock.release()
 
     # --------------------------------------------------------- from Chromium
 
@@ -1021,6 +1058,7 @@ class CdpProxy:
             # Never waits: the guard answers each pause on a task of its own.
             self._qa_guard.on_event(message)
         if "id" in message:
+            self._closes_in_flight.pop(message["id"], None)
             pending = self._pending.pop(message["id"], None)
             if pending is not None:
                 await self._on_response(pending, message)
@@ -1166,6 +1204,48 @@ class CdpProxy:
         for target in blank:
             if await self._call_quietly("Target.closeTarget", {"targetId": target}, None) is not None:
                 log.info("live gate: closed the launch's blank tab %s", target)
+
+    def _closed_by(self, connection: AgentConnection, message: Mapping[str, Any], params: Mapping[str, Any],
+                   pages: list[Mapping[str, Any]]) -> set[str]:
+        """The page targets an agent's close (`_CLOSE_METHODS`) would close."""
+        method = message["method"]
+        if method == "Target.closeTarget":
+            target = params.get("targetId")
+            return {target} if isinstance(target, str) and target else set()
+        if method == "Page.close":
+            session = message.get("sessionId")
+            target = connection.sessions.get(session, "") if isinstance(session, str) else ""
+            return {target} if target else set()
+        context = params.get("browserContextId")
+        return {str(i.get("targetId")) for i in pages if context and i.get("browserContextId") == context}
+
+    async def _keep_a_page(self, connection: AgentConnection, message: Mapping[str, Any],
+                           params: Mapping[str, Any]) -> set[str] | None:
+        """THE LAST PAGE (module docstring), under `_close_lock`: the targets
+        the agent's close will close, after opening the gate's about:blank
+        first when no page would be left; None when the close was refused
+        because that blank could not be opened (the agent is answered here)."""
+        method = message["method"]
+        reply = await self._call_quietly("Target.getTargets", {}, None)
+        infos = reply.get("targetInfos") if reply is not None else None
+        pages = [i for i in infos if isinstance(i, Mapping) and i.get("type") == "page"] if isinstance(infos, list) else []
+        closing = self._closed_by(connection, message, params, pages)
+        going = closing.union(*self._closes_in_flight.values())
+        if any(i.get("targetId") not in going and i.get("browserContextId") not in self._gate_contexts for i in pages):
+            return closing
+        # No page would be left, or the list could not be read: the blank
+        # first. Nobody's, like the launch tab: never in `_agent_targets`.
+        blank = await self._call_quietly("Target.createTarget", {"url": "about:blank", "background": True}, None)
+        if blank is None:
+            self._record("cdp_method_refused", {"method": method, "cause": "last_page"})
+            self._note(method, params, "last_page")
+            await self._reply_error(connection, message, (
+                f"refused by the live gate: {method} would close the browser's last page, which ends "
+                "the platform's browser, and the gate could not open a page to keep it"))
+            return None
+        self._record("cdp_last_page_kept", {"method": method})
+        log.info("live gate: opened a blank page before the agent's %s closed the last one", method)
+        return closing
 
     def _track_contexts(self, session: str, method: str, params: Mapping[str, Any]) -> None:
         contexts = self._contexts.setdefault(session, {})
@@ -1621,6 +1701,8 @@ class CdpProxy:
 
 #: The methods whose result is a response body (`qa_identity_body`).
 _BODY_METHODS = frozenset({"Network.getResponseBody", "Fetch.getResponseBody"})
+#: The agent's methods that can close the browser's last page (THE LAST PAGE).
+_CLOSE_METHODS = frozenset({"Target.closeTarget", "Page.close", "Target.disposeBrowserContext"})
 
 
 class _Scrubber(Protocol):
