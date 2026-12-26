@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
 
 import pytest
+from swarm_common.models import EndCause
 from swarm_common.profiles import RUNNER_PROFILES
 
 from swarm_api import failuredigest as fd
@@ -494,6 +495,86 @@ def test_an_expired_await_input_step_and_the_steps_its_sweep_cancelled_are_skipp
     assert {"crash", "fsib1", "fsib2", "crash2", "msib"} <= reviewed_ids(digest)
     assert "wf_f" not in digest.skipped[fd.QUESTION_UNANSWERED]
     assert not any(n for r, n in digest.doc["skipped"].items() if r != fd.QUESTION_UNANSWERED)
+
+
+def expired_loop(task_id: str, phase: str = "fix_changed_nothing", **fields: Any) -> dict[str, Any]:
+    """A fix loop as `scheduler.loop._expire_fix_loop` ends it, 7 days after its person-park."""
+    doc = {"runner_profile": "fix-loop", "end_cause": "fix_loop_exhausted",
+           "last_error": "fix_loop_exhausted: nobody added a round or stopped the loop within "
+                         f"604800 seconds of its park ({phase})"}
+    doc.update(fields)
+    return task(task_id, **doc)
+
+
+@pytest.mark.parametrize("phase", ["fix_changed_nothing", "fix_loop_exhausted"])
+def test_a_fix_loop_nobody_came_back_to_is_a_persons_silence(phase: str):
+    """issue 714: the owner's Q3 (c) ends a loop nobody comes back to FAILED."""
+    loop = expired_loop("loop", phase)
+    # MUTATION: drop the FAILED branch of `_question_unanswered` and this is None.
+    assert fd.skip_rule(loop, docs_of(loop)) == fd.QUESTION_UNANSWERED
+
+
+def test_an_expired_fix_loop_takes_its_merge_step_and_workflow_with_it():
+    loop = expired_loop("loop", workflow_id="wf_l")
+    merge = task("merge", state="CANCELLED", runner_profile="merge", end_cause="cancelled_parent",
+                 depends_on=["loop"], workflow_id="wf_l", last_error="parent loop ended FAILED")
+    sib = swept("sib", "wf_l")
+    workflow = {"workflow_id": "wf_l", "tenant_id": OTHER, "state": "FAILED", "updated_at": at(1),
+                "steps": [{"step_id": s, "task_id": s} for s in ("loop", "merge", "sib")]}
+    digest = build(docs_of(loop, merge, sib, events=[sweep_event("sib", "wf_l", ("loop", "loop", "FAILED"))],
+                           workflows=[workflow]))
+    # MUTATION: drop the fix-loop expiry branch of `_question_unanswered` and all four are reviewed.
+    # MUTATION: drop the CANCELLED_PARENT branch and "merge" is reviewed.
+    # MUTATION: drop the WORKFLOW_SWEEP branch and "sib" is reviewed.
+    # MUTATION: drop the workflow fold and wf_l (FAILED only because of the silence) is reviewed.
+    assert set(digest.skipped[fd.QUESTION_UNANSWERED]) == {"loop", "merge", "sib", "wf_l"}
+    assert reviewed_ids(digest) == set()
+    assert not any(n for r, n in digest.doc["skipped"].items() if r != fd.QUESTION_UNANSWERED)
+
+
+_EXPIRY = "fix_loop_exhausted: nobody added a round or stopped the loop within 604800 seconds of its park"
+
+
+@pytest.mark.parametrize("fields", [
+    # MUTATION: skip every phase (no FIX_LOOP_UNATTENDED_PHASES check) and the defect phases are skipped.
+    pytest.param({"last_error": f"{_EXPIRY} (round_failed)"}, id="round_failed"),
+    pytest.param({"last_error": f"{_EXPIRY} (review_unreadable)"}, id="review_unreadable"),
+    pytest.param({"last_error": f"{_EXPIRY} (round_refused)"}, id="round_refused"),
+    pytest.param({"last_error": f"{_EXPIRY} (fix_loop_something_new)"}, id="unknown_phase"),
+    pytest.param({"last_error": _EXPIRY}, id="no_phase"),
+    pytest.param({"last_error": f"{_EXPIRY} (fix_changed_nothing) (round_failed)"}, id="last_phase_counts"),
+    # MUTATION: search the suffix unanchored and this one is skipped.
+    pytest.param({"last_error": f"{_EXPIRY} (fix_changed_nothing) and more"}, id="phase_not_final"),
+    # MUTATION: match on the end cause alone and a person's stop is skipped.
+    pytest.param({"last_error": "fix_loop_exhausted: pat@example.com stopped the fix loop "
+                                "on its last verdict"}, id="a_persons_stop"),
+    # MUTATION: drop the profile check and this one is skipped.
+    pytest.param({"runner_profile": "claude-code"}, id="not_a_fix_loop"),
+    # MUTATION: drop the end-cause check and this one is skipped.
+    pytest.param({"end_cause": "runner_error"}, id="another_end_cause"),
+    # MUTATION: `in` for `startswith` and this one is skipped.
+    pytest.param({"last_error": f"runner said: {_EXPIRY} (fix_changed_nothing)"}, id="mentioned_later"),
+])
+def test_a_fix_loop_ended_any_other_way_is_still_reviewed(fields: dict[str, Any]):
+    loop = expired_loop("loop", workflow_id="wf_l", **fields)
+    # Behind an end that is reviewed, the cancelled merge step is reviewed too.
+    merge = task("merge", state="CANCELLED", runner_profile="merge", end_cause="cancelled_parent",
+                 depends_on=["loop"], workflow_id="wf_l", last_error="parent loop ended FAILED")
+    docs = docs_of(loop, merge)
+    assert fd.skip_rule(loop, docs) is None
+    assert fd.skip_rule(merge, docs) is None
+    assert reviewed_ids(build(docs)) == {"loop", "merge"}
+
+
+def test_the_expiry_text_is_the_schedulers():
+    """issue 714: neither image carries the other, so the sentence is restated and held equal here."""
+    from scheduler import loop
+    from swarm_api import fixloop
+
+    # MUTATION: reword either side and this fails.
+    assert fd.FIX_LOOP_UNATTENDED_ERROR == f"{EndCause.FIX_LOOP_EXHAUSTED.value}: {loop.FIX_LOOP_UNATTENDED}"
+    assert fd.FIX_LOOP_UNATTENDED_PHASES == {"fix_changed_nothing", "fix_loop_exhausted"}
+    assert fd.FIX_LOOP_UNATTENDED_PHASES <= set(fixloop.PERSON_PHASES)
 
 
 def test_is_person_names_people_only():
