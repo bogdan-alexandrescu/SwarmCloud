@@ -149,15 +149,16 @@ run "each_model_class_is_pinned_to_an_id_of_its_own_family" {
 
   # The owner's pins of 2026-10-17 (Q3), fable re-pinned to claude-fable-5-2
   # by the owner on 2026-11-23, opus re-pinned to claude-opus-5-6 by the
-  # owner on 2026-12-23 (made on 2026-12-26).
+  # owner on 2026-12-23 (made on 2026-12-26), sonnet re-pinned to
+  # claude-sonnet-5-6 by the owner on 2026-12-25 (made on 2026-12-26).
   assert {
     condition = local.runner_models == {
       opus   = "claude-opus-5-6"
       fable  = "claude-fable-5-2"
-      sonnet = "claude-sonnet-5-5"
+      sonnet = "claude-sonnet-5-6"
       haiku  = "claude-haiku-5-5"
     }
-    error_message = "the class pins are the owner's of 2026-10-17, 2026-11-23 and 2026-12-23: opus claude-opus-5-6, fable claude-fable-5-2, sonnet claude-sonnet-5-5, haiku claude-haiku-5-5"
+    error_message = "the class pins are the owner's of 2026-10-17, 2026-11-23, 2026-12-23 and 2026-12-25: opus claude-opus-5-6, fable claude-fable-5-2, sonnet claude-sonnet-5-6, haiku claude-haiku-5-5"
   }
 }
 
