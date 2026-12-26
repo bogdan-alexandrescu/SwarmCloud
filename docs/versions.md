@@ -279,6 +279,35 @@ carries the purl `pkg:golang/golang.org/x/net@v0.63.0`, because trivy matches
 With the file as committed, the same scan reports zero findings and exits 0.
 No other finding was reported in these four binaries.
 
+### Speech image (`apps/swarm-speech`)
+
+The speech server's closure is its own lock, `apps/swarm-speech/uv.lock`
+(Linux x86_64, Python 3.11; `apps/swarm-speech/Dockerfile` installs it by
+hash). vLLM is an exact pin in `apps/swarm-speech/pyproject.toml`, whose
+comment says why each move was made; transformers is not pinned there: it
+moves only within the range the locked vLLM allows.
+
+| Package | Locked | Why this version |
+|---|---|---|
+| `vllm` | **0.35.0** | the smallest step that admits a fixed transformers (2026-12-26): 0.33.0 caps transformers below 5.21.0, 0.34.0 below 5.23.0, 0.35.0 below 5.26.0; torch stays 2.14.0 (CUDA 13, NVIDIA driver 580 or later); 0.36.0 (2026-12-25) is inside the 14-day release-age quarantine. Before that 0.33.0 (2026-11-06), which fixed CVE-2026-22778 and CVE-2026-114053 of 0.14.0 |
+| `transformers` | **5.25.1** | the newest release vLLM 0.35.0 allows; fixes CVE-2026-145808 (HIGH, fixed in 5.25.0), on which the release's scan refused the image at 5.20.2 (2026-12-26) |
+
+**2026-12-26.** The release's image scan refused swarm-speech on one finding,
+CVE-2026-145808 in transformers 5.20.2. Raising vLLM to 0.35.0 and re-locking
+with `uv lock --upgrade-package transformers` moved transformers to 5.25.1,
+and with them only what vLLM 0.35.0's exact pins and raised floors require:
+compressed-tensors, flashinfer-python, humming-kernels, huggingface-hub (2.x;
+vLLM now needs 2.0.0 or later), nvidia-cudnn-frontend, pynvvideocodec,
+torchaudio, torchvision and xgrammar; the nvidia-cuda-nvcc, -cccl, -crt and
+nvvm wheels now follow torch's `cuda-toolkit` 13.0 pins (13.0.x, from 13.5.x
+under humming-kernels 0.1.19); interegular and lm-format-enforcer left,
+kernels (transformers), tomlkit (kernels) and portalocker (flashinfer) came in.
+trivy 0.77.0 (DB of 2026-12-26 01:21Z, `rootfs --scanners vuln --severity
+HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml`) over the
+locked closure installed as the Dockerfile installs it reports zero findings
+(257 Python packages read); over the previous lock the same filter reports
+exactly the one finding. `.trivyignore.yaml` gained no entry.
+
 ---
 
 ## 1. Node: 24, not 20 — a deliberate departure

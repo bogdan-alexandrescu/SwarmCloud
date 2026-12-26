@@ -37,7 +37,17 @@ dependencies = [
     # bundled node_modules carried follow-redirects 1.16.0 (CVE-2026-111755).
     # Exact pins: LLM.generate's request shape and KPipeline's signature are read
     # from these versions' source (engines.py); a newer release is a deliberate bump.
-    "vllm==0.33.0",
+    # Moved to vLLM 0.35.0 for the image scan of 2026-12-26: transformers 5.20.2
+    # carries CVE-2026-145808 (HIGH; fixed in 5.25.0), and vLLM 0.33.0 caps
+    # transformers below 5.21.0 and 0.34.0 below 5.23.0. 0.35.0 (transformers
+    # <5.26.0) is the smallest step that admits the fix, and keeps torch 2.14.0,
+    # so CUDA 13 and the driver floor of 580 above hold; 0.36.0 is inside the
+    # 14-day release-age quarantine. Its Qwen3-ASR model and LLM.generate's
+    # request shape are as engines.py reads them. 0.35.0 takes Qwen3ASRConfig
+    # from transformers, which alone ignores the checkpoint's nested
+    # thinker_config; vLLM's own loader (transformers_utils/config.py) flattens
+    # it, and gave the pinned 0.6B config.json its own sizes (measured).
+    "vllm==0.35.0",
     # pillow 12.3.0: CVE-2026-112393 (CRITICAL heap overflow) and CVE-2026-112390
     # (HIGH), both fixed in 13.0.0. vLLM and Kokoro's stack bring it.
     "pillow>=13.0.0",
