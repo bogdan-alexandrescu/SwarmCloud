@@ -947,7 +947,7 @@ also name a **model class**, one of four classes from the frozen
 |---|---|---|
 | `opus` | `claude-opus-5-6` (from `claude-opus-5-5`, owner 2026-12-23, made 2026-12-26) | the default: coding and implementation |
 | `fable` | `claude-fable-5-2` (from `claude-fable-5-1`, owner 2026-11-23) | planning |
-| `sonnet` | `claude-sonnet-5-5` | summarising, reformatting |
+| `sonnet` | `claude-sonnet-5-6` (from `claude-sonnet-5-5`, owner 2026-12-25, made 2026-12-26) | summarising, reformatting |
 | `haiku` | `claude-haiku-5-5` | classifying, extracting |
 
 How a step gets its model, and what refuses it:
