@@ -18,7 +18,7 @@ the same session with the answer? The answer is **yes**, with one flag the runne
 ## How it was measured
 
 The CLI pinned when this was measured was `@anthropic-ai/claude-code` **2.1.283** (`images/agent-runtime-base/Dockerfile`,
-`CLAUDE_CODE_VERSION`, 2.1.330 since 2026-11-23), the same binary as the spike's container. The container has no model credentials, so the
+`CLAUDE_CODE_VERSION`, 2.1.358 since 2026-12-24), the same binary as the spike's container. The container has no model credentials, so the
 real CLI was pointed at a local fake of the Messages API (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`, a key built
 at run time). The fake records every request body (so the tools offered to the model are read off the wire, not off
 the CLI's own report) and scripts the model: it answers the first main-loop request with an `AskUserQuestion` tool
