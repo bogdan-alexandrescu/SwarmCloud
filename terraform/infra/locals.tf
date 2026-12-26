@@ -396,17 +396,18 @@ locals {
   #
   # fable MOVED to claude-fable-5-2 (owner decision of 2026-11-23) from
   # claude-fable-5-1. opus MOVED to claude-opus-5-6 on 2026-12-26 from
-  # claude-opus-5-5 (owner decision of 2026-12-23). Re-pinning a class
-  # follows the checklist in docs/versions.md ("Re-pinning a model class"):
-  # the canary on dev first, the price in the live `model_prices` setting,
-  # then this edit and a release; rollback is reverting this line and
-  # releasing.
+  # claude-opus-5-5 (owner decision of 2026-12-23). sonnet MOVED to
+  # claude-sonnet-5-6 on 2026-12-26 from claude-sonnet-5-5 (owner decision of
+  # 2026-12-25). Re-pinning a class follows the checklist in docs/versions.md
+  # ("Re-pinning a model class"): the canary on dev first, the price in the
+  # live `model_prices` setting, then this edit and a release; rollback is
+  # reverting this line and releasing.
   # tests/unit/scripts/test_model_pins.py holds every class-pin literal under
   # apps/ (the voice planner's default among them) equal to this map.
   runner_models = {
     opus   = "claude-opus-5-6"
     fable  = "claude-fable-5-2"
-    sonnet = "claude-sonnet-5-5"
+    sonnet = "claude-sonnet-5-6"
     haiku  = "claude-haiku-5-5"
   }
 
