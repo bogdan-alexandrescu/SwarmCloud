@@ -290,6 +290,12 @@ FIX_LOOP_PROFILE = "fix-loop"
 #: hand-off dead-letter (b). The park holds nothing while it waits
 #: (invariant 1), so the bound is about a loop nobody comes back to, not cost.
 FIX_LOOP_PARK_MAX_SECONDS = 7 * 86_400
+#: What `_expire_fix_loop` writes in `last_error`, after the end cause and
+#: before the bound and the park phase. swarm-api's failure digest restates it
+#: (`failuredigest.FIX_LOOP_UNATTENDED_ERROR`) to tell this end, a person's
+#: silence, from a defect: the scheduler image does not carry swarm_api and the
+#: swarm-api image does not carry scheduler; a test holds them equal.
+FIX_LOOP_UNATTENDED = "nobody added a round or stopped the loop"
 #: The `park_phase`s of a fix loop's person-park (§4.4's decision table):
 #: every `fix_loop_*` phase, and on a fix-loop agent these four, which do not
 #: carry the prefix.
@@ -3346,7 +3352,7 @@ class Scheduler:
             return
         cause = EndCause.FIX_LOOP_EXHAUSTED
         text = (
-            f"{cause.value}: nobody added a round or stopped the loop within "
+            f"{cause.value}: {FIX_LOOP_UNATTENDED} within "
             f"{FIX_LOOP_PARK_MAX_SECONDS} seconds of its park ({phase})"
         )
         if task.cancel_requested:
