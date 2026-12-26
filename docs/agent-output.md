@@ -894,7 +894,7 @@ Two differences were choices.
 | `$SWARM_ARTIFACTS_DIR` | `/workspace/<attempt>/artifacts`, named in the prompt line | the same |
 | staged `input_from` files | in `work/`, so a relative name finds them | in `work/`, named in the prompt by absolute path |
 | `./artifacts` | `work/artifacts`, a link to `$SWARM_ARTIFACTS_DIR` | `work/repo/artifacts`, the same link, hidden from git; `work/artifacts` stays too |
-| `--model` (claude-code) | the execution's `MODEL`: the pin of the step's model class, `claude-opus-5-5` unless the step names another | the same |
+| `--model` (claude-code) | the execution's `MODEL`: the pin of the step's model class, `claude-opus-5-6` unless the step names another | the same |
 
 **The agent starts in the checkout.** Locally, Claude Code starts in the
 repository and loads its `CLAUDE.md` by itself. Here it started in `work/` with
@@ -945,7 +945,7 @@ also name a **model class**, one of four classes from the frozen
 
 | class | pinned ID | meant for |
 |---|---|---|
-| `opus` | `claude-opus-5-5` | the default: coding and implementation |
+| `opus` | `claude-opus-5-6` (from `claude-opus-5-5`, owner 2026-12-23, made 2026-12-26) | the default: coding and implementation |
 | `fable` | `claude-fable-5-2` (from `claude-fable-5-1`, owner 2026-11-23) | planning |
 | `sonnet` | `claude-sonnet-5-5` | summarising, reformatting |
 | `haiku` | `claude-haiku-5-5` | classifying, extracting |
