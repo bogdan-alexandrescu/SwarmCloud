@@ -2807,7 +2807,7 @@ function CompactRow({
 
   // THE SUB-LINE'S WHOLE TEXT IS ITS TITLE (BT-017, archived issue 2423): on a desktop row
   // the line is one line cut at its end, and the part cut is the owner, so
-  // `… · claude-opus-5-5 · b…` named nobody. Its facts in the line's order,
+  // `… · claude-opus-5-6 · b…` named nobody. Its facts in the line's order,
   // with the owner's whole address where the line prints the name before @.
   const subSaid = [
     stateWord,

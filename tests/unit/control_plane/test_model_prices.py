@@ -138,6 +138,26 @@ def test_the_setting_is_seeded_with_todays_figures_from_code(client):
     assert opus["as_of"] == "2026-10-05"
 
 
+def test_the_seed_prices_the_opus_pin_and_the_former_one_at_the_same_figures():
+    """The owner's opus re-pin of 2026-12-23 (made 2026-12-26): the seed prices
+    claude-opus-5-6, the class's pin, AND keeps claude-opus-5-5, the former
+    pin, so tasks already recorded on it stay priced; both at $4 in, $20 out,
+    $0.20 cache read."""
+    new = modelprices.SEED["claude-opus-5-6"]
+    old = modelprices.SEED["claude-opus-5-5"]
+
+    assert tuple(new[r] for r in modelprices.RATES) == (4.0, 20.0, 0.20, 5.0)
+    assert tuple(old[r] for r in modelprices.RATES) == tuple(new[r] for r in modelprices.RATES)
+    assert new["as_of"] == "2026-12-24"
+    assert old["as_of"] == "2026-10-05"
+    assert modelprices.entry(new) == new
+    # The same usage costs the same on either, and neither is "cost not reported".
+    seeded = modelprices.table(None, present=False)
+    on_new = modelprices.estimate_cost({"claude-opus-5-6": USAGE}, seeded)
+    on_old = modelprices.estimate_cost({"claude-opus-5-5": USAGE}, seeded)
+    assert on_new is not None and on_new == pytest.approx(on_old) == pytest.approx(OPUS_TODAY)
+
+
 def test_the_seed_prices_sonnet_5_5_and_haiku_5_5_from_the_saved_pricing_page():
     """the owner, 6 November 2026: the seed lists the sonnet and haiku classes'
     pins at the provider's published figures, Haiku 5.5 with both of its

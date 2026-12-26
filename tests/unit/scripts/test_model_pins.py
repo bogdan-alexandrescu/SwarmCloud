@@ -42,7 +42,7 @@ SKIP_DIRS = {"node_modules", "tests", "test", "__tests__", "dist", "build", ".ve
 FILE_EXCEPTIONS = {
     "apps/swarm-api/swarm_api/modelprices.py":
         "the price seed lists every model the platform prices, current and retired: "
-        "a former pin (claude-fable-5-1) stays so tasks recorded on it are still priced",
+        "a former pin (claude-fable-5-1, claude-opus-5-5) stays so tasks recorded on it are still priced",
 }
 
 #: (file, id) -> why that file names a class's model that is not its pin.
@@ -108,12 +108,14 @@ def literal_ids() -> dict[tuple[str, str], list[int]]:
     return seen
 
 
-def test_the_map_names_one_pin_per_class_and_fable_is_5_2():
+def test_the_map_names_one_pin_per_class_fable_is_5_2_and_opus_5_6():
     pins = runner_models()
 
     assert set(pins) == {"opus", "fable", "sonnet", "haiku"}
     # The owner's re-pin of 2026-11-23.
     assert pins["fable"] == "claude-fable-5-2"
+    # The owner's re-pin of 2026-12-23, made on 2026-12-26.
+    assert pins["opus"] == "claude-opus-5-6"
     for cls, model in pins.items():
         assert MODEL_ID.fullmatch(model) and MODEL_ID.fullmatch(model).group(1) == cls, (cls, model)
 
