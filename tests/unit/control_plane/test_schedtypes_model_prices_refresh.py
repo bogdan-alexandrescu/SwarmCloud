@@ -138,8 +138,12 @@ def test_the_parser_reads_the_saved_page_to_its_figures() -> None:
 #: its (input, output, cache_read, cache_write) and the day (modelprices.SEED's
 #: comment). claude-fable-5-2, the fable class's pin from 2026-11-23: the owner
 #: stated $8 / $40; its cache figures are derived from that input price at
-#: claude-fable-5-1's ratios, not stated by him.
-OWNER_SET = {"claude-fable-5-2": ((8.0, 40.0, 0.20, 10.0), "2026-11-23")}
+#: claude-fable-5-1's ratios, not stated by him. claude-opus-5-6, the opus
+#: class's pin from 2026-12-26 (owner decision of 2026-12-23): priced at
+#: claude-opus-5-5's figures, the owner's instruction, as the live row written
+#: on the dev deployment on 2026-12-24.
+OWNER_SET = {"claude-fable-5-2": ((8.0, 40.0, 0.20, 10.0), "2026-11-23"),
+             "claude-opus-5-6": ((4.0, 20.0, 0.20, 5.0), "2026-12-24")}
 
 
 def test_every_seeded_model_is_on_the_page_at_its_seeded_figures() -> None:

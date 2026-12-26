@@ -64,7 +64,7 @@ The model each class runs is stated once, in `terraform/infra/locals.tf`
 
 | Class | Pinned ID | Since |
 |---|---|---|
-| `opus` | `claude-opus-5-5` | 2026-10-17 |
+| `opus` | `claude-opus-5-6` | 2026-12-26 (was `claude-opus-5-5`) |
 | `fable` | `claude-fable-5-2` | 2026-11-23 (was `claude-fable-5-1`) |
 | `sonnet` | `claude-sonnet-5-5` | 2026-11-06 |
 | `haiku` | `claude-haiku-5-5` | 2026-11-06 |

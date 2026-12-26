@@ -379,8 +379,9 @@ locals {
   # removed, so that a review never judges with another model than the one
   # that wrote the change.
   #
-  # WHY claude-opus-5-5 FOR opus, THE DEFAULT (owner decision of 2026-09-26,
-  # kept by R3 of 2026-10-17): it is the model the operator's local Claude
+  # WHY THE OPUS PIN FOR opus, THE DEFAULT (owner decision of 2026-09-26,
+  # kept by R3 of 2026-10-17; claude-opus-5-5 then, claude-opus-5-6 since the
+  # re-pin below): it is the model the operator's local Claude
   # Code lanes run, and a step naming no class should behave like a local
   # lane. With no MODEL on any Job the CLI ran its own default instead -- the
   # QA task of that day ran claude-sonnet-5. fable is for planning, sonnet
@@ -394,14 +395,16 @@ locals {
   # applies `admits` to this map.
   #
   # fable MOVED to claude-fable-5-2 (owner decision of 2026-11-23) from
-  # claude-fable-5-1. Re-pinning a class follows the checklist in
-  # docs/versions.md ("Re-pinning a model class"): the canary on dev first,
-  # the price in the live `model_prices` setting, then this edit and a
-  # release; rollback is reverting this line and releasing.
+  # claude-fable-5-1. opus MOVED to claude-opus-5-6 on 2026-12-26 from
+  # claude-opus-5-5 (owner decision of 2026-12-23). Re-pinning a class
+  # follows the checklist in docs/versions.md ("Re-pinning a model class"):
+  # the canary on dev first, the price in the live `model_prices` setting,
+  # then this edit and a release; rollback is reverting this line and
+  # releasing.
   # tests/unit/scripts/test_model_pins.py holds every class-pin literal under
   # apps/ (the voice planner's default among them) equal to this map.
   runner_models = {
-    opus   = "claude-opus-5-5"
+    opus   = "claude-opus-5-6"
     fable  = "claude-fable-5-2"
     sonnet = "claude-sonnet-5-5"
     haiku  = "claude-haiku-5-5"

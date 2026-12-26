@@ -9,7 +9,7 @@ each time it is read from facts other code already keeps:
                 paused intervals: sessions.py THE PAUSE) at
                 `gpt-live-1`'s per-minute price (`modelprices.per_minute_cost`)
   Planner       each turn's `usage` at the platform's `model_prices`
-                (Opus 5.5 unless the turn names its model). A turn run on a
+                (Opus 5.6 unless the turn names its model). A turn run on a
                 Claude subscription account from the pool (`usage.billing ==
                 "subscription"`, swarm-voice's planner, §3.6) has no measured
                 price: its estimate is RESERVED, never spent and never $0, so
@@ -106,7 +106,7 @@ DELEGATION_ESTIMATE_USD = 1.0
 RESERVE_FACTOR = 1.2
 #: The live voice model and the planner's model (§3.8).
 TALK_MODEL = "gpt-live-1"
-PLANNER_MODEL = "claude-opus-5-5"
+PLANNER_MODEL = "claude-opus-5-6"
 #: `usage.billing` of a turn run on a pool subscription account (§3.6).
 BILLING = "billing"
 SUBSCRIPTION = "subscription"

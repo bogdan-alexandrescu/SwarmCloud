@@ -317,7 +317,7 @@ async function fixturePlatformTime(query: URLSearchParams): Promise<Result<Platf
  */
 const EXAMPLE_GROUPS: Record<BreakdownGroup, ReadonlyArray<readonly [string, number]>> = {
   runner_profile: [['claude-code', 0.48], ['claude-code-large', 0.2], ['indexer', 0.14], ['browser', 0.07], ['mock', 0.06], ['claude-code-browser', 0.03], ['merge', 0.02]],
-  model: [['claude-sonnet-5', 0.6], ['claude-opus-5-5', 0.31], ['not recorded', 0.09], ['not ended', 0]],
+  model: [['claude-sonnet-5', 0.6], ['claude-opus-5-6', 0.31], ['not recorded', 0.09], ['not ended', 0]],
   tenant_id: [['eng', 0.71], ['smoke', 0.2], ['u-operator', 0.09]],
   pool_account: [['acct-claude-01', 0.27], ['acct-claude-02', 0.21], ['acct-claude-03', 0.16], ['acct-claude-04', 0.08], ['acct-claude-05', 0.06], ['acct-claude-06', 0.03], ['holds no account', 0.15], ['not recorded', 0.04], ['not ended', 0]],
 }

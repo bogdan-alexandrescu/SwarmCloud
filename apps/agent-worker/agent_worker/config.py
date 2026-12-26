@@ -436,7 +436,7 @@ class WorkerConfig:
     provider: str | None = None
     #: The model the agent CLI runs, from the Job's `MODEL` (archived issue 226). Set per
     #: runner profile in Terraform (`local.runner_models`, today
-    #: `claude-code = "claude-opus-5-5"`), and on a Job the scheduler creates
+    #: `claude-code = "claude-opus-5-6"`), and on a Job the scheduler creates
     #: from the same value (`WORKER_MODELS`). The lifecycle hands it to the
     #: runner as `MODEL` and the runner passes it as `--model`. Never read from
     #: a task: a caller's `input.model` is refused at the API and dropped by
