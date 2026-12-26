@@ -128,7 +128,7 @@ _FIGURE = re.compile(r"^\$(\d+(?:\.\d+)?) / MTok(?:<sup>\d+</sup>)?$")
 _LINK_NOTE = re.compile(r"\s*\(\[[^\]]*\]\([^)\s]*\)\)")
 #: `(for prompts up to 100,000 tokens)`, `(for prompts over 100,000 tokens)`.
 _TIER = re.compile(r"^\(for prompts (up to|over) (\d{1,3}(?:,\d{3})+|\d+) tokens\)$")
-#: `Claude Opus 5.5` -> family `Opus`, version `5.5`.
+#: `Claude Opus 5.6` -> family `Opus`, version `5.6`.
 _MODEL = re.compile(r"^Claude ([A-Za-z]+) (\d+(?:\.\d+)*)$")
 
 
@@ -204,7 +204,7 @@ def _table(text: str) -> list[str]:
 
 
 def model_name(cell: str) -> tuple[str | None, str | None]:
-    """`(name, qualifier)`: `claude-opus-5-5` from `Claude Opus 5.5`, and what
+    """`(name, qualifier)`: `claude-opus-5-6` from `Claude Opus 5.6`, and what
     the row says beyond a link-only note (None when nothing); `(None, None)`
     when the cell does not name a model this way."""
     text = _LINK_NOTE.sub("", cell).strip()

@@ -58,7 +58,7 @@ from typing import Any, Mapping
 CURRENCY = "USD"
 #: The per-million-token rates of an entry, in the order the seed lists them.
 RATES = ("input", "output", "cache_read", "cache_write")
-#: A model name as a provider spells it: `claude-opus-5-5`, `claude-haiku-4-5`.
+#: A model name as a provider spells it: `claude-opus-5-6`, `claude-haiku-4-5`.
 MODEL_NAME = re.compile(r"^[a-z0-9][a-z0-9.\-]{0,63}$")
 #: `as_of`: the day a figure was read from its source.
 AS_OF = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -144,10 +144,12 @@ def _published(inp: float, out: float, read: float, write: float,
 
 #: Today's figures, exactly as `_LIST_PRICES` held them (module docstring),
 #: and the two `_published` from the saved pricing page, and
-#: `claude-fable-5-2`, at the owner's stated price (its comment).
+#: `claude-fable-5-2`, at the owner's stated price, and `claude-opus-5-6`, at
+#: the figures of the live row written for it on 2026-12-24 (their comments).
+#: Former class pins stay, so tasks already recorded on them are still priced.
 #: Two that look wrong are not: `claude-mythos-5-1` is the Project Glasswing
-#: counterpart of Fable 5.1, at Fable 5.1's price, and `claude-opus-5-5` is
-#: priced BELOW Opus 5 ($4/$20).
+#: counterpart of Fable 5.1, at Fable 5.1's price, and `claude-opus-5-6` and
+#: `claude-opus-5-5` are priced BELOW Opus 5 ($4/$20).
 SEED: dict[str, dict[str, Any]] = {
     # The fable class's pin since 2026-11-23 (owner decision). The owner
     # stated $8 input and $40 output on 2026-11-23, not read from the pricing
@@ -164,6 +166,15 @@ SEED: dict[str, dict[str, Any]] = {
     "claude-fable-5-1": _seed(10.0, 50.0, 0.25),
     "claude-mythos-5-1": _seed(10.0, 50.0, 0.25),
     "claude-fable-5": _seed(10.0, 50.0, 1.0),
+    # The opus class's pin since 2026-12-26 (owner decision of 2026-12-23),
+    # at claude-opus-5-5's figures: the live `model_prices` row written for
+    # it on the dev deployment on 2026-12-24 holds the same.
+    "claude-opus-5-6": {**_seed(4.0, 20.0, 0.20), "as_of": "2026-12-24",
+                        "updated_by": "owner: claude-opus-5-5's figures, "
+                                      "as the live row written on dev on "
+                                      "2026-12-24"},
+    # The former opus pin (until 2026-12-26): kept, so tasks already
+    # recorded on it stay priced.
     "claude-opus-5-5": _seed(4.0, 20.0, 0.20),
     "claude-opus-5": _seed(5.0, 25.0, 0.50),
     "claude-opus-4-8": _seed(5.0, 25.0, 0.50),
