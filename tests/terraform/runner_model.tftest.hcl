@@ -1,9 +1,10 @@
 # A claude-code step runs a pinned model, set here and nowhere else (archived issue 226),
 # and since archived issue 1435 it is pinned PER MODEL CLASS.
 #
-# Owner decision of 2026-09-26: every claude-code step runs `claude-opus-5-5`,
-# the model the operator's local lanes run, instead of whatever the CLI
-# defaults to. The QA task that prompted it ran `claude-sonnet-5`, because no
+# Owner decision of 2026-09-26: every claude-code step runs the opus class's
+# pin (`claude-opus-5-5` then, `claude-opus-5-6` since the owner's re-pin of
+# 2026-12-23, made on 2026-12-26), the model the operator's local lanes run,
+# instead of whatever the CLI defaults to. The QA task that prompted it ran `claude-sonnet-5`, because no
 # Job set MODEL at all.
 #
 # Owner decisions of 2026-10-17 (archived issue 1435, docs/design/model-per-step.md §4.2):
@@ -71,8 +72,8 @@ run "the_claude_code_job_runs_the_pinned_model" {
   }
 
   assert {
-    condition     = output.job_models["swarm-job-eng-claude-code"] == "claude-opus-5-5"
-    error_message = "the claude-code Job must set MODEL=claude-opus-5-5; without it the CLI runs its own default model"
+    condition     = output.job_models["swarm-job-eng-claude-code"] == "claude-opus-5-6"
+    error_message = "the claude-code Job must set MODEL=claude-opus-5-6; without it the CLI runs its own default model"
   }
 
   # indexer is claude-code on the indexer image (contract request 48), so an
@@ -112,13 +113,13 @@ run "the_scheduler_hands_the_same_model_to_the_jobs_it_creates" {
   # (archived issue 1435) must not move a single profile's model.
   assert {
     condition = output.worker_models == {
-      "claude-code"            = "claude-opus-5-5"
-      "claude-code-review"     = "claude-opus-5-5"
-      "indexer"                = "claude-opus-5-5"
-      "claude-code-browser"    = "claude-opus-5-5"
-      "claude-code-large"      = "claude-opus-5-5"
-      "claude-code-medium"     = "claude-opus-5-5"
-      "claude-code-lightpanda" = "claude-opus-5-5"
+      "claude-code"            = "claude-opus-5-6"
+      "claude-code-review"     = "claude-opus-5-6"
+      "indexer"                = "claude-opus-5-6"
+      "claude-code-browser"    = "claude-opus-5-6"
+      "claude-code-large"      = "claude-opus-5-6"
+      "claude-code-medium"     = "claude-opus-5-6"
+      "claude-code-lightpanda" = "claude-opus-5-6"
     }
     error_message = "WORKER_MODELS must carry exactly the claude-code model, and claude-code-review's, indexer's, claude-code-browser's, claude-code-large's, claude-code-medium's and claude-code-lightpanda's (the same: claude-code under its own account, #295; on the indexer image, contract request 48; on the browser image, contract request 67; on the large class, contract request 113; on the Lightpanda image, contract request 127). claude-code, indexer, claude-code-browser, claude-code-large and claude-code-lightpanda run on GKE Autopilot (contract requests 53, 62, 67, 113 and 127), so WORKER_MODELS is the only way their MODEL reaches a pod"
   }
@@ -147,15 +148,16 @@ run "each_model_class_is_pinned_to_an_id_of_its_own_family" {
   }
 
   # The owner's pins of 2026-10-17 (Q3), fable re-pinned to claude-fable-5-2
-  # by the owner on 2026-11-23.
+  # by the owner on 2026-11-23, opus re-pinned to claude-opus-5-6 by the
+  # owner on 2026-12-23 (made on 2026-12-26).
   assert {
     condition = local.runner_models == {
-      opus   = "claude-opus-5-5"
+      opus   = "claude-opus-5-6"
       fable  = "claude-fable-5-2"
       sonnet = "claude-sonnet-5-5"
       haiku  = "claude-haiku-5-5"
     }
-    error_message = "the class pins are the owner's of 2026-10-17 and 2026-11-23: opus claude-opus-5-5, fable claude-fable-5-2, sonnet claude-sonnet-5-5, haiku claude-haiku-5-5"
+    error_message = "the class pins are the owner's of 2026-10-17, 2026-11-23 and 2026-12-23: opus claude-opus-5-6, fable claude-fable-5-2, sonnet claude-sonnet-5-5, haiku claude-haiku-5-5"
   }
 }
 

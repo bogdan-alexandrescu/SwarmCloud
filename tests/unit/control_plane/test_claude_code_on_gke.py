@@ -39,7 +39,7 @@ from .test_dispatch_manifests import NOW, FakeBatchApi, make_lease, make_task
 REPO = Path(__file__).resolve().parents[3]
 PROFILE = "claude-code"
 CANARY = "claude-code-gke"
-PINNED_MODEL = "claude-opus-5-5"
+PINNED_MODEL = "claude-opus-5-6"  # the opus class's pin since 2026-12-26 (owner, 2026-12-23)
 LOCALS = REPO / "terraform/infra/locals.tf"
 
 
