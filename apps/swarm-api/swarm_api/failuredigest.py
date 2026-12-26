@@ -186,7 +186,7 @@ QUESTION_UNANSWERED_ERROR = "owner question unanswered"
 #: writes it 7 days after the park, ending the loop FAILED as the owner's Q3 (c)
 #: chose (docs/design/fix-loop.md §9). Restated from
 #: `scheduler.loop.FIX_LOOP_UNATTENDED`, which this image does not carry;
-#: `test_the_expiry_text_is_the_schedulers` holds them equal.
+#: a test holds them equal, since a reworded sentence would silently stop the skip.
 FIX_LOOP_UNATTENDED_ERROR = f"{EndCause.FIX_LOOP_EXHAUSTED.value}: nobody added a round or stopped the loop"
 #: The parks whose expiry is only silence. These two record no defect: the
 #: rounds ran out on a NOT_YET verdict, or a fix round committed nothing.
