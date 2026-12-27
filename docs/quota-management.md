@@ -163,6 +163,13 @@ no capacity, so the wait costs nothing), and resumes from its checkpoint while
 `runner_error`. It is not a rate limit: nothing parks, nothing moves accounts,
 and AIMD is untouched.
 
+When in doubt the failure is permanent: a retry costs a whole run, so it needs
+proof that the run's *last* error was the provider's transient one. The runner
+reads the error the CLI's stream closed on, or, when the stream names none, the
+error stderr *ends* in. A 4xx or an `invalid_request_error` is permanent
+whatever its body quotes, and words such as "service unavailable" count only
+where such an error opens with them.
+
 **The whole pool's records are one read**, `GET /v1/accounts/health`
 (ACCOUNT-HEALTH-PAGE): every account the caller's tenant may run on, owned or
 lent, each record the per-account read's, shown by the same viewer rule (owner,
