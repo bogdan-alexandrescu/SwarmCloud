@@ -49,7 +49,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, NamedTuple, Sequence
 
 from swarm_redaction import redact as redact_text
 
@@ -316,9 +316,16 @@ _RETRY_AFTER_PATTERNS = (
 # A RATE LIMIT IS NOT ONE OF THEM. A 429 or a REJECTED `rate_limit_event` is
 # `detect_rate_limit`'s, and is judged first; a refused credential is the
 # worker's (`auth`, `lifecycle`), judged second. What is left and matches below
-# is reported -- and the run fails exactly as it did before, as an ordinary
-# runner failure the task's attempts budget covers: nothing parks, nothing
-# moves, nothing halves.
+# is reported to the account's health record.
+#
+# THE RETRY IS A SEPARATE, NARROWER READING. Only the error the run ENDED in
+# (`terminal_provider_error`) is carried on the run's `RunnerFailure` into
+# result.json (`base.PROVIDER_ERROR_OUTPUT_KEY`), on a pool account or none,
+# where the worker ends the ATTEMPT retryably (`Worker._record_finalised`,
+# issue 625): the task goes back to READY from its
+# checkpoint while `max_attempts` lasts, so the task's attempts budget really
+# does cover it. It is still not a rate limit: nothing parks, nothing moves,
+# nothing halves (AIMD untouched).
 
 #: The kinds the runner writes to the account channel. The broker's
 #: `/account-error` route accepts these and `auth`, which the worker reports.
@@ -377,6 +384,285 @@ def classify_account_error(text: str) -> tuple[str, str] | None:
         message = " ".join(redact_text(line).text.split())
         return kind, message[:_ERROR_MESSAGE_CHARS]
     return None
+
+
+#: The HTTP status an error's text OPENS with: claude's `API Error: 400 ...`,
+#: codex's `unexpected status 400 ...` and `exceeded retry limit, last status:
+#: 529 ...`. Only there: a number further in is the body's, not the answer's.
+_TERMINAL_STATUS = re.compile(
+    r"\s*(?:api error:?\s*\(?|unexpected status |exceeded retry limit, last status: )(\d{3})\b",
+    re.IGNORECASE,
+)
+
+#: Error types a provider's JSON body names. A permanent one settles it even
+#: beside a 5xx; one in neither list proves nothing.
+_PERMANENT_TYPES = frozenset({
+    "invalid_request_error", "authentication_error", "permission_error", "not_found_error",
+    "billing_error", "request_too_large",
+})
+_TRANSIENT_TYPES = {
+    "overloaded_error": ERROR_OVERLOADED, "api_error": ERROR_SERVER,
+    "server_error": ERROR_SERVER, "internal_server_error": ERROR_SERVER,
+    "service_unavailable_error": ERROR_SERVER, "timeout_error": ERROR_SERVER,
+}
+
+#: The words a terminal error with no status and no JSON body must OPEN with,
+#: after claude's `API Error:` and codex's `stream disconnected before
+#: completion:`. Matched there and nowhere else: further in, the same words may
+#: be a quoted tool result or a request the provider refused for good. A wording
+#: missing here costs a retry; a loose one re-runs a permanent failure.
+_OPENING_END = r"(?=\s*(?:$|[.:;,(\n]))"
+_TERMINAL_PREFIX = re.compile(r"\s*(?:api error:?\s*)?", re.IGNORECASE)
+_STREAM_DISCONNECTED = re.compile(r"stream disconnected before completion\s*(?::\s*|$)", re.IGNORECASE)
+_TERMINAL_OPENINGS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (ERROR_OVERLOADED, re.compile(
+        r"(?:repeated 529 )?overloaded(?: errors?)?" + _OPENING_END, re.IGNORECASE)),
+    (ERROR_SERVER, re.compile(
+        r"(?:we['\u2019]re currently experiencing high demand"
+        r"|an error occurred while processing your request"
+        r"|internal server error|bad gateway|service unavailable|gateway time-?out)" + _OPENING_END,
+        re.IGNORECASE)),
+    (ERROR_NETWORK, re.compile(
+        r"(?:connection (?:error|dropped|closed|timed out|refused|reset(?: by peer)?)"
+        r"|network error|transport error|request timed out|fetch failed|socket hang up"
+        r"|the socket connection was closed unexpectedly"
+        r"|error sending request(?: for url)?|stream closed before response\.completed"
+        r"|idle timeout waiting for (?:sse|websocket)"
+        r"|(?:unable to connect to api \(|(?:read|write|connect|getaddrinfo) )"
+        r"(?:econnreset|econnrefused|etimedout|enotfound|eai_again|epipe)\b[^.:;,(\n]*)"
+        + _OPENING_END, re.IGNORECASE)),
+)
+
+#: A line of stderr, or an entry of claude's `errors`, that IS the provider's
+#: error: it opens with the tool's own wording for one. A bare `connection
+#: refused` there is as likely an MCP server's.
+_PROVIDER_LINE = re.compile(
+    r"\s*(?:error:\s*)?(?P<error>(?:api error\b|unexpected status \d{3}\b"
+    r"|exceeded retry limit, last status: |stream disconnected before completion"
+    r"|we['\u2019]re currently experiencing high demand).*)",
+    re.IGNORECASE,
+)
+
+#: What may stand AFTER the error a log ended in without being a later one: an
+#: MCP server that could not be reached (the CLI runs on without it), and the
+#: stack frames and version line a crashed Node prints under its error. Nothing
+#: else: a usage block, say, means the CLI refused its arguments.
+_NOT_THE_END: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\s*MCP server [^:]+: .*(?:\beconnrefused\b|\beconnreset\b|\betimedout\b"
+        r"|connection (?:refused|reset|closed|timed out)).*", re.IGNORECASE),
+    re.compile(r"\s+at \S.*"),
+    re.compile(r"Node\.js v\d\S*\s*"),
+)
+
+
+def _ending_error(text: str, benign: Sequence[re.Pattern[str]] = ()) -> str | None:
+    """The provider's error the log `text` ENDS in; "" when it ends in anything
+    else, None when it says nothing.
+
+    Read from the last line up, past `benign` and `_NOT_THE_END` lines. The
+    first other line is the run's last word, known or not, and the provider's
+    error only when it opens as one (`_PROVIDER_LINE`). A log whose own end the
+    capture dropped ends in nobody knows what.
+    """
+    for line in reversed(_without_benign(text, benign)):
+        if not line.strip() or any(p.fullmatch(line) for p in _NOT_THE_END):
+            continue
+        if _is_capture_notice(line):
+            return ""
+        found = _PROVIDER_LINE.fullmatch(line)
+        return found.group("error") if found is not None else ""
+    return None
+
+
+def _json_error(text: str) -> tuple[list[int], list[str]] | None:
+    """(statuses, error types) of the JSON object in an error's text, or None.
+
+    codex carries the provider's body as the whole message, both tools print it
+    behind a status, and a body's `message` may be another body as a string.
+    """
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        body, _end = json.JSONDecoder().raw_decode(text[start:])
+    except (ValueError, RecursionError):
+        return None
+    statuses: list[int] = []
+    types: list[str] = []
+    pending: list[Any] = [body]
+    while pending:
+        value = pending.pop()
+        for key in ("status", "status_code", "code"):
+            status = value.get(key)
+            if isinstance(status, int) and not isinstance(status, bool):
+                statuses.append(status)
+            elif isinstance(status, str) and re.fullmatch(r"[0-9]{3}", status):
+                statuses.append(int(status))
+        if isinstance(value.get("type"), str):
+            types.append(value["type"].lower())
+        if isinstance(value.get("error"), Mapping):
+            pending.append(value["error"])
+        if isinstance(value.get("message"), str):
+            inner = _json_error(value["message"])
+            if inner is not None:
+                statuses += inner[0]
+                types += inner[1]
+    return statuses, types
+
+
+def _transient_kind(text: str, status: int | None) -> str | None:
+    """The ACCOUNT_ERROR_KINDS kind a run's last error proves, or None.
+
+    By its statuses, then its body's error type, then its opening words. Any
+    status that is not a 5xx, or a permanent type, says no whatever else is
+    there, and a JSON body is never searched for words: it quotes the request.
+    """
+    statuses = [] if status is None else [status]
+    opened = _TERMINAL_STATUS.match(text)
+    if opened is not None:
+        statuses.append(int(opened.group(1)))
+    body = _json_error(text)
+    types: list[str] = []
+    if body is not None:
+        statuses += body[0]
+        types = body[1]
+    if any(not 500 <= found < 600 for found in statuses) or _PERMANENT_TYPES.intersection(types):
+        return None
+    if 529 in statuses:
+        return ERROR_OVERLOADED
+    named = next((_TRANSIENT_TYPES[name] for name in types if name in _TRANSIENT_TYPES), None)
+    if named is not None:
+        return named
+    if statuses:
+        return ERROR_SERVER
+    if body is not None:
+        return None
+    rest = text[_TERMINAL_PREFIX.match(text).end():]  # type: ignore[union-attr]
+    cut = _STREAM_DISCONNECTED.match(rest)
+    if cut is not None:
+        rest = rest[cut.end():]
+        if not rest.strip():
+            return ERROR_NETWORK
+    return next((kind for kind, pattern in _TERMINAL_OPENINGS if pattern.match(rest)), None)
+
+
+class _Ended(NamedTuple):
+    """The error a run's stream ended in (`_terminal_error`)."""
+
+    text: str
+    status: int | None = None
+    #: Whether the tool closed the run on it (`result`, `turn.failed`). If not,
+    #: the CLI died later, and stderr may say of what.
+    closed: bool = True
+
+
+def _claude_error(event: Mapping[str, Any], text: str, *, closed: bool) -> _Ended:
+    """The text and HTTP status of a claude event that reports an API error.
+
+    Never the whole event: `terminal_reason` is `api_error` for a permanent
+    400 as much as for a 500. A dropped or refused connection has no status and
+    says `api_error: connection_failed`, in the words `_TERMINAL_OPENINGS` knows.
+    """
+    status = event.get("api_error_status")
+    known = isinstance(status, int) and not isinstance(status, bool)
+    return _Ended(text, status if known else None, closed)
+
+
+def _terminal_error(parsed: Any) -> _Ended | None:
+    """The error a run's stream ENDED in.
+
+    None when the stream does not say how the run ended. An empty text when it
+    does and it was not the provider's error: a success, a limit
+    (`error_max_turns`, `error_max_budget_usd`), an `errors` list that ends in
+    something else. Read backwards, and the first event that settles
+    it wins, so an error the run went on after is never reached:
+
+    * claude: the last `result`; or, for a CLI that died before printing one,
+      a last assistant event marked as an API error. `system` events
+      (`api_retry`, one per retry, recovered or not) and a subagent's events
+      settle nothing.
+    * codex: the last `turn.failed`, or a last top-level `error`, except its
+      `Reconnecting...` notices. An `item.*` event is a tool's output or the
+      agent's own words and is never read: one after an `error` means the turn
+      went on.
+    """
+    for event in reversed(parsed if isinstance(parsed, list) else [parsed]):
+        if not isinstance(event, Mapping) or event.get("parent_tool_use_id"):
+            continue
+        kind = event.get("type")
+        if kind == "result" or (kind is None and ("is_error" in event or "subtype" in event)):
+            subtype = event.get("subtype") if isinstance(event.get("subtype"), str) else ""
+            if not (event.get("is_error") is True or subtype.startswith("error")):
+                return _Ended("")
+            if subtype.startswith("error_max"):
+                return _Ended("")
+            text = _error_text(event.get("result")) or _error_text(event.get("error"))
+            if not text and isinstance(event.get("errors"), list):
+                # The CLI's buffered log: an API error the run recovered from
+                # may stand before the one it ended in, so only the last counts,
+                # and an entry with no text is an unknown one.
+                text = _ending_error("\n".join(
+                    entry if isinstance(entry, str) else _error_text(entry) or "unreadable entry"
+                    for entry in event["errors"])) or ""
+                if not text:
+                    return _Ended("")  # whatever status the event carries
+            return _claude_error(event, text, closed=True)
+        if kind in ("assistant", "user"):
+            if not (event.get("is_api_error_message") or event.get("isApiErrorMessage")
+                    or event.get("error")):
+                return None
+            message = event.get("message")
+            content = message.get("content") if isinstance(message, Mapping) else None
+            if isinstance(content, list):
+                content = " ".join(block["text"] for block in content if isinstance(block, Mapping)
+                                   and isinstance(block.get("text"), str))
+            return _claude_error(event, content if isinstance(content, str) else "", closed=False)
+        if kind == "turn.failed":
+            return _Ended(_error_text(event.get("error")))
+        if kind == "error":
+            text = _error_text(event.get("message"))
+            return None if text.startswith("Reconnecting...") else _Ended(text, closed=False)
+        if kind == "turn.completed":
+            return _Ended("")
+        if isinstance(kind, str) and kind.startswith(("item.", "turn.", "thread.")):
+            return None
+    return None
+
+
+def terminal_provider_error(
+    parsed: Any, stderr: str, secrets: Iterable[str] = (),
+    benign: Sequence[re.Pattern[str]] = (),
+) -> tuple[str, str] | None:
+    """(kind, message) when the run ENDED in a provider-transient error, or None.
+
+    This decides whether the attempt is run again, at full cost, so WHEN IN
+    DOUBT IT IS None: a retry needs proof that the run's LAST error was the
+    provider's. It reads the stream's terminal error alone (`_terminal_error`),
+    and the error `stderr` ends in (`_ending_error`, `benign` lines dropped)
+    only when the stream holds none. An error the stream did not close the run
+    on yields to a different one on stderr. `classify_account_error`, a word
+    search over the whole detection text, stays the account health record's and
+    is never used here: there a loose word costs a wrong reading, here it
+    re-ran a permanent failure `max_attempts` times.
+
+    `_transient_kind` decides from that one error. The message is redacted
+    (`secrets` too: decoding the JSON can restore a value the capture's scrub
+    saw escaped), one line and bounded.
+    """
+    ended = _terminal_error(parsed)
+    if ended is None or not ended.closed:
+        last = _ending_error(stderr, benign)
+        if ended is None:
+            ended = _Ended(last or "")
+        elif last == "":
+            return None
+    text = scrub_text(ended.text, secrets)
+    kind = _transient_kind(text, ended.status)
+    if kind is None:
+        return None
+    message = " ".join(redact_text(text).text.split())
+    return kind, message[:_ERROR_MESSAGE_CHARS]
 
 
 _RESET_AT_PATTERN = re.compile(
@@ -2637,6 +2923,7 @@ def run_cli_agent(
                 spend=spend,
             )
 
+        provider_error: dict[str, str] | None = None
         if run_result.exit_code != 0 or run_result.timed_out:
             if detect_credit_exhausted(combined):
                 # THE KEY'S CREDIT IS GONE (§5.2), judged before the rate
@@ -2678,13 +2965,18 @@ def run_cli_agent(
                 )
             # Neither: a provider error the CLI gave up on, if it is one. On a
             # pool account its kind goes to the channel for the account's
-            # health record (the worker reports it); the run fails below
-            # exactly as it always has. On no account there is no channel and
-            # nothing to report.
-            error = classify_account_error(combined)
-            if error is not None and run_watcher is not None:
+            # health record (the worker reports it), from the detection text.
+            error = classify_account_error(combined) if run_watcher is not None else None
+            if run_watcher is not None and error is not None:
                 run_watcher.error = {"kind": error[0], "message": error[1]}
                 run_watcher.write()
+            # On a pool account or none, the error the run ENDED in rides on
+            # the RunnerFailure below into result.json, and the worker ends the
+            # attempt retryably (issue 625); nothing parks, moves or halves.
+            ended = terminal_provider_error(
+                parsed_run, _tail(stderr_path), secrets, spec.benign_stderr)
+            if ended is not None:
+                provider_error = {"kind": ended[0], "message": ended[1]}
         if run_result.timed_out:
             raise RunnerFailure(
                 f"{spec.name} timed out after {limits.timeout_seconds:.0f}s", spend=spend
@@ -2696,6 +2988,7 @@ def run_cli_agent(
                     result_reason=redact_text(scrub_text(_result_error(parsed_run), secrets)).text,
                 ),
                 spend=spend,
+                provider_error=provider_error,
             )
 
     def detection_text(raw: str, parsed_run: Any) -> str:

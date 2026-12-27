@@ -129,7 +129,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from swarm_common.config import Settings
-from swarm_common.models import EndCause, ProviderState, retries_exhausted, utcnow
+from swarm_common.models import EndCause, ProviderState, utcnow
 from swarm_common.profiles import (
     RESOURCE_CLASSES,
     WorkerAction,
@@ -177,6 +177,7 @@ from .spend import SpendMixin
 from .live_browser_end import LiveBrowserEndMixin
 from .accountpool import AccountPoolMixin
 from .parking import ParkMixin
+from .attempt_retry import AttemptRetryMixin
 from .publish_retry import PublishRetryMixin
 from .gitpublish import GitPublishMixin
 from . import owner_questions as owner_questions_mod
@@ -403,6 +404,12 @@ FORGE_UNREACHABLE = "forge_unreachable"
 #: delay keeps the retry from meeting the same outage at once. Bounded by
 #: `max_attempts`, like every retry.
 FORGE_UNREACHABLE_RETRY_DELAY_SECONDS = 60
+#: How long a task whose runner gave up on a provider-transient error (a 529,
+#: a 5xx, a network failure) waits before it is eligible again (issue 625). The
+#: CLI already retried the provider itself before exiting, so an immediate
+#: re-admit meets the same outage; a minute is the forge-outage delay above and
+#: costs nothing, because READY reserves no capacity. Bounded by `max_attempts`.
+PROVIDER_ERROR_RETRY_DELAY_SECONDS = 60
 #: Why the worker refused a forge write the task's credential does not allow
 #: (docs/onboarding.md §3.3 steps 3-4, archived issue 780 lane OB5). Worker vocabulary in
 #: the error text and `result_summary.forge_check`, like the three above; the
@@ -905,7 +912,7 @@ def _cut_at_word(text: str, limit: int) -> str:
 
 class Worker(
     HeartbeatMixin, CheckpointMixin, SpendMixin, LiveBrowserEndMixin, AccountPoolMixin, ParkMixin,
-    PublishRetryMixin, GitPublishMixin,
+    PublishRetryMixin, GitPublishMixin, AttemptRetryMixin,
 ):
     """One attempt, start to finish."""
 
@@ -4344,6 +4351,7 @@ class Worker(
         # what makes the agent's files stop changing, and the title file is
         # the agent's.
         title_refused = self._refused_title_reason() if ran_clean else None
+        provider_error = self._provider_error_of(result)  # issue 625: before the publish
         # HARVEST AND PUBLISH UNDER A BEATING LEASE (archived issue 2686). The supervision
         # loop has stopped and `_checkpoint("final")` beats only for itself, so
         # the harvest, the upload and the forge publish below ran with nothing
@@ -4392,6 +4400,7 @@ class Worker(
             if result.timed_out and no_continuation is None:
                 withheld = ("this attempt continues at the time limit; the attempt "
                             "that finishes the step publishes")
+            withheld = self._provider_error_withheld(provider_error) or withheld
             self._publish_checked(summary, withheld)
             if (
                 ran_clean
@@ -4578,13 +4587,18 @@ class Worker(
             return Outcome(exit_code=ExitCode.CANCELLED, state=TaskState.CANCELLED)
 
         error = (runner_result or {}).get("error") or _tail_text(ws.stderr_path)
+        # `last_error` is a Firestore field and a failing CLI is exactly the
+        # thing that echoes its own configuration, so the tail is scrubbed.
+        error = self._scrub(str(error)[:4000]) if error else f"runner exited {result.exit_code}"
+        if provider_error is not None:
+            return self._fail_for_provider_error(
+                provider_error, error, summary, exit_code=result.exit_code,
+                retry_delay_seconds=PROVIDER_ERROR_RETRY_DELAY_SECONDS)
         self._finish_terminal(
             state=TaskState.FAILED,
             end_cause=EndCause.RUNNER_ERROR,
             exit_code=result.exit_code,
-            # `last_error` is a Firestore field and a failing CLI is exactly the
-            # thing that echoes its own configuration, so the tail is scrubbed.
-            error=self._scrub(str(error)[:4000]) if error else f"runner exited {result.exit_code}",
+            error=error,
             result_summary=summary,
         )
         return Outcome(exit_code=ExitCode.FAILED, state=TaskState.FAILED)
@@ -8736,55 +8750,6 @@ class Worker(
             if patch is not None:
                 causes[PATCH_NAME] = patch
         return causes
-
-    def _publish_withheld(
-        self,
-        ran_clean: bool,
-        *,
-        missing: Sequence[str] = (),
-        title_refused: str | None = None,
-    ) -> str | None:
-        """Why this attempt must not publish, or None when it may (archived issue 149, archived issue 165).
-
-        Decided AFTER the upload, from the manifest the missing-output check
-        read (`missing`), and before anything is pushed (`_publish_checked`).
-
-        A MISSING EXPECTED OUTPUT WITHHOLDS THE PUBLISH ON EVERY ATTEMPT, the
-        last one included (archived issue 165, owner decision 2026-09-28): the attempt is
-        failed, retryably or not, and an attempt that is failed or retried has
-        published nothing. Before, the publish ran first, from a directory
-        listing, so a file present and then not uploaded (the cap, an upload
-        error) published a branch and a pull request for an attempt the check
-        then failed, and the last attempt published whatever it had.
-
-        A refused pull-request title withholds only from an attempt that will
-        run again, as before: the last one pushes its branch and opens no pull
-        request (`_publish_git`). The count comes from the task this worker
-        fetched when it started; the transaction that fails the attempt reads
-        it again and decides (`control.fail_retryably`).
-
-        Only an attempt whose runner finished cleanly is gated here: one that
-        failed, timed out or was stopped ends on its own cause, unchanged.
-        """
-        if not ran_clean:
-            return None
-        if missing:
-            return (
-                "this attempt failed because expected outputs are missing ("
-                + ", ".join(missing)
-                + "); nothing is published by an attempt that is failed or retried"
-            )
-        if title_refused is None:
-            return None
-        task = self._task or {}
-        if retries_exhausted(
-            int(task.get("attempt_count", 0)), int(task.get("max_attempts", 3))
-        ):
-            return None
-        return (
-            f"this attempt is retried because {title_refused}; publishing "
-            f"waits for the attempt that writes a usable one"
-        )
 
     def _fail_for_missing_outputs(
         self, missing: list[str], summary: dict[str, Any], *, exit_code: int
