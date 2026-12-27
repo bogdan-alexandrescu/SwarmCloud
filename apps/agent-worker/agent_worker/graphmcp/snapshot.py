@@ -167,8 +167,14 @@ MARKDOWN_VERSION = 1
 #: pages it, so no answer prints a term (`body_terms` is the lookup's only way in).
 TERMS_LAYER = "section_terms"
 TERMS_KEY = "markdown_terms_shards"
+#: The names in sections' inline code that are no indexed symbol
+#: (`repo_graph_shards.NAMES_LAYER` under `NAMES_KEY`, held equal by a test;
+#: added 2026-12-27). Read as the body terms are, and not in `ALL_LAYERS`
+#: either: `text_names` is the lookup's only way in.
+NAMES_LAYER = "section_names"
+NAMES_KEY = "markdown_names_shards"
 #: Every layer read in parts and made absent when refused.
-_PARTED = MARKDOWN_LAYERS + (TERMS_LAYER,)
+_PARTED = MARKDOWN_LAYERS + (TERMS_LAYER, NAMES_LAYER)
 #: Every layer `tools.tool_index` pages, in the order it lists them. The
 #: markdown layers are appended, so every earlier layer keeps its place.
 ALL_LAYERS = LAYERS + INDEX_LAYERS + CONTEXT_LAYERS + (DOCUMENT_LAYER,) + MARKDOWN_LAYERS
@@ -574,8 +580,10 @@ class Snapshot:
         offered = _markdown_offered(manifest)
         self._tables.update({layer: {} if offered else _table(manifest, "markdown_shards", layer)
                              for layer in MARKDOWN_LAYERS})
-        # An index from before the body terms names no `TERMS_KEY`: absent.
-        self._tables[TERMS_LAYER] = {} if offered else _table(manifest, TERMS_KEY, TERMS_LAYER)
+        # An index from before the body terms, or the names, names no such key: absent.
+        self._tables.update({layer: {} if offered else _table(manifest, key, layer)
+                             for key, layer in ((TERMS_KEY, TERMS_LAYER),
+                                                (NAMES_KEY, NAMES_LAYER))})
         #: Markdown layers named by the manifest but refused when read, and why.
         self.unreadable: dict[str, str] = {}
         #: Context and document layers named by the manifest but not staged.
@@ -771,6 +779,26 @@ class Snapshot:
                 if isinstance(row.get("id"), str) and isinstance(terms, list):
                     found[row["id"]] = [t for t in terms if isinstance(t, str)]
         return found if self.has_layer(TERMS_LAYER) else {}
+
+    def text_names(self) -> dict[str, list[str]]:
+        """{name: the ids of the sections whose inline code holds it} from
+        `NAMES_LAYER`, for names that are no indexed symbol: a text index, not
+        edges. `{}` when the layer is absent (an index from before it),
+        unstaged or refused; a store fault propagates, as `body_terms`' does."""
+        found: dict[str, list[str]] = {}
+        for key in self.keys(NAMES_LAYER):
+            for row in self.shard(NAMES_LAYER, key).rows:
+                name, section = row.get("name"), row.get("section")
+                if isinstance(name, str) and isinstance(section, str):
+                    found.setdefault(name, []).append(section)
+        return found if self.has_layer(NAMES_LAYER) else {}
+
+    def text_names_cap(self) -> int | None:
+        """The sections the index kept per name at most, as its manifest says;
+        None when it does not."""
+        block = self.manifest.get("markdown_names")
+        cap = block.get("max_sections") if isinstance(block, dict) else None
+        return cap if isinstance(cap, int) and not isinstance(cap, bool) else None
 
     def history(self, path: str) -> list[dict]:
         """Layer H's facts for one file, one row each (the module docstring's

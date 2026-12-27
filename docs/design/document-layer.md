@@ -623,6 +623,38 @@ it in words this index does not match (try doc-search)". It never reads
 "undocumented". A snapshot without the layer says that it has none, with
 `NO_LAYER`, so an old index is never mistaken for a repository with no docs.
 
+### Addition, 2026-12-27: names that are not indexed symbols
+
+**The problem.** The third measurement's "Cause B" is a name that is no
+indexed symbol. An edge needs a node at both ends, so inline code naming a
+module constant or a proposed function made none, and docs-for answered UNKNOWN.
+Nine gold sections in four questions were lost that way.
+
+**The sizing.** A study counted 13,850 distinct names in this repository's
+inline code, 8,011 of which match no graph node. It expected a name-only text
+index to recover 8 of the 9 sections, at about 21.5 thousand rows and 0.35 MB
+gzipped. As built it holds 21,285 rows in 267,772 stored bytes.
+
+**The decision.** The extractor keeps a name -> sections text index of those
+names, and docs-for reads it only when the name is no symbol and has no edge.
+Each hit is labelled a text match, so nobody takes one for an edge, and a name
+the graph knows answers exactly as before. It adds no node kind and no edge
+kind. The names pass the body terms' credential filter, and nothing but the
+name is stored. It is dropped second over a cap, after the body terms. The
+layer, its caps and the lookup's rules are in
+[the repository index design](../repo-index.md) ("The names index").
+
+**What was rejected.**
+
+* **A node for every module constant.** Tried in the study, it broke 1,849
+  existing edges: a name that matched one symbol then matched several, and an
+  ambiguous name makes no edge.
+* **Text matches beside edges.** They would lengthen every answer that already
+  has better evidence, so they are a fallback only.
+* **Names in plain prose.** The ninth section names `tabs.py` outside inline
+  code. Indexing prose words is full-text search, which doc-search is for, so
+  that section stays missed.
+
 ---
 
 ## The overview

@@ -993,8 +993,8 @@ def _context() -> dict:
 
 
 def _no_terms(markdown: dict) -> dict:
-    """The rows as an extractor from before body terms gave them."""
-    return {**markdown, "rows": {**markdown["rows"], "terms": []}}
+    """The rows as an extractor from before body terms and names gave them."""
+    return {**markdown, "rows": {**markdown["rows"], "terms": [], "names": []}}
 
 
 def _heuristic_free(markdown: dict, shards: Any) -> dict:
@@ -1009,7 +1009,8 @@ def test_over_the_ceiling_the_markdown_groups_go_first_in_the_designs_order(shar
     markdown = _no_terms(_md_rows(shards, MD_TREE))
     assert any(e["confidence"] < shards.MARKDOWN_HEURISTIC for e in markdown["rows"]["edges"])
     assert [name for name, _ in shards.MARKDOWN_DROP] == [
-        "markdown:terms", "markdown:heuristic", "markdown:edges", "markdown:sections"]
+        "markdown:terms", "markdown:names", "markdown:heuristic", "markdown:edges",
+        "markdown:sections"]
 
     def stored(md: dict | None, **kwargs: Any) -> tuple[dict, int]:
         _key, raw, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
@@ -1593,3 +1594,77 @@ def test_an_extractor_answer_without_terms_stores_no_terms_layer(shards):
     assert shards.TERMS_KEY not in manifest and "markdown_terms" not in manifest
     assert "markdown:terms" not in manifest["truncated"]
     assert manifest["markdown"]["available"] is True
+
+
+# --- the names that are no symbol (added 2026-12-27) --------------------------------
+
+NAMES_TREE = {**MD_TREE, "docs/slots.md": (b"# Slots\n\n## Gate\n\nSee `GATE_SLOTS`.\n\n"
+                                           b"## Origins\n\n`MAX_ORIGINS`, `GATE_SLOTS`.\n"),
+              "guide/more.md": b"# More\n\n`GATE_SLOTS` again.\n"}
+
+
+def _names_rows(shards: Any, manifest: dict, blobs: dict[str, bytes]) -> list[dict]:
+    table = manifest[shards.NAMES_KEY].get(shards.NAMES_LAYER) or {}
+    return [row for entry in table.values()
+            for row in shards.decode_shard(blobs[entry["blob"].split(":", 1)[1]])]
+
+
+def test_the_names_index_is_stored_under_its_own_key_beside_the_body_terms(shards):
+    markdown = _md_rows(shards, NAMES_TREE)
+    names = markdown["rows"]["names"]
+    assert {"name": "GATE_SLOTS", "section": "docs/slots.md#slots/gate"} in names
+    manifest, blobs = _built(shards, markdown)
+    assert _canon(_names_rows(shards, manifest, blobs)) == _canon(names)
+    markdown_module = shards._markdown_module()
+    assert manifest["markdown_names"] == {
+        "layer": shards.NAMES_LAYER, "rows": len(names),
+        "max_sections": markdown_module.MAX_NAME_SECTIONS,
+        "max_chars": markdown_module.MAX_NAME_CHARS, "max_rows": markdown_module.MAX_NAME_ROWS}
+    # No older key names it, so an older checker still accepts the manifest.
+    assert set(manifest["markdown_shards"]) <= {"sections", "doc_edges", "doc_out", "overview"}
+    assert set(manifest[shards.TERMS_KEY]) == {shards.TERMS_LAYER}
+    # Keyed by the section's directory, and never deleted under a live manifest.
+    entries = manifest[shards.NAMES_KEY][shards.NAMES_LAYER]
+    assert {"docs", "guide"} <= set(entries)
+    assert {e["blob"].split(":", 1)[1] for e in entries.values()} \
+        <= shards.referenced_blobs(manifest)
+    with pytest.raises(ValueError):
+        shards.referenced_blobs({**manifest, shards.NAMES_KEY: {"other": {}}})
+
+
+def test_over_a_cap_the_names_index_goes_after_the_terms_and_before_any_edge(shards, monkeypatch):
+    markdown = _md_rows(shards, NAMES_TREE)
+    full, _blobs = _built(shards, markdown)
+    raw = sum(entry["raw_bytes"] for table in (full["markdown_shards"], full[shards.NAMES_KEY])
+              for layer, keys in table.items() if layer != "overview"
+              for entry in keys.values())
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_BYTES", raw)
+    manifest, _ = _built(shards, markdown)
+    assert manifest["markdown"]["truncated"] == ["markdown:terms"]
+    assert manifest[shards.NAMES_KEY] == full[shards.NAMES_KEY]
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_BYTES", raw - 1)
+    manifest, _ = _built(shards, markdown)
+    assert manifest["markdown"]["truncated"] == ["markdown:names", "markdown:terms"]
+    assert manifest[shards.NAMES_KEY] == {} and manifest["markdown_names"]["rows"] == 0
+    assert manifest["markdown_shards"] == full["markdown_shards"]
+
+
+def test_the_names_index_splits_into_parts_and_loses_no_row(shards, monkeypatch):
+    markdown = _md_rows(shards, NAMES_TREE)
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_SHARD_BYTES", 80)
+    manifest, blobs = _built(shards, markdown)
+    assert any("#" in key for key in manifest[shards.NAMES_KEY][shards.NAMES_LAYER])
+    assert _canon(_names_rows(shards, manifest, blobs)) == _canon(markdown["rows"]["names"])
+
+
+def test_an_extractor_answer_without_names_stores_no_names_layer(shards):
+    manifest, _blobs = _built(shards, _no_terms(_md_rows(shards, NAMES_TREE)))
+    assert shards.NAMES_KEY not in manifest and "markdown_names" not in manifest
+    assert manifest["markdown"]["available"] is True
+
+
+def test_rows_the_names_caps_cut_are_counted_and_the_base_is_still_built_on(shards, monkeypatch):
+    monkeypatch.setattr(shards._markdown_module(), "MAX_NAME_SECTIONS", 1)
+    manifest, _blobs = _built(shards, _md_rows(shards, NAMES_TREE))
+    assert manifest["markdown"]["dropped"] == {"markdown:names:sections": 2}
+    assert manifest["markdown"]["truncated"] == []

@@ -457,3 +457,106 @@ def test_without_the_terms_layer_doc_search_ranks_as_it_did_before_body_terms(
     for words in QUESTIONS:
         assert lookup._doc_rank(sections, " ".join(words), {}) == \
             lookup._doc_rank(sections, " ".join(words))
+
+
+# --- docs-for on a name that is no indexed symbol (added 2026-12-27, "Cause B") -------------
+
+#: The benchmark's three names, as its gold sections write them: a proposed
+#: function, a constant named through its module, and a constant beside its file.
+CONTRACT = "docs/contract.md"
+SECRETS = "docs/workspace-secrets.md"
+QA = "docs/qa.md"
+NAME_FILES = {
+    **FILES,
+    CONTRACT: ("# Requests\n\n## Export the snapshot helper\n\n"
+               "Export it under a public name, `transactional_snapshot`.\n\n"
+               "## How it would be tested\n\nCall `transactional_snapshot()` twice.\n\n"
+               "## What is true today\n\nThe gate holds it (`secretrelease.GATE_SLOTS`).\n"),
+    SECRETS: "# Secrets\n\n## The slot\n\nHeld in the heap (`secretrelease.GATE_SLOTS`).\n",
+    QA: ("# QA\n\n## Origins\n\nAt most eight (`livegate/qatarget.py` `MAX_ORIGINS`).\n\n"
+         "## Prose\n\nMAX_ORIGINS again, and `checkout_basket`, a `questions.json`.\n"),
+}
+
+
+@pytest.fixture(scope="module")
+def built_named(tmp_path_factory) -> dict:
+    return _build(tmp_path_factory.mktemp("lookup-names"), NAME_FILES)
+
+
+def _label(name: str) -> str:
+    return f"text match: `{name}` appears in a code span; it is not an indexed symbol"
+
+
+@pytest.mark.parametrize("asked, rows", [
+    ("transactional_snapshot", [
+        (f"{CONTRACT}:3-6", "Requests > Export the snapshot helper", "transactional_snapshot"),
+        (f"{CONTRACT}:7-10", "Requests > How it would be tested", "transactional_snapshot")]),
+    ("GATE_SLOTS", [
+        (f"{CONTRACT}:11-13", "Requests > What is true today", "secretrelease.GATE_SLOTS"),
+        (f"{SECRETS}:3-5", "Secrets > The slot", "secretrelease.GATE_SLOTS")]),
+    ("MAX_ORIGINS", [(f"{QA}:3-6", "QA > Origins", "MAX_ORIGINS")]),
+])
+def test_docs_for_a_name_that_is_no_symbol_answers_labelled_text_matches(
+        tmp_path, built_named, asked, rows):
+    staged = _deliver(tmp_path, built_named)
+    head, notes, code = _apart(staged, "docs-for", asked)
+    assert code == lookup.EXIT_OK
+    assert head[2:] == [f"{where}  {title}  {_label(name)}" for where, title, name in rows]
+    assert notes == [f"cut 0 of {len(rows)}"]
+    assert _apart(staged, "docs-for", f"{asked}()")[0] == head
+
+
+def test_text_matches_page_as_edge_rows_do(tmp_path, built_named):
+    staged = _deliver(tmp_path, built_named)
+    head, notes, code = _apart(staged, "docs-for", "GATE_SLOTS", "--limit", "1")
+    assert code == lookup.EXIT_OK and len(head) == 3
+    assert notes == ["cut 1 of 2; next page: swarm-lookup docs-for GATE_SLOTS "
+                     "--offset 1 --limit 1"]
+
+
+def test_a_name_with_a_symbol_answers_exactly_as_it_did_before_the_names_index(
+        tmp_path, built_named, monkeypatch):
+    staged = _deliver(tmp_path / "with", built_named)
+    before = tmp_path / "before-snapshot"
+    shutil.copytree(built_named["snapshot"], before)
+    manifest = json.loads((before / "manifest.json").read_text())
+    del manifest[snapshot_module.NAMES_KEY], manifest["markdown_names"]
+    (before / "manifest.json").write_text(json.dumps(manifest))
+    older = _deliver(tmp_path / "before", {"repo": built_named["repo"], "snapshot": before})
+    # Even were the index to hold a symbol's name, it would not be read for one.
+    real = Snapshot.text_names
+
+    def poisoned(self: Snapshot) -> dict[str, list[str]]:
+        extra = {name: [f"{QA}#qa/prose"] for name in ("checkout_basket", "Cart", "Cart.add")}
+        return {**real(self), **extra} if self.text_names_cap() else {}
+
+    monkeypatch.setattr(Snapshot, "text_names", poisoned)
+    for argv in (("checkout_basket",), ("Cart",), ("Cart.add",), (f"{SHOP}#Cart",), (SHOP,),
+                 (), ("Cart", "--from-code")):
+        old = _apart(older, "docs-for", *argv)
+        assert _apart(staged, "docs-for", *argv) == old, argv
+        assert "text match" not in "\n".join(old[0])
+    # An index from before the names answers a name that is no symbol as it did.
+    head, notes, code = _apart(older, "docs-for", "GATE_SLOTS")
+    assert code == lookup.EXIT_UNKNOWN and len(head) == 2
+    assert len(notes) == 1 and notes[0].startswith("UNKNOWN: no section names `GATE_SLOTS`")
+
+
+# `json` ends `questions.json`, but is too short to be matched as the end of a name.
+@pytest.mark.parametrize("asked", ["NOBODY_NAMES_THIS", "GATE_SLOT", "json"])
+def test_docs_for_an_unknown_name_with_no_text_match_is_unknown(tmp_path, built_named, asked):
+    head, notes, code = _apart(_deliver(tmp_path, built_named), "docs-for", asked)
+    assert code == lookup.EXIT_UNKNOWN and len(head) == 2
+    assert len(notes) == 1 and notes[0].startswith(f"UNKNOWN: no section names `{asked}`")
+
+
+def test_a_name_in_as_many_sections_as_the_index_keeps_says_so(tmp_path, built_named,
+                                                               monkeypatch):
+    monkeypatch.setattr(Snapshot, "text_names_cap", lambda self: 2)
+    _head, notes, _code = _apart(_deliver(tmp_path, built_named), "docs-for", "GATE_SLOTS")
+    assert notes == ["not shown: any section past the 2 the index keeps for one name",
+                     "cut 0 of 2"]
+
+
+def test_the_shortest_name_matched_by_its_end_is_the_extractors():
+    assert lookup.TEXT_TAIL_CHARS == gf.load_tool("repo_index_markdown").MIN_NAME_CHARS
