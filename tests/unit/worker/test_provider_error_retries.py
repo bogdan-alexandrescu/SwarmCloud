@@ -433,6 +433,18 @@ UNSUPPORTED = json.dumps({"type": "error", "error": {
     "type": "invalid_request_error", "message": "The model is not supported with this account."}})
 
 
+CODEX_400 = json.dumps({"type": "error", "status": 400, "error": {
+    "type": "invalid_request_error", "message": "tool result: service unavailable"}})
+BAD_ARGUMENT = "error: unexpected argument '--frob' found\n\nUsage: tool [OPTIONS]\n\nFor more information, try '--help'.\n"
+CRASH = ("/opt/cli.js:10\n    x.y()\n      ^\n\nTypeError: Cannot read properties of undefined\n"
+         "    at main (/opt/cli.js:10:7)\n\nNode.js v22.1.0\n")
+
+
+def _during_execution(*errors: Any, **fields: Any) -> dict[str, Any]:
+    return {"type": "result", "subtype": "error_during_execution", "is_error": True,
+            "errors": list(errors), **fields}
+
+
 @pytest.fixture
 def cli(tmp_path, monkeypatch):
     """Points a profile's runner at a fake CLI printing `events`, `stderr`, exit 1."""
@@ -471,6 +483,23 @@ PERMANENT = {
         _item("agent_message", text="working"), *_turn_failed(UNSUPPORTED)], ""),
     "codex-permanent-with-stderr-noise": ("codex", [*THREAD, *_turn_failed(UNSUPPORTED)],
                                           MCP_REFUSED + "\n"),
+    # No terminal event: only the error stderr ENDS in counts.
+    "claude-bad-argument-after-noise": ("claude-code", [], MCP_REFUSED + "\nerror: unknown option '--frob'\n"),
+    "codex-bad-argument-after-noise": ("codex", [], MCP_REFUSED + "\n" + BAD_ARGUMENT),
+    "claude-crash-after-noise": ("claude-code", [
+        INIT, {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "content": "ok"}]}}], MCP_REFUSED + "\n" + CRASH),
+    "codex-crash-after-noise": ("codex", [*THREAD, _item("agent_message", text="working")],
+                                MCP_REFUSED + "\n" + CRASH),
+    "codex-unsupported-model-after-noise": ("codex", [
+        *THREAD, _item("agent_message", text="working")],
+        MCP_REFUSED + "\nERROR: The model is not supported with this account.\n"),
+    "claude-crash-after-a-recovered-529": ("claude-code", [INIT, _said("working")], OVERLOADED + "\n" + CRASH),
+    "claude-only-mcp-noise": ("claude-code", [INIT, _said("working")], MCP_REFUSED + "\n"),
+    # `errors` is a buffered log: a later error means the 529 was not the end.
+    "claude-errors-list-ends-in-another-error": ("claude-code", [INIT, _during_execution(
+        "API Error: 529 Overloaded", "The model is not supported with this account.")], ""),
+    "codex-400-quoting-an-outage": ("codex", [*THREAD, *_turn_failed(CODEX_400)], ""),
 }
 
 
@@ -501,6 +530,11 @@ TRANSIENT = {
         "API Error: Repeated 529 Overloaded errors.", 529)[0]], "", "overloaded"),
     "claude-no-terminal-error-stderr": ("claude-code", [INIT, _said("working")],
                                         RESET + "\n", "network"),
+    "claude-stack-frames-after-the-error": ("claude-code", [INIT, _said("working")],
+                                            RESET + "\n    at call (/opt/cli.js:1:2)\n", "network"),
+    "claude-errors-list-ends-in-the-529": ("claude-code", [INIT, _during_execution(
+        "some earlier trouble", "API Error: 529 Overloaded", MCP_REFUSED)], "", "overloaded"),
+    "codex-no-terminal-error-stderr": ("codex", [*THREAD], f"ERROR: {CODEX_529}\n", "overloaded"),
     "codex-529": ("codex", [*THREAD, *_turn_failed(CODEX_529)], "", "overloaded"),
     "codex-500": ("codex", [*THREAD, *_turn_failed(HIGH_DEMAND)], "", "server_error"),
     "codex-dropped": ("codex", [*THREAD, *_turn_failed(CODEX_DROPPED)], "", "network"),
@@ -552,3 +586,89 @@ def test_the_carried_message_is_one_redacted_line():
         [INIT, *_api_failed(f"API Error: 500 key {leaked}\nmore " + "x" * 500, 500)], "")
     assert found is not None and found[0] == "server_error"
     assert leaked not in found[1] and "\n" not in found[1] and len(found[1]) <= 200
+
+
+def _body(**fields: Any) -> str:
+    return json.dumps({"type": "error", **fields})
+
+
+@pytest.mark.parametrize("message", [
+    CODEX_400,
+    _body(error={"type": "invalid_request_error", "message": "overloaded"}),
+    _body(error={"status": 404, "message": "service unavailable"}),
+    _body(status="422", error={"type": "api_error", "message": "overloaded"}),
+    # An unknown refusal proves nothing, whatever it quotes.
+    _body(error={"message": "overloaded: connection refused"}),
+    json.dumps({"detail": "service unavailable for this model"}),
+    # The body wrapped in the tool's words, and in another body's message.
+    f"stream disconnected before completion: {CODEX_400}",
+    _body(error={"message": CODEX_400}),
+    f"unexpected status 503 Service Unavailable: {UNSUPPORTED}",
+    # A sentence that mentions an outage, and one that merely opens like one.
+    "The tool schema is invalid: its description says service unavailable",
+    "Connection refused is not a valid tool name",
+    "stream disconnected before completion: Incomplete response returned, reason: overloaded",
+    "unexpected status 400 Bad Request: service unavailable",
+    CODEX_400[:-1],
+    "",
+])
+def test_a_codex_refusal_names_no_retry_whatever_it_quotes(message):
+    assert cliagent.terminal_provider_error([*THREAD, *_turn_failed(message)], "") is None
+
+
+@pytest.mark.parametrize(("message", "kind"), [
+    (_body(status=529, error={"type": "overloaded_error", "message": "Overloaded"}), "overloaded"),
+    (_body(status=503, error={"message": "try later"}), "server_error"),
+    (_body(error={"type": "server_error", "message": "try later"}), "server_error"),
+    (f"unexpected status 500 Internal Server Error: {_body(error={'message': 'x'})}", "server_error"),
+    ("exceeded retry limit, last status: 529 <unknown status code>", "overloaded"),
+    ("stream disconnected before completion: stream closed before response.completed", "network"),
+    ("stream disconnected before completion: An error occurred while processing your request.",
+     "server_error"),
+])
+def test_a_codex_outage_is_read_from_its_status_type_or_opening_words(message, kind):
+    found = cliagent.terminal_provider_error([*THREAD, *_turn_failed(message)], "")
+    assert found is not None and found[0] == kind
+
+
+@pytest.mark.parametrize("text", [
+    "API Error: Unable to connect to API (ECONNREFUSED)", "API Error: Request timed out.",
+    "API Error: Overloaded", "API Error: Repeated 529 Overloaded errors. The API is at capacity.",
+    "API Error: 503 upstream", OVERLOADED, SERVER, RESET,
+])
+def test_the_stderr_a_run_ended_in_is_read_when_the_stream_names_no_error(text):
+    assert cliagent.terminal_provider_error(None, text + "\n") is not None
+    # Not once the run went on to say something else, or said it succeeded.
+    assert cliagent.terminal_provider_error(None, text + "\nunknown trouble\n") is None
+    done = {"type": "result", "subtype": "success", "is_error": False, "result": "done"}
+    assert cliagent.terminal_provider_error([INIT, done], text) is None
+    assert cliagent.terminal_provider_error([*THREAD, {"type": "turn.completed"}], text) is None
+
+
+@pytest.mark.parametrize("stderr", [
+    "connection refused", "Connection error.", "docs: API Error: 529 Overloaded",
+    "error sending request for url (http://127.0.0.1:9/mcp)", "API Error: 400 overloaded",
+    "API Error: 529 Overloaded\n[swarm] output truncated: size cap reached\n",
+])
+def test_a_stderr_end_that_is_not_the_providers_error_names_no_retry(stderr):
+    assert cliagent.terminal_provider_error(None, stderr) is None
+
+
+@pytest.mark.parametrize("event", [
+    _during_execution("API Error: 529 Overloaded", "unknown trouble", api_error_status=529),
+    _during_execution("API Error: 529 Overloaded", {"code": 7}),
+    _during_execution("API Error: 529 Overloaded", "MCP server docs: connection refused\nTypeError: x"),
+    _during_execution("API Error: 529 Overloaded", "MCP server docs: invalid configuration"),
+])
+def test_an_unknown_later_entry_of_the_errors_list_names_no_retry(event):
+    assert cliagent.terminal_provider_error([INIT, event], "") is None
+
+
+def test_an_unfinished_stream_error_yields_to_a_crash_on_stderr():
+    """An API error with no `result` or `turn.failed` after it is not the run's
+    last error when the CLI then died of something else."""
+    for events in ([INIT, _api_failed("API Error: 529 Overloaded", 529)[0]],
+                   [*THREAD, {"type": "error", "message": CODEX_529}]):
+        assert cliagent.terminal_provider_error(events, "") is not None
+        assert cliagent.terminal_provider_error(events, MCP_REFUSED) is not None
+        assert cliagent.terminal_provider_error(events, CRASH) is None
