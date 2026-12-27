@@ -109,7 +109,7 @@ TALK_MODEL = "gpt-live-1"
 #: The model a planner turn is priced at when its usage names none: the pin of
 #: the class the planner runs when the setting names none
 #: (`speech_catalogue.PLANNING_CLASS`), so the model that most likely ran.
-#: tests/unit/scripts/test_model_pins.py holds the two equal.
+#: Another class's pin here would misstate what the turn counts against the caps.
 PLANNER_MODEL = "claude-fable-5-2"
 #: `usage.billing` of a turn run on a pool subscription account (§3.6).
 BILLING = "billing"
