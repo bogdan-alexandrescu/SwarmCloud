@@ -1,10 +1,35 @@
 # Document layer: results of the offline measurement
 
-The second half of the Measurement lane of
+The offline measurement of
 [the document-layer design](../../docs/design/document-layer.md), section "How
-it will be measured before it is turned on", run as [METHOD.md](METHOD.md)
-fixed it before the first run. The question set, gold answers, bars and
-`score.py` are the first half's and were not changed.
+it will be measured before it is turned on", run as [METHOD.md](METHOD.md) and
+its dated amendments fix it. It has been run four times. **The figures that
+hold now are the [fourth run's](#fourth-run-2026-12-27), of 2026-12-27.** The
+three earlier runs are kept below, before it, as history. The
+question set, the gold answers, the bars and `score.py` have not changed since
+before the first run.
+
+**Outcome now: the layer stays off.**
+
+| bar | threshold | fourth run | verdict |
+|---|---|---|---|
+| explains | at least 16 of 20 | 14 of 20 | **MISSED** |
+| says | at least 19 of 20 | 19 of 20 | MET |
+| names, recall | at least 0.8 | 0.517 | **MISSED** |
+| tokens per correct answer, against the baseline | at most 0.6 | 0.059 | MET |
+| overview, size | at most 1,500 tokens | 1,481 | MET, with the map cut to 16 of 48 communities |
+| overview, names | every one a path | 0 of 48 are not | MET |
+| edge precision | 0.98 or 0.85, by kind | 293 of 300 right by the agent's reading, **awaiting the person's audit** | **neither met nor missed** |
+
+No language model answered or scored any question, in any run. The edge sample
+is the one thing an agent has judged, on the owner's decision of 2026-12-10.
+Timings vary from run to run: every time given on this page is wall clock in
+one container, and small differences between runs mean nothing.
+
+## First run, 2026-12-07 (re-run 2026-12-08)
+
+From here to "Second run" is the record of the first run. Its figures are
+history; its causes are followed up in the later runs' sections.
 
 * Gold commit: `9b2d6f9d18f362830bc6cb330908dcf541237b2e`. Product code: `main`
   at `96ba24d` (the indexer, writer, overview, reader and `swarm-lookup` used).
@@ -32,13 +57,15 @@ fixed it before the first run. The question set, gold answers, bars and
 * No language model answered or judged any question, in either arm.
 * **A second run was made on 2026-12-08, after product fixes merged.** It is
   reported in [Second run](#second-run-2026-12-08) at the end of this file.
-  Everything before that section is the record of the first run and is
+  The first run's figures, from this section's heading to that one, are
   unchanged.
 * **A third run was made on 2026-12-08**, after the overview and lookup fixes
   merged. It is reported in [Third run](#third-run-2026-12-08) after the second
   run's section, which is also kept unchanged.
+* **A fourth run was made on 2026-12-27**, after the body terms and the names
+  index merged. It is reported in [Fourth run](#fourth-run-2026-12-27), last.
 
-**Outcome: three of the four bars the scorer applies are missed, and the
+**Outcome of the first run: three of the four bars the scorer applies are missed, and the
 overview bar is missed too. Under the design, the layer stays off.** The token
 bar is met, but the layer answered only 23 of the 60 design questions
 correctly (the baseline answered 43).
@@ -769,7 +796,7 @@ layer stays off.**
 | says: the gold lines with the right line numbers | at least 19 of 20 | 12 of 20 | 19 of 20 | **19 of 20** (0 line-number mismatches in the 19 printed answers) | MET |
 | names: pooled recall, with its precision | recall at least 0.8, at the edge precision | 0.600 (36 of 60), precision 0.462 | 0.367 (22 of 60), precision 1.000 | **0.383 (23 of 60)**, precision **1.000** (0 false pointers); macro recall 0.400 | **MISSED** |
 | tokens per correct answer, layer / grep-and-read baseline | at most 0.6 | 856.7 / 8,302.5 = 0.103 | 558.1 / 8,302.5 = 0.067 | **574.1 / 8,302.5 = 0.069** | MET |
-| overview: the map within 1,500 tokens, as printed | at most 1,500 | 1,764 (2 pages) | 1,731 (2 pages) | **1,481** (2 pages, 5,923 bytes) | **MET** |
+| overview: the map within 1,500 tokens, as printed | at most 1,500 | 1,764 (2 pages) | 1,731 (2 pages) | **1,481** (2 pages, 5,923 bytes) | **MET**, with the map cut to 16 of 48 communities |
 | overview: every community name a path that exists | all | 5 of 44 `--all` names, 3 of 20 map names not paths | 6 of 48, 3 of 20 not paths | **0 of 48** `--all` names, **0 of 16** map names not paths | **MET** |
 | undocumented, on its own | no bar | 0 of 6 | 0 of 6 | 0 of 6 (doc-search printed 3 rows for each, 18 false pointers) | no bar |
 | edge precision per evidence kind | 0.98 (`link`, `link-anchor`, `code-path`, `code-symbol-id`), 0.85 (others shown) | 300 sampled, not judged | redrawn, not judged | **same sample, still current** (below), 0 of 300 judged | **neither met nor missed: needs a person's verdicts** |
@@ -1037,3 +1064,192 @@ overview names (0 of 48 not paths).
 * A withheld community name in `overview --all`. It did not occur at the gold
   commit, so the harness's reading of such a row was not exercised.
 * Why `doc-search` became slower: not profiled.
+
+## Fourth run, 2026-12-27
+
+* Product code: `main` at `c5caf10` and this branch's two fixes to what the
+  Markdown indexer refuses to store. Since the third run (`61bc233`):
+  * `d6c6e43`: each section's distinctive body terms are stored, and
+    `doc-search` ranks with them as a fifth field;
+  * `c5caf10`: the names that inline code holds and no symbol answers to are
+    stored, and `docs-for` falls back to them as labelled text matches;
+  * this branch: a key block is the whole document's, not one section's, and
+    the keyword pattern accepts two more spellings
+    ([the repository index design](../../docs/repo-index.md), "What a credential
+    keyword covers"). No tracked Markdown file on this branch holds a key block.
+* **The harness changed in three places, fixed in METHOD.md first** ("Fourth
+  run"). In this branch's history `METHOD.md` is `958cc2c`, `run.py` is
+  `cd09a88`, and the results come after both. The changes keep the edge
+  verdicts on a re-run, count the bytes of the two new layers and label a
+  false text-match row. None asks, answers or scores a question.
+* **Run twice, one after the other, and the answers files were byte-identical**:
+  `answers-layer.jsonl` and `answers-baseline.jsonl`. So were the three score
+  files, `diagnosis.json` and `edge-sample.tsv`. `lookups.jsonl` differs only in
+  its `seconds`, and `build.json` only in timings. The committed files are the
+  second run's. It was given `--keep`, only so the diagnosis below could read
+  the index.
+* Nothing in the indexer, the lookup or the harness was tuned to a score.
+
+### The bars, four runs
+
+| bar | threshold | first | second | third | fourth run | verdict now |
+|---|---|---|---|---|---|---|
+| explains: a gold section in the first three lines | at least 16 of 20 | 5 | 12 | 11 | **14 of 20** | **MISSED** |
+| says: the gold lines with the right line numbers | at least 19 of 20 | 12 | 19 | 19 | **19 of 20** | MET |
+| names: pooled recall, with its precision | recall at least 0.8, at the edge precision | 0.600, precision 0.462 | 0.367, precision 1.000 | 0.383, precision 1.000 | **0.517 (31 of 60)**, precision **1.000** (0 false pointers); macro recall 0.550 | **MISSED** |
+| tokens per correct answer, layer / baseline | at most 0.6 | 0.103 | 0.067 | 0.069 | 493.8 / 8,302.5 = **0.059** | MET |
+| overview: the map within 1,500 tokens, as printed | at most 1,500 | 1,764 | 1,731 | 1,481 | **1,481** (2 pages, 5,923 bytes) | MET, with the map cut to **16 of 48 communities** |
+| overview: every community name a path that exists | all | 5 of 44 not | 6 of 48 not | 0 of 48 not | **0 of 48** not, 0 of the map's 16 not | MET |
+| undocumented, on its own | no bar | 0 of 6 | 0 of 6 | 0 of 6 | 0 of 6 (18 false pointers) | no bar |
+| edge precision per evidence kind | 0.98 (`link`, `link-anchor`, `code-path`, `code-symbol-id`), 0.85 (others shown) | not judged | not judged | not judged | agent's reading 293 of 300, **awaiting the person's audit** | **neither met nor missed** |
+
+#### Both arms, by kind (fourth run)
+
+| kind | layer correct | layer tokens | baseline correct | baseline tokens |
+|---|---|---|---|---|
+| explains | 14 / 20 | 6,071 | 3 / 20 | 204,196 |
+| says | 19 / 20 | 9,991 | 20 / 20 | 6,626 |
+| names | 7 / 20 (recall 0.517, precision 1.000) | 3,688 | 20 / 20 | 146,185 |
+| design kinds together | **40 / 60** | 19,750 | **43 / 60** | 357,007 |
+| undocumented | 0 / 6 | 1,875 | 0 / 6 | 34,960 |
+
+The layer still answers fewer design questions than grep and reading, 40
+against 43.
+
+**Wrong in the third run and right now:** explains-08, explains-17 and
+explains-19; names-13, names-17 and names-19. **Right in the third run and
+wrong now:** none.
+
+### Build and lookup latency (fourth run)
+
+| measure | third run | fourth run |
+|---|---|---|
+| extractor, whole tree (`--no-lsp`) | 43.0 s | 43.5 s (43.8 s in the other run) |
+| writer | 38.0 s | 50.2 s (50.4 s) |
+| markdown layer alone (`mine_markdown`) | 7.46 s | **19.14 s** (18.61 s) |
+| sections stored / edges stored | 5,958 / 30,654 | 5,958 / 30,654 |
+| markdown layer stored / raw | 2,454,428 / 21,598,874 bytes | 2,454,428 / 21,598,874 bytes |
+| body terms stored / raw | none | 436,662 / 1,982,889 bytes, 37 blobs |
+| names index stored / raw | none | 264,944 / 4,021,596 bytes, 34 blobs (its section cap cut 326 rows) |
+| whole graph, raw / stored | 273,243,849 / 22,579,107 bytes | 279,248,334 / 23,280,713 bytes |
+| `doc-search`, median (max), 28 calls | 3.80 s (5.74 s) | 4.51 s (6.51 s); median 4.68 s in the other run |
+| `docs-for`, median (max), 20 calls | 1.42 s (2.25 s) | 1.50 s (2.34 s) |
+| `section`, median (max), 20 calls | 2.32 s (2.50 s) | 2.33 s (2.47 s) |
+
+**Timings vary from run to run**, as the other run's figures show, and the
+third run was made on another day. The markdown pass is the one difference too
+large for that: about 11 s more, in both runs. The likely cause is the body
+terms and the names index, which are new work in that pass. It was not
+profiled. `doc-search` is still over the terse hooks' 2-second limit.
+
+### Every question still missed, by cause
+
+The 6 `explains`, 13 `names` and 1 `says` misses were read from
+[`diagnosis.json`](diagnosis.json) and [`lookups.jsonl`](lookups.jsonl). The
+kept index was then read as in the third run: every edge of each missed
+section, and one `doc-search QUESTION --limit 40` per missed `explains`
+question. No answer or score depends on those reads.
+
+#### Cause A (remains; now almost all of names): docs-for hides edges under its confidence gate
+
+**28 of the 29 missed gold sections, in 13 questions.** They are the same 28 as
+in the third run. Each has an edge to the subject, and `docs-for` does not show
+an edge under confidence 0.8. By the strongest hidden edge of each section:
+
+| evidence kind | confidence | missed sections | questions |
+|---|---|---|---|
+| `code-path-suffix` | 0.75 | 12 | names-03, 04, 05, 06, 07, 11 |
+| `code-basename` | 0.5 | 7 | names-01, 03, 08, 11, 12 |
+| `code-name` | 0.5 | 5 | names-15, 16, 18, 20 |
+| `code-qualname` | 0.75 | 4 | names-15, 16 |
+
+With this gate the names bar cannot be met: recall reached 31 of 60, 48 are
+needed, and only one missed section is lost to anything else. Whether to lift a
+kind over the gate waits for the edge verdicts, and was not tried.
+
+#### Cause B (almost gone): the name is not an indexed symbol
+
+The names index recovered **8 of the 9 sections**: names-13 (4), names-17 (2)
+and names-19 (2). The ninth remains: names-11's
+`docs/design/live-browser.md:1058` names `tabs.py` in plain prose, which makes
+no edge and no name.
+
+#### Cause D (remains; now 6 questions): doc-search ranks other sections first
+
+The body terms put three gold sections in the first three rows: explains-08 (now
+rank 1), 17 (rank 3) and 19 (rank 2). In the other six the gold is indexed and
+ranked too low:
+
+| question | gold's rank on the first page | what leads |
+|---|---|---|
+| explains-02 | not on it (14 rows) | `docs/design/dispatch-refusals.md`, then two `docs/design/workflow-pause.md` sections |
+| explains-04 | not on it (17 rows) | the right runbook's "Why the target is low, and why it stays low", ahead of its "Do it" |
+| explains-10 | 5 | three `docs/acceptance.md` sections |
+| explains-12 | 6 | two `docs/design/user-profile.md` sections, then the right document's section on preferences |
+| explains-13 | not on it (15 rows) | `docs/checkpointing.md` "The lease while a checkpoint is written" |
+| explains-16 | 6 | `docs/runbooks/typesafe-egress.md`, then two audit sections on scripts |
+
+The likely cause is that the leading rows share more of the question's words in
+their headings, leads or stored terms than the gold does. A section keeps at
+most 16 body terms. Which field decided each order was not measured.
+
+#### The one says miss: the harness's fixed fallback (unchanged)
+
+says-13 names no section in quotes. The fallback's `doc-search` again put no
+`CONTRACT.md` row on the page, so no section was asked for.
+
+### The overview (fourth run)
+
+The map is unchanged from the third run. It fits the bar because it is cut: it
+shows **16 of 48 communities**, 1 of 1,000 entry points and routes and none of
+the 3 house rules. Its last line says so. The bar asks only that the printed
+map be within 1,500 tokens, so it is met as written; it does not say the map is
+complete. `overview --all` lists all 48.
+
+### Edge precision (fourth run): the agent's figure, awaiting the person's audit
+
+**How many rows changed: none.** The draw gave the same 300 edges, so all 300
+rows keep their `agent_verdict` and `agent_reason`, and no row is without one.
+
+The rule is the owner's of 2026-12-10 (METHOD.md, amendment of 2026-12-27): the
+agent's verdicts stand once a person has audited thirty rows and agrees on at
+least 27. **That audit is pending: 0 rows have a `person_verdict`.** So this
+table is the agent's reading alone and calls no bar.
+
+| evidence kind | its bar | confidence | agent: right of sampled (awaiting audit) |
+|---|---|---|---|
+| `link` | 0.98 | 1.0 | 23 of 23 |
+| `link-anchor` | 0.98 | 1.0 | 23 of 23 |
+| `code-path` | 0.98 | 0.95 or 0.8 | 23 of 23 |
+| `code-symbol-id` | 0.98 | 0.95 | 23 of 23 |
+| `bare-path` | 0.85 | 0.8 | 24 of 24 |
+| `code-relative` | 0.85 | 0.85 | 23 of 23 |
+| `code-text` | 0.85 | 0.9 | 23 of 23 |
+| `code-text-section` | 0.85 | 0.8 | 23 of 23 |
+| `code-path-suffix` | 0.85 if shown | 0.75, hidden | 22 of 23 (0.957) |
+| `code-path-symbol` | 0.85 if shown | 0.75, hidden | 23 of 23 |
+| `code-qualname` | 0.85 if shown | 0.75, hidden | 23 of 23 |
+| `code-basename` | 0.85 if shown | 0.5, hidden | 23 of 23 |
+| `code-name` | 0.85 if shown | 0.5, hidden | 17 of 23 (0.739) |
+| all | | | **293 of 300** |
+
+The sample is stratified, so the total is not the precision of all 30,654
+edges. A kind has 23 or 24 rows, so one wrong row moves it by about 0.04: a
+clean count is weak evidence for a bar as high as 0.98.
+
+### Conclusion the design draws (fourth run)
+
+**The layer stays off.** Three bars block it:
+
+* **explains: 14 of 20**, against 16 (cause D);
+* **names: recall 0.517**, against 0.8, at precision 1.000 (cause A: the
+  confidence gate);
+* **edge precision: awaiting the person's audit** of thirty rows.
+
+### What this run did not verify
+
+* The person's audit of the edge sample.
+* Whether showing any hidden evidence kind would bring names recall over 0.8.
+* Why the markdown pass takes longer, beyond the likely cause above.
+* The language-server pass, build time in the indexer image and peak memory, as
+  in the earlier runs.

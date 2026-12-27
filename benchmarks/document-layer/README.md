@@ -21,8 +21,8 @@ committed them, and the second half ran the layer against them:
   up;
 * the run's outputs: `answers-layer.jsonl`, `answers-baseline.jsonl`,
   `score-layer.txt`, `score-layer.json`, `score-baseline.txt`, `build.json`,
-  `lookups.jsonl`, `diagnosis.json` and `edge-sample.tsv` (300 edges for a
-  person to judge);
+  `lookups.jsonl`, `diagnosis.json` and `edge-sample.tsv` (300 edges, each
+  with an independent agent's verdict; a person's audit of thirty is pending);
 * this README.
 
 The sections below are the first half's and describe the question set and the
