@@ -731,3 +731,68 @@ def test_a_reader_from_before_body_terms_reads_a_new_index(built):
     older = {k: v for k, v in manifest.items() if k not in (snapshot_module.TERMS_KEY,
                                                             "markdown_terms")}
     assert built["writer"]._markdown_shards(manifest) == built["writer"]._markdown_shards(older)
+
+
+# --- the names that are no symbol (added 2026-12-27) --------------------------------
+
+@pytest.fixture(scope="module")
+def named(built, tmp_path_factory) -> dict:
+    """The tree of `built` with a doc naming two constants no symbol answers to."""
+    root = tmp_path_factory.mktemp("markdown-names")
+    writer = built["writer"]
+    files = {**FILES, "docs/slots.md": ("# Slots\n\n## Gate\n\n`GATE_SLOTS` and "
+                                        "`MAX_ORIGINS`.\n\n## Rest\n\n`GATE_SLOTS`.\n")}
+    graph = gf.graph_of(fx.build_repo(root / "repo", files))
+    tracked = {path: text.encode() for path, text in files.items()}
+    markdown = writer.markdown_rows(tracked.get, list(tracked),
+                                    symbols=[s["id"] for s in graph["symbols"]],
+                                    withhold=_no_credentials)
+    given = copy.deepcopy(markdown)
+    _key, manifest, blobs = writer.build(graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID,
+                                         markdown=markdown)
+    return {"writer": writer, "given": given, "with": write(manifest, blobs, root / "with")}
+
+
+def test_the_snapshot_reads_back_the_names_the_writer_was_given(named):
+    writer = named["writer"]
+    assert (snapshot_module.NAMES_LAYER, snapshot_module.NAMES_KEY) == (
+        writer.NAMES_LAYER, writer.NAMES_KEY)
+    snap = Snapshot(named["with"])
+    given: dict[str, list[str]] = {}
+    for row in named["given"]["rows"]["names"]:
+        given.setdefault(row["name"], []).append(row["section"])
+    assert {k: sorted(v) for k, v in snap.text_names().items()} == \
+        {k: sorted(v) for k, v in given.items()}
+    assert snap.text_names()["GATE_SLOTS"] == ["docs/slots.md#slots/gate",
+                                              "docs/slots.md#slots/rest"]
+    assert snap.text_names_cap() == writer._markdown_module().MAX_NAME_SECTIONS
+    # The index tool does not page it, as it does not the body terms.
+    assert snapshot_module.NAMES_LAYER not in ALL_LAYERS
+
+
+def test_an_index_from_before_the_names_loads_and_answers_none(named, tmp_path):
+    staged, manifest = _staged_copy(named, tmp_path / "s")
+    for entry in manifest.pop(snapshot_module.NAMES_KEY)[snapshot_module.NAMES_LAYER].values():
+        _blob(staged, entry).unlink()
+    manifest.pop("markdown_names")
+    (staged / "manifest.json").write_text(json.dumps(manifest))
+    snap = Snapshot(staged)
+    assert snap.text_names() == {} and snap.text_names_cap() is None
+    assert snap.unreadable == {} and snap.unstaged == []
+    assert snap.body_terms() == Snapshot(named["with"]).body_terms()
+
+
+@pytest.mark.parametrize("fault", ["unstaged", "bytes"])
+def test_names_that_cannot_be_read_make_only_the_names_absent(named, tmp_path, fault):
+    staged, manifest = _staged_copy(named, tmp_path / "s")
+    table = manifest[snapshot_module.NAMES_KEY][snapshot_module.NAMES_LAYER]
+    blob = _blob(staged, table[sorted(table)[0]])
+    if fault == "unstaged":
+        blob.unlink()
+    else:
+        blob.write_bytes(gzip.compress(b'{"name":"x","section":"docs/slots.md#x"}\n', mtime=0))
+    snap = Snapshot(staged)
+    assert snap.text_names() == {}
+    assert snapshot_module.NAMES_LAYER in (
+        snap.unstaged if fault == "unstaged" else snap.unreadable)
+    assert snap.body_terms() and snap.markdown("sections")

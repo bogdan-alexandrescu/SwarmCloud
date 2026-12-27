@@ -605,7 +605,8 @@ and it reads exactly as before.
 
 **The two remaining drop rules.** The layer's 32 MiB cap and the 256 MiB
 commit ceiling still drop whole groups, in the design's order: the sections'
-body terms (since 2026-12-08), heuristic edges, then all edges, then sections. Each dropped group is named in
+body terms (since 2026-12-08), the names index (since 2026-12-27), heuristic
+edges, then all edges, then sections. Each dropped group is named in
 `markdown.truncated`, and the ceiling's drops also go in the top-level
 `truncated`. A `markdown:shard:<layer>/<key>` entry now appears only in a
 manifest written before this change. Such a base makes the next run rebuild
@@ -642,6 +643,42 @@ makes the layer absent, a store fault propagates, and a missing layer is
 `{}`, never an error. The `index` tool does not serve the layer, so no answer
 prints a term. On this repository it adds 441,898 stored bytes (2,005,388
 raw) to the markdown layer's 2,488,595 (22,124,587 raw), 17.8 percent.
+
+**The names index (2026-12-27).** A name in inline code that no indexed symbol
+answers to, such as a module constant or a function a design only proposes,
+makes no edge. Its sections are kept as a text index instead: the
+`section_names` layer, one `{name, section}` row per name and section. It is
+keyed and split into parts by the section's document, as the body terms are,
+under a seventh manifest key, `markdown_names_shards`, with a `markdown_names`
+block beside it that holds the row count and the caps. It adds no node and no
+edge.
+
+* **What is a name.** A bare identifier of six characters or more, a dotted
+  name, or the part after `path::`. A trailing `()` is ignored. Inline code
+  that resolves to a file or a directory, or that holds anything else (a
+  space, `=`), gives none, and neither do fenced blocks, plain prose or
+  changelogs. A name that one or several symbols answer to is never stored:
+  `docs-for` answers it from the graph.
+* **What is never stored.** Only the name is kept, with no line and no prose.
+  The inline code must come whole through the filter the body terms use (one
+  function, `_checked_lines`), so a PEM block, a base64 value, a long hex
+  value, a provider prefix and whatever follows a credential keyword give no
+  name. The limits of that filter, stated above, apply here too.
+* **The caps**, constants in `repo_index_markdown.py`: 50 sections per name
+  (`MAX_NAME_SECTIONS`, the first in path and line order), 80 characters per
+  name (`MAX_NAME_CHARS`) and 100,000 rows per repository (`MAX_NAME_ROWS`; a
+  name that does not fit goes whole). The rows each cap cut are counted in
+  `markdown.dropped`, as `markdown:names:sections`, `markdown:names:chars` and
+  `markdown:names:rows`. They are not in `markdown.truncated`, so the next
+  run may still build on such a base.
+* **How it is read.** `Snapshot.text_names()` gives `{name: [section id]}`
+  under the body terms' rules: `{}` for an index from before it, a dropped
+  layer or an unreadable part, never an error. The `index` tool does not serve
+  it.
+
+On this repository it holds 21,285 rows for about 8,040 names and adds 267,772
+stored bytes (4,055,924 raw). The section cap cut 326 rows, and the other two
+cut none.
 
 **The write is resumable (revised 2026-10-06, lane IX1).** Blobs go up
 first, the manifest last. A blob already at its content-addressed path is
@@ -1411,6 +1448,24 @@ takes 1.41 s, against 1.36 s on origin/main, which answered UNKNOWN for a class
 and read no section at all (1.04 times). A file subject
 (`apps/agent-worker/agent_worker/graphmcp/snapshot.py`) takes 1.43 s, against
 2.12 s on origin/main.
+
+**When the name is not an indexed symbol (2026-12-27).** `docs-for` falls back
+to the names index ("The names index" above). It lists the sections whose
+inline code holds the name, in the usual rows and pages, each labelled:
+
+    docs/a.md:3-9  Doc > Gate  text match: `GATE_SLOTS` appears in a code span; it is not an indexed symbol
+
+Such a row says the text is there, not that the graph links the two. It has no
+confidence, and it never stands beside an edge: a name with a symbol or any
+edge, a hidden weak one included, answers exactly as it did before. A dotted
+name that ends with the one asked for also matches, as
+`secretrelease.GATE_SLOTS` does for `GATE_SLOTS`, when the name has six
+characters or more. The label prints the name as the section writes it. Whole
+matches come first, then path and line order. A name at the 50-section cap adds
+`not shown: any section past the 50 the index keeps for one name`. The exit code
+is 0, as for any answer with rows. A name with no text match either is UNKNOWN
+(exit 4), as before. The index is read from the staged snapshot only, so a
+served graph has no fallback.
 
 **`doc-search`** ranks a section by BM25F over what its row already stores,
 with no body text: its own heading (weight 1), the headings above it,
