@@ -1188,8 +1188,8 @@ def test_the_api_key_and_bearer_keywords_as_written(md, line):
     "`Bearer ` {v}", "`Authorization: Bearer` {v}", "`bearer` {v}", "``secret:`` {v}",
     # The keyword alone in inline code, the separator outside it.
     "`password`: {v}", "`token` = {v}", "**`Password`**: {v}",
-    # The same in a fence.
-    "```\n`password`: {v}\n```"])
+    # The same in a fence, where only an identifier counts.
+    "```\n`password`: {v}_tail\n```"])
 def test_a_keyword_in_inline_code_hides_the_prose_after_it(md, line):
     value = _word()
     doc = ("# Keys\n\n`GATE_SLOTS`, plainword " + line.replace("```\n", "\n\n```\n")
