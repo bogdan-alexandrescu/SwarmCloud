@@ -572,7 +572,7 @@ It now runs each delegation turn the way a worker runs an agent:
   are the prompt, the tool results, the cards and the spoken summary.
 * **Cost: not measured.** A subscription has no per-token price. The turn's
   `usage` carries its token counts, the model and `billing: "subscription"`.
-  The ledger (§3.8) RESERVES its estimate at Opus prices against the
+  The ledger (§3.8) RESERVES its estimate at its model's prices against the
   session's $100 and the day's $300, never counts it as $0 spent, and counts
   it in `subscription_turns`.
 * **The windows.** A planner turn is one agent on one account for at most
@@ -620,7 +620,7 @@ drifted here before.
 | Line | Read from | Price |
 |---|---|---|
 | Talk | The session's seconds while the voice is open | `gpt-live-1` at $0.05 a minute, billed per second [1][2], silence included; time paused is not billed, and the estimate leaves it out (§3.12.8) |
-| Planner | Each turn's token usage | Opus 5.5 from the platform's `model_prices` (`swarm_api/modelprices.py`) |
+| Planner | Each turn's token usage | The turn's own model, or the default planner class's pin (Fable) when it names none, from the platform's `model_prices` (`swarm_api/modelprices.py`) |
 | Speech machine | The own-speech machine's minutes from the start call to the stop, per session, on the day the session started (`docs/design/voice-it-own-speech.md` §13) | The machine's catalogue price; a stop with no price is `unpriced_machine_sessions`, not $0 |
 | Work running | Each started item's step budgets, **times 1.2**, until it ends | The worker's guard kills a step at 120% of its budget (`docs/design/agent-budget.md` §5), so 120% is the true ceiling |
 | Work finished | Each started item's measured `cost_usd`, which replaces its reservation | The platform's estimate at list price |

@@ -16,7 +16,9 @@ ranking was judged on (a question an engineer would ask, the section judged to
 answer it). Its first version shared nine target sections with the benchmark's
 questions, and a later review named a tenth (docs/notifications.md:32); those
 rows were replaced, and `BENCHMARK_TARGETS` below keeps the ten (path, heading
-line) pairs so that none comes back. The list is stored here, never read from
+line) pairs so that none comes back. The body-terms review (2026-12-08) named
+an eleventh among the rows added for body terms (docs/design/failure-review.md:64);
+it was replaced too and is kept with them. The list is stored here, never read from
 the benchmark, and holds only the targets the overlap reviews named: it guards
 against those, not against every benchmark target, so it does not show that no
 other overlap remains. The
@@ -31,6 +33,7 @@ import json
 import re
 import secrets
 import shlex
+import shutil
 from pathlib import Path
 
 import graphmcp_fixtures as gf
@@ -39,6 +42,7 @@ import repo_index_fixtures as fx
 
 from agent_worker.contextpack import retrieve
 from agent_worker.graphmcp import lookup, tools
+from agent_worker.graphmcp import snapshot as snapshot_module
 from agent_worker.graphmcp.snapshot import Snapshot, tokenize
 
 DEVSET = Path(__file__).with_name("graph_lookup_doc_devset.jsonl")
@@ -55,6 +59,7 @@ BENCHMARK_TARGETS = frozenset({
     ("docs/runbooks/quota-throttled-tenant.md", 37),
     ("docs/runbooks/quota-throttled-tenant.md", 139),
     ("docs/notifications.md", 32),
+    ("docs/design/failure-review.md", 64),
 })
 
 SHOP = "src/shop/cart.py"
@@ -70,6 +75,12 @@ EXPLAINS = "docs/explains.md"
 #: A section whose document's path names the question's topic.
 RUNBOOK = "docs/runbooks/token-rotation.md"
 PLAIN = "docs/handbook.md"
+#: A section whose BODY, past its lead, answers the question, and a section
+#: whose heading repeats one of its words (body terms, added 2026-12-08).
+BODY = "docs/housekeeping.md"
+HEADING = "docs/orphans.md"
+#: The question, and a word of it only BODY's body holds.
+BODY_QUESTION = ("which", "sweeper", "deletes", "orphaned", "blob")
 
 FILES = {
     **fx.PYTHON_APP,
@@ -93,6 +104,9 @@ FILES = {
                "it needs, and a later attempt resumes from its checkpoint.\n"),
     RUNBOOK: "# Runbook\n\n## Order of the steps\n\nRevoke the old one last.\n",
     PLAIN: "# Handbook\n\n## Order of the steps\n\nWrite the plan first.\n",
+    BODY: ("# Housekeeping\n\n## Nightly\n\nThis page is short.\n\n"
+           "The sweeper deletes every orphaned blob once a day, after a grace period.\n"),
+    HEADING: "# Orphans\n\n## Orphaned\n\nSee elsewhere.\n",
 }
 
 
@@ -109,8 +123,9 @@ def _write(dest: Path, manifest: dict, blobs: dict[str, bytes]) -> Path:
     return dest
 
 
-def _build(root: Path, files: dict[str, str]) -> dict:
-    """The tree committed, extracted, mined and written as the indexer does."""
+def _build(root: Path, files: dict[str, str], terms: bool = True) -> dict:
+    """The tree committed, extracted, mined and written as the indexer does;
+    without `terms`, as an extractor from before body terms answered."""
     extract = gf.load_tool("repo_index_extract")
     history = gf.load_tool("repo_index_history")
     writer = gf.load_tool("repo_graph_shards")
@@ -122,6 +137,8 @@ def _build(root: Path, files: dict[str, str]) -> dict:
     markdown = writer.markdown_rows(tracked.get, list(tracked),
                                     symbols=[s["id"] for s in graph["symbols"]],
                                     withhold=_no_credentials)
+    if not terms:
+        markdown["rows"].pop("terms")
     _key, manifest, blobs = writer.build(graph, tenant_id=gf.TENANT, repo_id=gf.REPO_ID,
                                          context=context, index=extract.index_document(facts),
                                          markdown=markdown)
@@ -187,9 +204,11 @@ def test_a_documents_path_lifts_its_sections(staged):
 
 
 def test_the_search_still_ranks_only_stored_fields(staged):
-    # A word only in a section's body past its lead is never found.
+    # A word in a section's body past its lead that is not one of its few
+    # stored body terms is never found: the search reads no checkout.
     head, notes, code = _apart(staged, "doc-search", "sleepingbeauty")
-    assert code == lookup.EXIT_UNKNOWN and notes[0].startswith("unknown: no heading or lead")
+    assert code == lookup.EXIT_UNKNOWN, notes
+    assert notes[0].startswith("unknown: no heading, lead or stored body term"), notes
 
 
 def test_the_development_set_is_well_formed():
@@ -381,3 +400,163 @@ def test_an_ambiguous_community_name_is_answered_in_capped_pages(staged, monkeyp
     assert after_code == lookup.EXIT_AMBIGUOUS
     assert [r for r in after if r.startswith(f"{lookup.COMMAND} overview c")][0] == \
         f"{lookup.COMMAND} overview c{len(listed):03}  c{len(listed):03}  0 files"
+
+
+# --- body terms (added 2026-12-08) ---------------------------------------------------
+
+def test_a_section_whose_body_answers_outranks_one_that_repeats_a_word_in_its_heading(staged):
+    found = _search(staged, *BODY_QUESTION)
+    assert found[0] == (BODY, 3), found
+    assert found.index((HEADING, 3)) > found.index((BODY, 3)), found
+
+
+def test_body_terms_order_rows_and_are_never_printed(staged):
+    head, notes, code = _apart(staged, "doc-search", *BODY_QUESTION, "--limit", "1000")
+    assert code == lookup.EXIT_OK, head
+    text = "\n".join(head + notes)
+    # "sweeper" is only in the body past the lead: it ordered the rows and is
+    # printed nowhere, nor is the section's body.
+    assert "sweeper" not in text and "grace period" not in text
+    assert f"{BODY}:3-" in text
+
+
+@pytest.fixture(scope="module")
+def built_before_terms(tmp_path_factory) -> dict:
+    return _build(tmp_path_factory.mktemp("lookup-ranking-before"), FILES, terms=False)
+
+
+def _stripped(built: dict, dest: Path) -> dict:
+    """The index `built` with its terms layer as an older image's sweep leaves
+    it: the manifest names none of it."""
+    shutil.copytree(built["snapshot"], dest)
+    manifest = json.loads((dest / "manifest.json").read_text())
+    manifest.pop(snapshot_module.TERMS_KEY)
+    manifest.pop("markdown_terms")
+    (dest / "manifest.json").write_text(json.dumps(manifest))
+    return {"repo": built["repo"], "snapshot": dest}
+
+
+QUESTIONS = (BODY_QUESTION, ("lease", "renewal"), ("quota", "exits"),
+             ("token", "rotation", "order", "of", "steps"))
+
+
+def test_without_the_terms_layer_doc_search_ranks_as_it_did_before_body_terms(
+        tmp_path, built, built_before_terms):
+    before = _deliver(tmp_path / "before", built_before_terms)
+    absent = _deliver(tmp_path / "absent", _stripped(built, tmp_path / "stripped"))
+    with_terms = _deliver(tmp_path / "with", built)
+    for words in QUESTIONS:
+        old = _apart(before, "doc-search", *words, "--limit", "1000")
+        assert _apart(absent, "doc-search", *words, "--limit", "1000") == old, words
+    # The section only its body answers is not found without the layer, and is
+    # first with it.
+    assert (BODY, 3) not in _search(absent, *BODY_QUESTION)
+    assert _search(with_terms, *BODY_QUESTION)[0] == (BODY, 3)
+    # The ranking function itself: no terms is exactly the four-field ranking.
+    sections = Snapshot(built["snapshot"]).markdown("sections")
+    for words in QUESTIONS:
+        assert lookup._doc_rank(sections, " ".join(words), {}) == \
+            lookup._doc_rank(sections, " ".join(words))
+
+
+# --- docs-for on a name that is no indexed symbol (added 2026-12-27, "Cause B") -------------
+
+#: The benchmark's three names, as its gold sections write them: a proposed
+#: function, a constant named through its module, and a constant beside its file.
+CONTRACT = "docs/contract.md"
+SECRETS = "docs/workspace-secrets.md"
+QA = "docs/qa.md"
+NAME_FILES = {
+    **FILES,
+    CONTRACT: ("# Requests\n\n## Export the snapshot helper\n\n"
+               "Export it under a public name, `transactional_snapshot`.\n\n"
+               "## How it would be tested\n\nCall `transactional_snapshot()` twice.\n\n"
+               "## What is true today\n\nThe gate holds it (`secretrelease.GATE_SLOTS`).\n"),
+    SECRETS: "# Secrets\n\n## The slot\n\nHeld in the heap (`secretrelease.GATE_SLOTS`).\n",
+    QA: ("# QA\n\n## Origins\n\nAt most eight (`livegate/qatarget.py` `MAX_ORIGINS`).\n\n"
+         "## Prose\n\nMAX_ORIGINS again, and `checkout_basket`, a `questions.json`.\n"),
+}
+
+
+@pytest.fixture(scope="module")
+def built_named(tmp_path_factory) -> dict:
+    return _build(tmp_path_factory.mktemp("lookup-names"), NAME_FILES)
+
+
+def _label(name: str) -> str:
+    return f"text match: `{name}` appears in a code span; it is not an indexed symbol"
+
+
+@pytest.mark.parametrize("asked, rows", [
+    ("transactional_snapshot", [
+        (f"{CONTRACT}:3-6", "Requests > Export the snapshot helper", "transactional_snapshot"),
+        (f"{CONTRACT}:7-10", "Requests > How it would be tested", "transactional_snapshot")]),
+    ("GATE_SLOTS", [
+        (f"{CONTRACT}:11-13", "Requests > What is true today", "secretrelease.GATE_SLOTS"),
+        (f"{SECRETS}:3-5", "Secrets > The slot", "secretrelease.GATE_SLOTS")]),
+    ("MAX_ORIGINS", [(f"{QA}:3-6", "QA > Origins", "MAX_ORIGINS")]),
+])
+def test_docs_for_a_name_that_is_no_symbol_answers_labelled_text_matches(
+        tmp_path, built_named, asked, rows):
+    staged = _deliver(tmp_path, built_named)
+    head, notes, code = _apart(staged, "docs-for", asked)
+    assert code == lookup.EXIT_OK
+    assert head[2:] == [f"{where}  {title}  {_label(name)}" for where, title, name in rows]
+    assert notes == [f"cut 0 of {len(rows)}"]
+    assert _apart(staged, "docs-for", f"{asked}()")[0] == head
+
+
+def test_text_matches_page_as_edge_rows_do(tmp_path, built_named):
+    staged = _deliver(tmp_path, built_named)
+    head, notes, code = _apart(staged, "docs-for", "GATE_SLOTS", "--limit", "1")
+    assert code == lookup.EXIT_OK and len(head) == 3
+    assert notes == ["cut 1 of 2; next page: swarm-lookup docs-for GATE_SLOTS "
+                     "--offset 1 --limit 1"]
+
+
+def test_a_name_with_a_symbol_answers_exactly_as_it_did_before_the_names_index(
+        tmp_path, built_named, monkeypatch):
+    staged = _deliver(tmp_path / "with", built_named)
+    before = tmp_path / "before-snapshot"
+    shutil.copytree(built_named["snapshot"], before)
+    manifest = json.loads((before / "manifest.json").read_text())
+    del manifest[snapshot_module.NAMES_KEY], manifest["markdown_names"]
+    (before / "manifest.json").write_text(json.dumps(manifest))
+    older = _deliver(tmp_path / "before", {"repo": built_named["repo"], "snapshot": before})
+    # Even were the index to hold a symbol's name, it would not be read for one.
+    real = Snapshot.text_names
+
+    def poisoned(self: Snapshot) -> dict[str, list[str]]:
+        extra = {name: [f"{QA}#qa/prose"] for name in ("checkout_basket", "Cart", "Cart.add")}
+        return {**real(self), **extra} if self.text_names_cap() else {}
+
+    monkeypatch.setattr(Snapshot, "text_names", poisoned)
+    for argv in (("checkout_basket",), ("Cart",), ("Cart.add",), (f"{SHOP}#Cart",), (SHOP,),
+                 (), ("Cart", "--from-code")):
+        old = _apart(older, "docs-for", *argv)
+        assert _apart(staged, "docs-for", *argv) == old, argv
+        assert "text match" not in "\n".join(old[0])
+    # An index from before the names answers a name that is no symbol as it did.
+    head, notes, code = _apart(older, "docs-for", "GATE_SLOTS")
+    assert code == lookup.EXIT_UNKNOWN and len(head) == 2
+    assert len(notes) == 1 and notes[0].startswith("UNKNOWN: no section names `GATE_SLOTS`")
+
+
+# `json` ends `questions.json`, but is too short to be matched as the end of a name.
+@pytest.mark.parametrize("asked", ["NOBODY_NAMES_THIS", "GATE_SLOT", "json"])
+def test_docs_for_an_unknown_name_with_no_text_match_is_unknown(tmp_path, built_named, asked):
+    head, notes, code = _apart(_deliver(tmp_path, built_named), "docs-for", asked)
+    assert code == lookup.EXIT_UNKNOWN and len(head) == 2
+    assert len(notes) == 1 and notes[0].startswith(f"UNKNOWN: no section names `{asked}`")
+
+
+def test_a_name_in_as_many_sections_as_the_index_keeps_says_so(tmp_path, built_named,
+                                                               monkeypatch):
+    monkeypatch.setattr(Snapshot, "text_names_cap", lambda self: 2)
+    _head, notes, _code = _apart(_deliver(tmp_path, built_named), "docs-for", "GATE_SLOTS")
+    assert notes == ["not shown: any section past the 2 the index keeps for one name",
+                     "cut 0 of 2"]
+
+
+def test_the_shortest_name_matched_by_its_end_is_the_extractors():
+    assert lookup.TEXT_TAIL_CHARS == gf.load_tool("repo_index_markdown").MIN_NAME_CHARS

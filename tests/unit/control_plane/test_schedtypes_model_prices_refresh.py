@@ -141,6 +141,13 @@ def test_the_parser_reads_the_saved_page_to_its_figures() -> None:
 #: claude-fable-5-1's ratios, not stated by him.
 OWNER_SET = {"claude-fable-5-2": ((8.0, 40.0, 0.20, 10.0), "2026-11-23")}
 
+#: Seeded models the saved page predates, at the vendor's published price, and
+#: the day the live row was written on the dev deployment with it. Both are
+#: class pins from 2026-12-26: claude-opus-5-6 and claude-sonnet-5-6. Their
+#: `updated_by` credits the vendor, never a person.
+VENDOR_SET = {"claude-opus-5-6": ((4.0, 20.0, 0.20, 5.0), "2026-12-24"),
+              "claude-sonnet-5-6": ((2.0, 10.0, 0.10, 2.5), "2026-12-26")}
+
 
 def test_every_seeded_model_is_on_the_page_at_its_seeded_figures() -> None:
     parsed = refresh.parse_page(PAGE)
@@ -151,8 +158,15 @@ def test_every_seeded_model_is_on_the_page_at_its_seeded_figures() -> None:
             assert seed["as_of"] == day, name
             assert "owner" in seed["updated_by"] and day in seed["updated_by"], name
             continue
+        if name in VENDOR_SET:
+            figures, day = VENDOR_SET[name]
+            assert rates(seed) == figures, name
+            assert seed["as_of"] == day, name
+            assert "vendor's published price" in seed["updated_by"] and day in seed["updated_by"], name
+            assert "owner" not in seed["updated_by"], name
+            continue
         assert rates(parsed.prices[name]) == rates(seed), name
-    for name in OWNER_SET:
+    for name in (*OWNER_SET, *VENDOR_SET):
         assert name not in parsed.prices, f"{name} is on the page now: seed the page's figures"
 
 

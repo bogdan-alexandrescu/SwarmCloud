@@ -17,7 +17,9 @@ ONE TURN, as §3.3 lays it out. When the live voice delegates (live.py sees
      below), or leases ONE Claude subscription account from the quota broker for
      the person's own workspace (plannerlease.py), released in a finally whatever
      the turn does; a full pool is a spoken refusal, never a wait;
-  4. runs Claude Opus 5.5 as headless Claude Code on that account
+  4. runs the planner's model (claudeturn.planner_model(): the planning
+     class's pin, or the class the session's settings pick) as headless
+     Claude Code on that account
      (claudeturn.py), its only tools those of step 2 through a local MCP
      server, executing each read through swarm-api with the grant and writing
      each card through swarm-api's card write path, which validates it against

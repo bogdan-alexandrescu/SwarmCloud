@@ -106,7 +106,7 @@ def check_worker_class_models(models: object) -> None:
     step's `MODEL` from it (`dispatch.step_model`). At START, like the image
     map, and against the frozen catalogue rather than a restatement of it:
 
-      * an ID its class does not admit -- `haiku = "claude-opus-5-5"` -- would
+      * an ID its class does not admit -- `haiku = "claude-opus-5-6"` -- would
         bill every haiku step as Opus with nothing saying so;
       * a missing class would leave that class with no pin, and its steps
         would fail at dispatch, after admission has taken a lease;

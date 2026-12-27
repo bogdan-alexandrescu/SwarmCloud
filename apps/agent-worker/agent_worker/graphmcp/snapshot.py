@@ -160,6 +160,21 @@ DOCUMENT_SECTIONS = ("modules", "entry_points", "routes", "test_layout", "test_m
 #: of its row shapes this reader knows (`markdown.version`).
 MARKDOWN_LAYERS = ("sections", "doc_edges", "doc_out", "overview")
 MARKDOWN_VERSION = 1
+#: The sections' body terms (`repo_graph_shards.TERMS_LAYER` under
+#: `TERMS_KEY`, held equal by a test; added 2026-12-08). Read like a markdown
+#: layer (parts, refusal makes it absent, staged or absent) and only beside an
+#: offered markdown layer, but NOT in `ALL_LAYERS`: the `index` tool never
+#: pages it, so no answer prints a term (`body_terms` is the lookup's only way in).
+TERMS_LAYER = "section_terms"
+TERMS_KEY = "markdown_terms_shards"
+#: The names in sections' inline code that are no indexed symbol
+#: (`repo_graph_shards.NAMES_LAYER` under `NAMES_KEY`, held equal by a test;
+#: added 2026-12-27). Read as the body terms are, and not in `ALL_LAYERS`
+#: either: `text_names` is the lookup's only way in.
+NAMES_LAYER = "section_names"
+NAMES_KEY = "markdown_names_shards"
+#: Every layer read in parts and made absent when refused.
+_PARTED = MARKDOWN_LAYERS + (TERMS_LAYER, NAMES_LAYER)
 #: Every layer `tools.tool_index` pages, in the order it lists them. The
 #: markdown layers are appended, so every earlier layer keeps its place.
 ALL_LAYERS = LAYERS + INDEX_LAYERS + CONTEXT_LAYERS + (DOCUMENT_LAYER,) + MARKDOWN_LAYERS
@@ -565,13 +580,17 @@ class Snapshot:
         offered = _markdown_offered(manifest)
         self._tables.update({layer: {} if offered else _table(manifest, "markdown_shards", layer)
                              for layer in MARKDOWN_LAYERS})
+        # An index from before the body terms, or the names, names no such key: absent.
+        self._tables.update({layer: {} if offered else _table(manifest, key, layer)
+                             for key, layer in ((TERMS_KEY, TERMS_LAYER),
+                                                (NAMES_KEY, NAMES_LAYER))})
         #: Markdown layers named by the manifest but refused when read, and why.
         self.unreadable: dict[str, str] = {}
         #: Context and document layers named by the manifest but not staged.
         self.unstaged: list[str] = []
         has = getattr(source, "has", None)
         if callable(has):
-            for layer in CONTEXT_SHARD_LAYERS + (DOCUMENT_LAYER,) + MARKDOWN_LAYERS:
+            for layer in CONTEXT_SHARD_LAYERS + (DOCUMENT_LAYER,) + _PARTED:
                 if not all(_staged(has, entry) for entry in self._tables[layer].values()):
                     self._tables[layer] = {}
                     self.unstaged.append(layer)
@@ -593,7 +612,7 @@ class Snapshot:
     def keys(self, layer: str) -> list[str]:
         """The modules (or buckets) a layer has a shard for. A markdown key the
         writer split into parts is listed once."""
-        if layer in MARKDOWN_LAYERS:
+        if layer in _PARTED:
             return list(self._markdown_parts(layer))
         return sorted(self._tables.get(layer) or {})
 
@@ -606,7 +625,7 @@ class Snapshot:
         manifest entry unchanged.
         """
         table = self._tables.get(layer) or {}
-        if layer not in MARKDOWN_LAYERS:
+        if layer not in _PARTED:
             entry = table.get(key)
             return entry if isinstance(entry, dict) else None
         names = self._markdown_parts(layer).get(key)
@@ -636,7 +655,7 @@ class Snapshot:
         `CorruptBlob`) propagates and changes nothing: the snapshot is cached
         and the next read may succeed.
         """
-        if layer not in MARKDOWN_LAYERS:
+        if layer not in _PARTED:
             entry = self.entry(layer, key)
             return _Shard([], 0) if entry is None else self._decode(entry)
         # A key the writer split is its parts' rows, in part order, read as one
@@ -746,6 +765,40 @@ class Snapshot:
         name = "to" if layer == "doc_edges" else "from"
         return [row for row in rows if str(row.get(name)) == path
                 or str(row.get(name)).startswith(path + "#")]
+
+    def body_terms(self) -> dict[str, list[str]]:
+        """{section id: its body terms, best first} from `TERMS_LAYER`; `{}`
+        when the layer is absent, unstaged or refused (unknown, never an error).
+        A store fault propagates, as every markdown read's does: the layer is
+        never dropped for it, and the next read may succeed. Only the lookup's
+        ranking reads these, and no answer prints them."""
+        found: dict[str, list[str]] = {}
+        for key in self.keys(TERMS_LAYER):
+            for row in self.shard(TERMS_LAYER, key).rows:
+                terms = row.get("terms") if isinstance(row, dict) else None
+                if isinstance(row.get("id"), str) and isinstance(terms, list):
+                    found[row["id"]] = [t for t in terms if isinstance(t, str)]
+        return found if self.has_layer(TERMS_LAYER) else {}
+
+    def text_names(self) -> dict[str, list[str]]:
+        """{name: the ids of the sections whose inline code holds it} from
+        `NAMES_LAYER`, for names that are no indexed symbol: a text index, not
+        edges. `{}` when the layer is absent (an index from before it),
+        unstaged or refused; a store fault propagates, as `body_terms`' does."""
+        found: dict[str, list[str]] = {}
+        for key in self.keys(NAMES_LAYER):
+            for row in self.shard(NAMES_LAYER, key).rows:
+                name, section = row.get("name"), row.get("section")
+                if isinstance(name, str) and isinstance(section, str):
+                    found.setdefault(name, []).append(section)
+        return found if self.has_layer(NAMES_LAYER) else {}
+
+    def text_names_cap(self) -> int | None:
+        """The sections the index kept per name at most, as its manifest says;
+        None when it does not."""
+        block = self.manifest.get("markdown_names")
+        cap = block.get("max_sections") if isinstance(block, dict) else None
+        return cap if isinstance(cap, int) and not isinstance(cap, bool) else None
 
     def history(self, path: str) -> list[dict]:
         """Layer H's facts for one file, one row each (the module docstring's

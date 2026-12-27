@@ -1,5 +1,5 @@
 """The real engines call their libraries as those libraries' source says
-(swarm_speech/engines.py; vllm 0.33.0, kokoro 0.9.4), and the process
+(swarm_speech/engines.py; vllm 0.35.0, kokoro 0.9.4), and the process
 builds its app from the environment (swarm_speech/main.py).
 
 The libraries are replaced in sys.modules by stand-ins that record their

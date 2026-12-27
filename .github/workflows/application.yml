@@ -2149,12 +2149,15 @@ jobs:
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         if: steps.pick.outputs.none != 'true'
         with:
-          # The Firestore emulator is a Java program, and it now REQUIRES a
-          # Java 21+ JRE: on 17 it refuses to start with "The java executable on
-          # your PATH is not a Java 21+ JRE", which is why the integration job
-          # sat retrying a connection for two minutes and never said why.
+          # The Firestore emulator is a Java program, and it REQUIRES the JRE
+          # its newest component names: on an older one it refuses to start
+          # with "The java executable on your PATH is not a Java N+ JRE", which
+          # is why the integration job sat retrying a connection for two
+          # minutes and never said why. 17 to 21 first; 21 to 25 on 2026-12-24,
+          # when the component installed that day began to require 25 and the
+          # job failed on every merge train.
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
 
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         if: steps.pick.outputs.none != 'true'

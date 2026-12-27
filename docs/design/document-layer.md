@@ -266,6 +266,34 @@ their edges are kept is one of the owner's decisions.
   The plugin's agent files carry front matter, and it describes the agent, not
   the code.
 
+**Addition, 2026-12-08, after the third measurement: body terms.** Each
+section also has a short list of distinctive terms from its own body (not its
+sub-sections'), kept beside the row rather than in it. They are single
+lower-cased word and identifier tokens. An identifier such as `kubectl_bin`,
+or a dotted or path-like name, is kept whole and also split into its parts.
+Prose counts 1. Inside a fenced block only identifiers count, at half weight,
+because a fence's ordinary words are a command's or a config's vocabulary.
+Stop words, numbers of more than five digits and tokens over 48 characters are
+never counted. These credential shapes are dropped: a token or a
+whitespace-delimited word (with its `+`, `/` and `=`) holding a run of 16 or
+more hex digits or of 20 or more base64 characters with a letter and a digit,
+`+` or `=`, or starting with a provider prefix the shared redaction rules mask;
+every line of a PEM block, from `-----BEGIN` to `-----END`, fenced or not; and
+the rest of a line after a credential keyword and `:` or `=`, an
+Authorization header or a `Bearer` scheme. The shared rules' own line check
+drops every token of a line they flag, but it runs only where
+`swarm_redaction` is installed, and the indexer image does not install it, so
+in production the checks above are the whole filter. Terms are exempt from the
+rule that stores a lead empty without that check: a lead is a sentence, which
+can hold a shape no single-token check sees, while a term is one token that
+has passed every check above. What they do not catch is a secret under those
+lengths, or a run of letters, `/`, `_` and `-` alone, that carries no known prefix and
+follows no keyword. Terms are ranked by TF-IDF over every section of the same
+build. A term in more than a quarter of the sections is dropped, and ties are
+broken by the term itself, so two builds of one tree store the same list. A
+section keeps at most 16 terms and 192 bytes. They only order `doc-search`'s
+rows and are never printed.
+
 ---
 
 ## Edges
@@ -475,6 +503,19 @@ commits, and the sweep removes only blobs no manifest names. Bumping
 reader that finds a `markdown.version` newer than it knows reports the layer as
 absent.
 
+**Addition, 2026-12-08, after the third measurement: where the body terms
+live.** The terms are stored as their own layer, `section_terms`. It has one
+`{id, terms}` row per section and is keyed and split into parts as `sections`
+is. It sits under a sixth manifest key, `markdown_terms_shards`, with a
+`markdown_terms` block beside it. It is not in `markdown_shards` because an
+image from before it refuses an unknown layer there, and its sweep would stop.
+Under a key of its own an older reader ignores it. A reader that finds the
+layer missing, refused or dropped treats it as absent, never as an error, and
+`doc-search` ranks exactly as it did before. Over the layer's cap or the
+commit ceiling it is dropped first, as `markdown:terms`, before any edge or
+section. The worker reads it only from the staged snapshot. The `index` tool
+does not serve it, so no answer can print it.
+
 ---
 
 ## How an agent gets it
@@ -581,6 +622,38 @@ describe it in words. So an empty docs-for answer reads, in the style of
 it in words this index does not match (try doc-search)". It never reads
 "undocumented". A snapshot without the layer says that it has none, with
 `NO_LAYER`, so an old index is never mistaken for a repository with no docs.
+
+### Addition, 2026-12-27: names that are not indexed symbols
+
+**The problem.** The third measurement's "Cause B" is a name that is no
+indexed symbol. An edge needs a node at both ends, so inline code naming a
+module constant or a proposed function made none, and docs-for answered UNKNOWN.
+Nine gold sections in four questions were lost that way.
+
+**The sizing.** A study counted 13,850 distinct names in this repository's
+inline code, 8,011 of which match no graph node. It expected a name-only text
+index to recover 8 of the 9 sections, at about 21.5 thousand rows and 0.35 MB
+gzipped. As built it holds 21,285 rows in 267,772 stored bytes.
+
+**The decision.** The extractor keeps a name -> sections text index of those
+names, and docs-for reads it only when the name is no symbol and has no edge.
+Each hit is labelled a text match, so nobody takes one for an edge, and a name
+the graph knows answers exactly as before. It adds no node kind and no edge
+kind. The names pass the body terms' credential filter, and nothing but the
+name is stored. It is dropped second over a cap, after the body terms. The
+layer, its caps and the lookup's rules are in
+[the repository index design](../repo-index.md) ("The names index").
+
+**What was rejected.**
+
+* **A node for every module constant.** Tried in the study, it broke 1,849
+  existing edges: a name that matched one symbol then matched several, and an
+  ambiguous name makes no edge.
+* **Text matches beside edges.** They would lengthen every answer that already
+  has better evidence, so they are a fallback only.
+* **Names in plain prose.** The ninth section names `tabs.py` outside inline
+  code. Indexing prose words is full-text search, which doc-search is for, so
+  that section stays missed.
 
 ---
 
@@ -736,6 +809,18 @@ gate's test selection is untouched. A failed section pass leaves
 before, as `mine_context` does for the context layers: a document layer is
 never worth a graph.
 
+**Addition, 2026-12-08, after the third measurement: what the body terms
+cost.** Measured on a real index of this repository built with the real
+indexer. The markdown layer stores 2,488,595 bytes (22,124,587 raw) before
+and after. The terms layer adds 441,898 stored bytes (2,005,388 raw), 17.8
+percent of the markdown layer's stored size, under the 20 percent ceiling at
+the 16-term, 192-byte cap. The extractor took 8.6 s before and 22.1 s after,
+one run each, both with the writer's redaction. The terms account for about
+6 s of the profiled pass. The writer took 31.8 s before and 34.9 s after.
+`doc-search` took a median of 2.06 s before and 2.49 s after, three runs each
+(1.21 times). `docs-for` took 1.76 s and 1.70 s, and `section` 1.33 s and
+1.32 s.
+
 ---
 
 ## How it will be measured before it is turned on
@@ -753,7 +838,8 @@ before the first run:
 * **"Which sections name this file or symbol?"** 20 files and symbols. The gold
   answer is the full set, built by hand from `grep` and reading.
 * **Edge precision.** 300 edges sampled at random, stratified by evidence kind,
-  each judged right or wrong by a person.
+  each judged right or wrong by a person. (Changed by the owner on 2026-12-10:
+  see "Rule change" at the end of this section.)
 
 **The bars, set now, before any run.**
 
@@ -794,6 +880,31 @@ a bit of the task id's hash, under `code_intelligence.context_ab`.
   the arms on the same measures the context-quality work already reports.
 * **What it costs to turn on.** The index writes the layer whether or not any
   workflow reads it, so turning the switch on or off costs nothing at the index.
+
+### Rule change, 2026-12-10: who judges the edge sample
+
+**What changed.** The owner changed how edge precision is judged. The rule above
+asked a person to judge every one of the 300 sampled edges. The rule now is:
+
+1. **An independent agent reads all 300 sampled edges** and writes a verdict,
+   right or wrong, and a reason for each. It reads the document text and the
+   edge's target, and nothing else. This part is done: they are the
+   `agent_verdict` and `agent_reason` columns of
+   [`edge-sample.tsv`](../../benchmarks/document-layer/edge-sample.tsv).
+2. **A person audits thirty of those rows**, drawn at random across the evidence
+   kinds, and writes their own verdict in `person_verdict`.
+3. **When the person agrees with the agent on at least 27 of the 30, the agent's
+   verdicts stand** as the sample's verdicts.
+
+**What did not change.** The sample, how it is drawn, and the bars: 0.98 for
+`link`, `link-anchor`, `code-path` and `code-symbol-id`, 0.85 for every other
+kind shown in the pack, and a kind below its bar is kept out of the pack.
+
+**Where it stands.** As of 2026-12-27 the person's audit of the thirty rows is
+**still pending**: no `person_verdict` is filled. Until it is done, the agent's
+figure is reported as awaiting the audit, and the edge bar is neither met nor
+missed. The figure, kind by kind, is in
+[the results](../../benchmarks/document-layer/RESULTS.md).
 
 ---
 

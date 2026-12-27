@@ -555,9 +555,16 @@ def test_doc_search_ranks_by_heading_and_lead(staged, built):
     assert rows[0].startswith(f"{GUIDE}:")
     text, code = _run(staged, "doc-search", "saving")
     assert text.splitlines()[2].startswith(f"{GUIDE}:11-13  Guide > Saving  score ")
-    # A word only in a body is never found: the search reads no checkout.
-    head, notes, code = _apart(staged, "doc-search", "padded")
-    assert code == lookup.EXIT_UNKNOWN and notes[0].startswith("unknown: no heading or lead")
+    # A word only in a body is found through the section's stored body terms
+    # (never through the checkout; test_graph_lookup_ranking.py holds that the
+    # terms are never printed).
+    text, code = _run(staged, "doc-search", "padded")
+    assert code == lookup.EXIT_OK, text
+    assert text.splitlines()[2].startswith(f"{LONG}:"), text
+    # A word in no heading, lead or stored term is still unknown, and says so.
+    head, notes, code = _apart(staged, "doc-search", "zeppelin")
+    assert code == lookup.EXIT_UNKNOWN
+    assert notes[0].startswith("unknown: no heading, lead or stored body term"), notes
 
 
 def test_doc_search_of_stopwords_only_is_a_usage_error(staged):
