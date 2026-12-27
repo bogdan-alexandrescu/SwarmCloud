@@ -625,8 +625,11 @@ these credential shapes: a token, or a whitespace-delimited word as written
 holds 16 or more hex digits, 20 or more base64 characters with a letter and a
 digit, `+` or `=`, or one of the shared redaction rules' provider prefixes (mirrored and
 held equal by a test); every line of a PEM block, `-----BEGIN` to `-----END`,
-fenced or not; and the rest of a line after a credential keyword and `:` or
-`=`, an Authorization header or a `Bearer` scheme. The shared rules' line
+fenced or not, worked out once for the whole document, so a heading inside a
+block does not end it and a block with no END line runs to the end of the
+document; and the rest of a line after a credential keyword directly before its
+`:` or `=`, or after `bearer` and a space (the exact forms, and those not
+covered, are under "What a credential keyword covers" below). The shared rules' line
 check, which drops every token of a line it flags, runs only where
 `swarm_redaction` is installed; the indexer image does not install it, so in
 production these shape checks are the whole filter. A lead is stored empty
@@ -662,8 +665,30 @@ edge.
 * **What is never stored.** Only the name is kept, with no line and no prose.
   The inline code must come whole through the filter the body terms use (one
   function, `_checked_lines`), so a PEM block, a base64 value, a long hex
-  value, a provider prefix and whatever follows a credential keyword give no
-  name. The limits of that filter, stated above, apply here too.
+  value and a provider prefix give no name. Neither does what follows a
+  credential keyword, in the forms listed next and no others. The limits of
+  that filter, stated above, apply here too.
+* **What a credential keyword covers** (`_CREDENTIAL_ASSIGN`, for the body terms
+  and the names alike). The keywords are token, secret, password, passwd,
+  credential, auth, authorization, private key (written as one word or joined by
+  an underscore or a hyphen) and api key (the same, or with a space), each also
+  in the plural. The rest of the line is dropped in two cases only:
+  * the keyword stands on the same line directly before its `:` or `=`. Only
+    spaces, and emphasis marks or quotes closing around the keyword, may stand
+    between the two;
+  * the keyword is bearer, before a space. Emphasis marks may stand around it.
+
+  A line holding a backtick is read as written, backticks removed, so both
+  cases hold wherever inline code opens or closes. On such a line the keyword
+  itself may be stored; nothing after its separator is.
+* **What it does NOT cover.** In every other form a short value with no
+  credential shape of its own is still stored, as a body term and, when it is
+  inline code shaped like a name, as a name:
+  * a table cell, with the keyword in the cell before it;
+  * the keyword on the line before the value;
+  * the keyword followed by other words or by brackets before the separator;
+  * a full-width colon, or any separator other than `:` and `=`;
+  * bearer followed by quotes or by a colon instead of a space.
 * **The caps**, constants in `repo_index_markdown.py`: 50 sections per name
   (`MAX_NAME_SECTIONS`, the first in path and line order), 80 characters per
   name (`MAX_NAME_CHARS`) and 100,000 rows per repository (`MAX_NAME_ROWS`; a
@@ -1281,7 +1306,12 @@ Why each rule:
   attempt with them, and the graph write never stores it. The worker image
   carries neither swarm_api nor pydantic, so `indexspec` restates the spec;
   `tests/unit/worker/test_index_output_repair.py` holds it to promotion's
-  answers, line for line. The extractor serves its routes in the index's own
+  answers, line for line. Repeated errors of one list field are one line
+  with a count and the first concrete location (`test_map[*].command: ...
+  (300 entries, first test_map.0.command)`), and a list cut at 20 lines ends
+  with `and N more`: on 2026-12-18 the first 20 errors were 20 of 300
+  `test_map.N.command` lines, they hid a `truncated.0` error, and the run
+  failed on it after its one repair turn. The extractor serves its routes in the index's own
   shape (`served_route`: `kind` `http` with method and path, or `export` for
   a Terraform block's address; no null keys), so the agent copies them as
   they are instead of re-mapping 538 rows by hand.

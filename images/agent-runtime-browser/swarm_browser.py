@@ -15,7 +15,10 @@ message pointing here -- it connects to that one over CDP, at
 `$SWARM_CDP_ENDPOINT`. `live()` is that connection: the browser's existing
 context, so the pages it opens are the tabs the person sees.
 
-Do not `browser.close()` it: stop Playwright instead. Installed into the
+Do not `browser.close()` it: stop Playwright instead. Closing a page you
+opened is safe, the last one included: the live gate keeps a tab open, so
+`page = context.new_page()` ... `page.close()` is fine, and `context.pages`
+may then show an about:blank that is not yours. Installed into the
 image's venv site-packages by images/agent-runtime-browser/Dockerfile, so it
 imports from `python` on the agent's PATH (/opt/venv/bin is first there).
 

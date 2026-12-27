@@ -17,7 +17,8 @@ A RESTATEMENT, NOT AN IMPORT. The worker image carries neither swarm_api nor
 pydantic, so `RepoIndexSpec` is restated here as a table, and checked the way
 pydantic checks it in lax Python mode -- `parse_index`'s `model_validate` over
 `json.loads` -- with pydantic's own messages, in its order, as
-`parse_index`'s `field: message` lines, the first 20. A worker that refused a
+`parse_index`'s `field: message` lines, collapsed the same way (`_collapse`).
+A worker that refused a
 document promotion accepts would cost a turn for nothing; one that accepted a
 document promotion refuses would cost the run, as before.
 A test holds the two equal, field for field and line for line, over a
@@ -37,7 +38,10 @@ from typing import Any, Callable, Mapping, Sequence
 SCHEMA = "swarm.repo-index/v1"
 INDEX_FILE = "repo-index.json"
 MAX_INDEX_BYTES = 512 * 1024
-#: `parse_index` names the first 20 problems; so does the repair prompt.
+#: `parse_index` names at most 20 problem lines, after collapsing repeated
+#: errors of one list field into one counted line, then `and N more`; so does
+#: the repair prompt (issue 687: 300 `test_map.N.command` errors hid the
+#: `truncated.0` error that failed the run).
 MAX_PROBLEMS = 20
 
 
@@ -379,9 +383,40 @@ def _check_model(name: str, value: Any, loc: Loc, errors: list[tuple[Loc, str]])
             errors.append((loc, f"Value error, {said}"))
 
 
+def _where(loc: Sequence[Any]) -> str:
+    return ".".join(str(part) for part in loc) or "index"
+
+
+def _collapse(errors: Sequence[tuple[Loc, str]]) -> list[str]:
+    """`errors` as lines, as `parse_index` writes them: every error with the
+    same location (list indices aside) and message is one line -- a group of
+    one exactly `a.0.b: message`, a larger one `a[*].b: message (n entries,
+    first a.0.b)` -- in order of first appearance; the first `MAX_PROBLEMS`
+    lines, then `and N more` when any are left."""
+    groups: dict[tuple[tuple[Any, ...], str], list[Loc]] = {}
+    for loc, message in errors:
+        key = (tuple(None if isinstance(part, int) else part for part in loc), message)
+        groups.setdefault(key, []).append(loc)
+    lines = []
+    for (pattern, message), locs in groups.items():
+        if len(locs) == 1:
+            lines.append(f"{_where(locs[0])}: {message}")
+            continue
+        where = ""
+        for part in pattern:
+            where += "[*]" if part is None else f".{part}" if where else str(part)
+        lines.append(f"{where or 'index'}: {message} "
+                     f"({len(locs):,} entries, first {_where(locs[0])})")
+    if len(lines) > MAX_PROBLEMS:
+        return [*lines[:MAX_PROBLEMS], f"and {len(lines) - MAX_PROBLEMS:,} more"]
+    return lines
+
+
 def problems(text: str) -> list[str]:
     """What promotion would say of `text` (`parse_index`), as `field: message`
-    lines, the first `MAX_PROBLEMS`; [] when it would accept it."""
+    lines with repeated errors of one list field collapsed into one counted
+    line, at most `MAX_PROBLEMS` of them then `and N more`; [] when it would
+    accept it."""
     if len(text.encode("utf-8")) > MAX_INDEX_BYTES:
         return [f"{INDEX_FILE} is larger than {MAX_INDEX_BYTES} bytes"]
     try:
@@ -392,8 +427,7 @@ def problems(text: str) -> list[str]:
         return [f"{INDEX_FILE} is a JSON object"]
     errors: list[tuple[Loc, str]] = []
     _check_model("RepoIndexSpec", value, (), errors)
-    return [f"{'.'.join(str(part) for part in where) or 'index'}: {message}"
-            for where, message in errors[:MAX_PROBLEMS]]
+    return _collapse(errors)
 
 
 def refusal(found: Sequence[str]) -> str | None:

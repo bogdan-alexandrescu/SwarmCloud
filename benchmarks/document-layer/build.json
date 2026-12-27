@@ -5,10 +5,15 @@
     "shallow": false
   },
   "commit": "9b2d6f9d18f362830bc6cb330908dcf541237b2e",
-  "extract_seconds": 43.0,
+  "edge_sample": {
+    "agent_verdict_kept": 300,
+    "no_agent_verdict": 0,
+    "rows": 300
+  },
+  "extract_seconds": 44.9,
   "graph_bytes": {
-    "raw": 273243849,
-    "stored": 22579107
+    "raw": 279250361,
+    "stored": 23280838
   },
   "line_checks": {
     "says-01": {
@@ -110,32 +115,34 @@
   "lookup_seconds": {
     "doc-search": {
       "calls": 28,
-      "max": 5.74,
-      "median": 3.8
+      "max": 7.03,
+      "median": 4.72
     },
     "docs-for": {
       "calls": 20,
-      "max": 2.25,
-      "median": 1.42
+      "max": 2.63,
+      "median": 1.54
     },
     "section": {
       "calls": 20,
-      "max": 2.5,
-      "median": 2.32
+      "max": 2.69,
+      "median": 2.41
     }
   },
   "lsp": "off (--no-lsp)",
   "markdown_alone": {
     "meta": {
       "available": true,
-      "dropped": {},
+      "dropped": {
+        "markdown:names:sections": 326
+      },
       "full_reason": "no base was given",
       "reason": null,
       "rebuilt": "full",
       "stability": null,
       "truncated": []
     },
-    "seconds": 7.46
+    "seconds": 21.45
   },
   "markdown_block": {
     "available": true,
@@ -146,6 +153,7 @@
       "sections": 5958
     },
     "dropped": {
+      "markdown:names:sections": 326,
       "markdown:overview:budget": 64
     },
     "full_reason": "no base was given",
@@ -182,6 +190,30 @@
       "blobs": 495,
       "raw_bytes": 21598874,
       "stored_bytes": 2454428
+    }
+  },
+  "markdown_names_bytes": {
+    "section_names": {
+      "blobs": 34,
+      "raw_bytes": 4023620,
+      "stored_bytes": 265061
+    },
+    "total": {
+      "blobs": 34,
+      "raw_bytes": 4023620,
+      "stored_bytes": 265061
+    }
+  },
+  "markdown_terms_bytes": {
+    "section_terms": {
+      "blobs": 37,
+      "raw_bytes": 1982892,
+      "stored_bytes": 436670
+    },
+    "total": {
+      "blobs": 37,
+      "raw_bytes": 1982892,
+      "stored_bytes": 436670
     }
   },
   "overview": {
@@ -295,7 +327,7 @@
     "sections": 5958,
     "sections_omitted": 0
   },
-  "write_seconds": 38.0,
+  "write_seconds": 52.5,
   "writer_report_markdown": {
     "available": true,
     "reason": null

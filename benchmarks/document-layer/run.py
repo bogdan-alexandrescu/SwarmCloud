@@ -208,6 +208,9 @@ def build(python: str, scratch: Path, tree: Path, sha: str) -> dict:
     manifest = json.loads((snapshot / "manifest.json").read_text())
     out["markdown_block"] = manifest.get("markdown")
     out["markdown_bytes"] = _layer_bytes(manifest.get("markdown_shards"), snapshot / "blobs")
+    # Two layers stored under manifest keys of their own (METHOD.md, fourth run).
+    for name in ("markdown_terms", "markdown_names"):
+        out[f"{name}_bytes"] = _layer_bytes(manifest.get(f"{name}_shards"), snapshot / "blobs")
     out["graph_bytes"] = (manifest.get("bytes") or {})
     return out
 
@@ -583,12 +586,35 @@ def sample_edges(edges: list[dict], tree: Path) -> list[dict]:
     return out
 
 
+#: The columns a reader of the sample fills, never this harness.
+VERDICTS = ("person_verdict", "agent_verdict", "agent_reason")
+#: What makes a drawn row the same edge as a committed one (METHOD.md, fourth run).
+SAME_EDGE = ("evidence", "kind", "from", "to", "line", "source_line")
+
+
+def cell(v: Any) -> str:
+    return str("" if v is None else v).replace("\t", " ").replace("\n", " ")
+
+
+def keep_verdicts(path: Path, rows: list[dict]) -> dict:
+    """Give each drawn row the verdicts the file at `path` holds for the same
+    edge, and count the rows that kept an agent's verdict and those with none."""
+    held: dict[tuple[str, ...], dict[str, str]] = {}
+    if path.is_file():
+        head, *lines = path.read_text(encoding="utf-8").rstrip("\n").split("\n")
+        for line in lines:
+            old = dict(zip(head.split("\t"), line.split("\t")))
+            held[tuple(old.get(c, "") for c in SAME_EDGE)] = old
+    for row in rows:
+        old = held.get(tuple(cell(row.get(c)) for c in SAME_EDGE), {})
+        row.update({c: old.get(c, "") for c in VERDICTS})
+    kept = sum(1 for row in rows if row["agent_verdict"])
+    return {"rows": len(rows), "agent_verdict_kept": kept, "no_agent_verdict": len(rows) - kept}
+
+
 def write_tsv(path: Path, rows: list[dict]) -> None:
     cols = ["n", "evidence", "kind", "confidence", "from", "to", "line", "source_line",
-            "person_verdict", "automated_check"]
-
-    def cell(v: Any) -> str:
-        return str("" if v is None else v).replace("\t", " ").replace("\n", " ")
+            "person_verdict", "automated_check", "agent_verdict", "agent_reason"]
 
     body = ["\t".join(cols)] + ["\t".join(cell(r.get(c, "")) for c in cols) for r in rows]
     path.write_text("\n".join(body) + "\n", encoding="utf-8")
@@ -653,7 +679,9 @@ def main(argv: list[str] | None = None) -> int:
         write_jsonl(HERE / "answers-layer.jsonl", answers)
         write_jsonl(HERE / "answers-baseline.jsonl", baseline)
         write_jsonl(HERE / "lookups.jsonl", logs)
-        write_tsv(HERE / "edge-sample.tsv", sample_edges(edges, tree))
+        sample = sample_edges(edges, tree)
+        built["edge_sample"] = keep_verdicts(HERE / "edge-sample.tsv", sample)
+        write_tsv(HERE / "edge-sample.tsv", sample)
         (HERE / "build.json").write_text(json.dumps(built, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         scorer = [sys.executable, str(HERE / "score.py"), "score", "--answers", str(HERE / "answers-layer.jsonl"),
                   "--baseline", str(HERE / "answers-baseline.jsonl")]
@@ -669,6 +697,7 @@ def main(argv: list[str] | None = None) -> int:
         print((HERE / "score-layer.txt").read_text(encoding="utf-8").split("\n\n", 1)[-1])
         print(json.dumps({k: built[k] for k in ("extract_seconds", "write_seconds", "read_back")}, indent=2))
         ov = built["overview"]
+        print(f"edge sample: {built['edge_sample']}")
         print(f"overview: {ov['map_tokens']} tokens (bar {OVERVIEW_TOKENS}); "
               f"{len(ov['names'])} page names, {len(ov['names_not_paths'])} not a path")
     finally:
@@ -738,7 +767,7 @@ def diagnose(questions: list[dict], scored: dict, answers: list[dict], logs: lis
             kinds: dict[str, int] = {}
             for r in false_rows:
                 m = _EVIDENCE.search(r["rest"])
-                key = "unparsed" if not m else (("the subject" if m.group(1) == "it" else "another target")
+                key = ("text match" if "  text match: " in r["rest"] else "unparsed") if not m else (("the subject" if m.group(1) == "it" else "another target")
                                                 + f", {m.group(2)}")
                 kinds[key] = kinds.get(key, 0) + 1
             entry["docs_for_exit"] = log[q["id"]].get("docs_for_exit")

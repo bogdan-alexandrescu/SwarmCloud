@@ -1132,6 +1132,75 @@ def test_a_credential_in_a_code_span_is_never_in_the_names_index(md, withhold):
     assert set(_named(result)) == {"GATE_SLOTS", "password"}
 
 
+def _word() -> str:
+    """A fresh value no shape check knows: short, letters only."""
+    import secrets as random_secrets
+    return "zq" + "".join(random_secrets.choice("ghjkmnpq") for _ in range(8))
+
+
+@pytest.mark.parametrize("withhold", ["none", "never"])
+@pytest.mark.parametrize("heading", ["## Middle", "Middle\n------"])
+def test_a_heading_inside_a_key_block_does_not_end_the_block(md, withhold, heading):
+    """The block is the document's: the section a heading opens inside it starts
+    in the block, so nothing before the END line is stored, nor on it."""
+    before, inside, prose, after = _word(), _word(), _word(), "GATE_SLOTS"
+    marker = "PRIVATE " + "KEY-----"
+    begin, end = "-----BEGIN " + marker, "-----END " + marker
+    doc = (f"# Keys\n\n`{before}`\n\n{begin}\nabc\n\n{heading}\n\n`{inside}` {prose}\n"
+           f"{end}\n\nThen `{after}` and afterword.\n\n" + _FILLER)
+    result = md.extract({"docs/keys.md": doc.encode()},
+                        withhold=None if withhold == "none" else _never)
+    assert set(_named(result)) == {before, after}
+    stored = {t for row in result["terms"] for t in row["terms"]}
+    assert before in stored and "afterword" in stored, stored
+    assert inside not in stored and prose not in stored, stored
+
+
+def test_the_key_lines_of_a_document(md):
+    marker = "PRIVATE " + "KEY-----"
+    begin, end = "-----BEGIN " + marker, "-----END " + marker
+    assert md._key_lines(["a", begin, "b", end, "c"]) == {2, 3, 4}
+    assert md._key_lines([f"{begin} b {end}", "c"]) == {1}
+    # A second block opened on the line that ends the first is still open.
+    assert md._key_lines([begin, f"{end} {begin}", "b", end, "c"]) == {1, 2, 3, 4}
+    # No END: to the end of the document. An END alone opens nothing.
+    assert md._key_lines(["a", begin, "b", "# H", "c"]) == {2, 3, 4, 5}
+    assert md._key_lines(["a", end, "b"]) == frozenset()
+
+
+@pytest.mark.parametrize("line", [
+    "api key: `{v}` {v}", "API Key = `{v}` {v}", "api_key: `{v}` {v}", "api-key: `{v}` {v}",
+    "apikey: `{v}` {v}", "**Bearer** `{v}` {v}", "*bearer* `{v}` {v}", "_Bearer_ `{v}` {v}",
+    "__Bearer__ `{v}` {v}", "Bearer `{v}` {v}"])
+def test_the_api_key_and_bearer_keywords_as_written(md, line):
+    value = _word()
+    doc = "# Keys\n\nPlainword `GATE_SLOTS`.\n\n" + line.format(v=value) + "\n\n" + _FILLER
+    result = _run(md, {"docs/keys.md": doc.encode()})
+    assert set(_named(result)) == {"GATE_SLOTS"}
+    stored = {t for row in result["terms"] for t in row["terms"]}
+    assert "plainword" in stored and value not in stored, stored
+
+
+@pytest.mark.parametrize("line", [
+    # The keyword and its separator, or the bearer word, inside inline code and
+    # the value in the prose after it.
+    "`password:` {v}", "`password =` {v}", "`password=` {v}", "Set `the token:` {v} here.",
+    "`Bearer ` {v}", "`Authorization: Bearer` {v}", "`bearer` {v}", "``secret:`` {v}",
+    # The keyword alone in inline code, the separator outside it.
+    "`password`: {v}", "`token` = {v}", "**`Password`**: {v}",
+    # The same in a fence, where only an identifier counts.
+    "```\n`password`: {v}_tail\n```"])
+def test_a_keyword_in_inline_code_hides_the_prose_after_it(md, line):
+    value = _word()
+    doc = ("# Keys\n\n`GATE_SLOTS`, plainword " + line.replace("```\n", "\n\n```\n")
+           .format(v=value) + "\n\n" + _FILLER)
+    result = _run(md, {"docs/keys.md": doc.encode()})
+    stored = {t for row in result["terms"] for t in row["terms"]}
+    assert "plainword" in stored and value not in stored, stored
+    assert "GATE_SLOTS" in _named(result)
+    assert value not in _named(result)
+
+
 def test_a_line_the_credential_check_flags_gives_no_name(md):
     doc = b"# N\n\n`plain_name` here.\nflagged: `other_name`.\n"
     result = md.extract({"docs/n.md": doc}, withhold=lambda text: "flagged" in text)

@@ -838,7 +838,8 @@ before the first run:
 * **"Which sections name this file or symbol?"** 20 files and symbols. The gold
   answer is the full set, built by hand from `grep` and reading.
 * **Edge precision.** 300 edges sampled at random, stratified by evidence kind,
-  each judged right or wrong by a person.
+  each judged right or wrong by a person. (Changed by the owner on 2026-12-10:
+  see "Rule change" at the end of this section.)
 
 **The bars, set now, before any run.**
 
@@ -879,6 +880,31 @@ a bit of the task id's hash, under `code_intelligence.context_ab`.
   the arms on the same measures the context-quality work already reports.
 * **What it costs to turn on.** The index writes the layer whether or not any
   workflow reads it, so turning the switch on or off costs nothing at the index.
+
+### Rule change, 2026-12-10: who judges the edge sample
+
+**What changed.** The owner changed how edge precision is judged. The rule above
+asked a person to judge every one of the 300 sampled edges. The rule now is:
+
+1. **An independent agent reads all 300 sampled edges** and writes a verdict,
+   right or wrong, and a reason for each. It reads the document text and the
+   edge's target, and nothing else. This part is done: they are the
+   `agent_verdict` and `agent_reason` columns of
+   [`edge-sample.tsv`](../../benchmarks/document-layer/edge-sample.tsv).
+2. **A person audits thirty of those rows**, drawn at random across the evidence
+   kinds, and writes their own verdict in `person_verdict`.
+3. **When the person agrees with the agent on at least 27 of the 30, the agent's
+   verdicts stand** as the sample's verdicts.
+
+**What did not change.** The sample, how it is drawn, and the bars: 0.98 for
+`link`, `link-anchor`, `code-path` and `code-symbol-id`, 0.85 for every other
+kind shown in the pack, and a kind below its bar is kept out of the pack.
+
+**Where it stands.** As of 2026-12-27 the person's audit of the thirty rows is
+**still pending**: no `person_verdict` is filled. Until it is done, the agent's
+figure is reported as awaiting the audit, and the edge bar is neither met nor
+missed. The figure, kind by kind, is in
+[the results](../../benchmarks/document-layer/RESULTS.md).
 
 ---
 

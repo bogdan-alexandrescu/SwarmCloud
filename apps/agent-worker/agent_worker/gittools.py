@@ -865,6 +865,15 @@ class GitTools:
         (`_shallow_write`), then today's object-checked fetch runs, and any
         failure puts the old file back: a forged or stale boundary leaves
         the clone as it was. Only shas are written; no secret is near.
+
+        `git fetch <bundle>` exits 0 without indexing the pack when the
+        bundle's tip is already reachable from a local ref (a re-fetch after
+        a checkpoint restore, of a tip the agent merged), so the unshallowed
+        lines would leave `.git/shallow` while their parents never landed,
+        and every history walk and the publish would fail on "Could not
+        read". So each unshallowed line's parents are checked; the pack is
+        indexed directly when one is missing, and when the parents are still
+        not here the fetch is refused and the old file put back.
         """
         try:
             info = os.lstat(self.clone / ".git")
@@ -881,6 +890,11 @@ class GitTools:
             self._shallow_write(new)
         try:
             self._apply_bundle(bundle, sha, local)
+            if any(self._missing_parents(line) for line in deepened.unshallow):
+                if not self._index_bundle_pack(bundle) \
+                        or any(self._missing_parents(line) for line in deepened.unshallow):
+                    raise GitToolRefused("fetch_failed", "the bundle did not bring the history "
+                                                         "below the clone's cut-off")
             if self.origin.shallow:
                 # A depth-1 tip fetched earlier (archived issue 2442) whose parents this
                 # bundle brings leaves `.git/shallow` too, or the merge base
@@ -938,16 +952,23 @@ class GitTools:
         leaves `.git/shallow`.
         """
         if any(self._missing_parents(sha) for sha in self.origin.shallow):
-            data = bundle.read_bytes()
-            start = data.find(b"\n\n") + 2
-            if start < 2 or data[start:start + 4] != b"PACK" \
-                    or not self._index_pack(data[start:], fix_thin=True):
+            if not self._index_bundle_pack(bundle):
                 raise GitToolRefused("fetch_failed", "the bundle's history did not apply under "
                                                      "the clone's depth-1 tip")
         done = [sha for sha in self.origin.shallow if not self._missing_parents(sha)]
         if done:
             self._shallow_drop(done)
             self.origin.shallow = [sha for sha in self.origin.shallow if sha not in done]
+
+    def _index_bundle_pack(self, bundle: Path) -> bool:
+        """The pack after a bundle's header, indexed into the clone, every
+        object checked (`index-pack --strict --fix-thin`); False when the
+        bundle holds no pack or it does not index."""
+        data = bundle.read_bytes()
+        start = data.find(b"\n\n") + 2
+        if start < 2 or data[start:start + 4] != b"PACK":
+            return False
+        return self._index_pack(data[start:], fix_thin=True)
 
     def _index_pack(self, data: bytes, *, fix_thin: bool) -> bool:
         """`git index-pack --stdin --strict` in the agent's clone, fed `data`."""
