@@ -217,10 +217,17 @@ def test_a_cpu_bound_attempt_reports_the_cpu_it_used(db, worker_factory):
     assert usage.cpu_source in ("cgroup", "proc", "rusage")
 
 
-def test_the_heartbeat_series_carries_cumulative_cpu(db, worker_factory):
+def test_the_heartbeat_series_carries_cumulative_cpu(db, worker_factory, monkeypatch):
     """HEARTBEAT is the one time series the platform keeps. A reader turns two
     consecutive cumulative readings into utilisation over that span, which a
     monotonic peak could never give it."""
+    from agent_worker import heartbeat
+
+    # Every other heartbeat is an event, not every fifth. The sampler's first
+    # reading is always 0.0, and at one in five the only event with a reading
+    # came about a second after the second sample: on a loaded machine it
+    # carried the 0.0 and the next event fell after the runner's end.
+    monkeypatch.setattr(heartbeat, "HEARTBEAT_EVENT_EVERY", 2)
     seed_attempt(db, task_input={"prompt": "burn", "steps": 4, "sleep_seconds": 4.5,
                                  "cpu_burn_seconds": 2.0})
     worker, _, _ = worker_factory(heartbeat_interval_seconds=1)
