@@ -40,7 +40,11 @@ string that names a re-run step's old task id -- `depends_on`, the
 `metadata.input_from` keys, the dispatch block's routing (`builds_on`, the
 gate, the integrator's lanes, the branch named after a task) -- names the new
 one. Everything an attempt wrote is reset to a task nobody has run: READY,
-or PARKED on its parents as submission stores it, no attempts, no lease, generation 0, no end. The spec is signed again
+or PARKED on its parents as submission stores it, no attempts, no lease, generation 0, no end.
+The park records and refund counters its run wrote in `metadata` are dropped too
+(`_RESET_METADATA`: `merge_wait`, `release_wait` and the resume and refund
+counts); `merge_fix`, the workflow's own pushed heads, is kept, as is every
+other key. The spec is signed again
 (`specsigning.sign_task_specs`, contract request 34) because the id is inside
 the signed bytes. `metadata.rerun_of` records the task it replaces.
 
@@ -69,6 +73,15 @@ from typing import Any, Callable, Mapping, Sequence
 from swarm_common.models import EndCause, ParkReason, Task, Workflow, new_id
 from swarm_common.states import TERMINAL_STATES, TaskState, assert_transition
 
+from .attemptstate import (
+    CHILD_AWAIT_RESUMES,
+    MERGE_WAIT,
+    PAUSE_REFUNDS,
+    QUOTA_PARK_RESUMES,
+    RELEASE_WAIT,
+    RELEASE_WAIT_RESUMES,
+    TIME_LIMIT_CONTINUATIONS,
+)
 from .codec import task_from_dict
 from .errors import Conflict, NotFound
 from .stepclass import CLASS_CHOSEN_BY_KEY, REVIEW_AT_GATE, gate_decided
@@ -115,6 +128,23 @@ _RESET: dict[str, Any] = {
     "attempt_totals": None,
     "current_account": None,
 }
+
+#: What a run writes onto its task's `metadata`, dropped from the copy so the
+#: new task starts as one nobody has run: the park records and the
+#: refund/resume counters. BECAUSE of issue 729: the clone carried
+#: `merge_wait` with the old step's spent re-board, and the re-run merge step
+#: refused `train_ejected` at once instead of putting `ready` back.
+#: `merge_fix` is NOT here: its round records tell the merge step which heads
+#: its own workflow pushed, which is still true of the re-run.
+_RESET_METADATA: frozenset[str] = frozenset({
+    MERGE_WAIT,
+    RELEASE_WAIT,
+    RELEASE_WAIT_RESUMES,
+    CHILD_AWAIT_RESUMES,
+    QUOTA_PARK_RESUMES,
+    PAUSE_REFUNDS,
+    TIME_LIMIT_CONTINUATIONS,
+})
 
 
 #: Why a re-run was refused, in the refusal's `detail.reason`. The codes are
@@ -252,6 +282,8 @@ def clone(old: Task, ids: Mapping[str, str], now: datetime) -> Task:
     remapped["created_at"] = now
     remapped["updated_at"] = now
     metadata = dict(remapped.get("metadata") or {})
+    for key in _RESET_METADATA:
+        metadata.pop(key, None)
     metadata[RERUN_OF_METADATA_KEY] = old.id
     if gate_decided(metadata):
         # A first review's class is the gate's, from the diff it reads
