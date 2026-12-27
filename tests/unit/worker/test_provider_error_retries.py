@@ -17,7 +17,12 @@ These pin:
   * an ordinary non-zero exit still ends FAILED `runner_error`, a 429 still
     parks and a SIGTERM exit still ends CANCELLED;
   * an attempt that will run again publishes nothing; the last one publishes
-    as a failed attempt always has.
+    as a failed attempt always has;
+  * the retry is chosen from the error the run ENDED in
+    (`cliagent.terminal_provider_error`), never from loose words elsewhere in
+    the stream or on stderr. The event shapes in that section are recordings of
+    claude 2.1.358 and codex-cli 0.154.0 run against a local server that
+    answered 529, 500, 400 or dropped the connection, cut to the keys that matter.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ import pytest
 from agent_worker import gitpublish, lifecycle
 from agent_worker.accountlease import Assignment, NoAccount
 from agent_worker.runners import base as runner_base
+from agent_worker.runners import cliagent
 from agent_worker.runners.base import EXIT_FAILED, EXIT_TERMINATED, RunnerContext, RunnerFailure, run_runner
 from agent_worker.runners.cliagent import ACCOUNT_STREAM_ENV, CliAgentSpec, run_cli_agent
 from swarm_common.states import EventType, TaskState
@@ -222,17 +228,19 @@ def withheld(monkeypatch):
     return seen
 
 
-def _run_worker(db, worker_factory, *, held: bool, attempt_count: int = 1):
+def _run_worker(db, worker_factory, *, held: bool, attempt_count: int = 1,
+                profile: str = "claude-code"):
     reporter = _Reporter()
-    seed_attempt(db, runner_profile="claude-code", task_input={"prompt": "do the work"},
+    seed_attempt(db, runner_profile=profile, task_input={"prompt": "do the work"},
                  attempt_count=attempt_count)
-    seed_tenant(db, credentials=["anthropic"])
+    seed_tenant(db, credentials=["openai" if profile == "codex" else "anthropic"])
     secrets = FakeSecretClient({
         f"swarm-account-{TENANT}--first": _token(),
         f"swarm-tenant-{TENANT}-anthropic": _token(),
+        f"swarm-tenant-{TENANT}-openai": _token(),
     })
     worker, _config, _ = worker_factory(
-        runner_profile="claude-code", secret_client=secrets, quota_reporter=reporter,
+        runner_profile=profile, secret_client=secrets, quota_reporter=reporter,
     )
     broker = _Broker()
     if held:
@@ -380,3 +388,167 @@ def test_an_ordinary_failure_is_not_withheld(db, worker_factory, claude, withhel
     _run_worker(db, worker_factory, held=False)
 
     assert withheld == [None]
+
+
+# -- the retry is chosen from the error the run ENDED in ------------------------
+
+INIT = {"type": "system", "subtype": "init", "session_id": str(uuid.uuid4())}
+THREAD = [{"type": "thread.started", "thread_id": str(uuid.uuid4())}, {"type": "turn.started"}]
+API_RETRY = {"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 2,
+             "retry_delay_ms": 580, "error_status": 529, "error": "overloaded"}
+MAX_TURNS = {"type": "result", "subtype": "error_max_turns", "is_error": True,
+             "terminal_reason": "max_turns", "errors": ["Reached maximum number of turns (1)"]}
+MCP_REFUSED = "MCP server docs: connect ECONNREFUSED 127.0.0.1:9 (connection refused)"
+HIGH_DEMAND = "We're currently experiencing high demand, which may cause temporary errors."
+CODEX_529 = "unexpected status 529 <unknown status code>: Overloaded, url: http://127.0.0.1:1/v1/responses"
+CODEX_DROPPED = ("stream disconnected before completion: error sending request for url "
+                 "(http://127.0.0.1:1/v1/responses)")
+
+
+def _said(text: str, **fields: Any) -> dict[str, Any]:
+    return {"type": "assistant", "parent_tool_use_id": None,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}, **fields}
+
+
+def _api_failed(text: str, status: int | None, **fields: Any) -> list[dict[str, Any]]:
+    """The two events claude ends a run in when an API call failed for good."""
+    return [
+        _said(text, error="server_error", is_api_error_message=True, api_error_status=status, **fields),
+        {"type": "result", "subtype": "success", "is_error": True, "terminal_reason": "api_error",
+         "api_error_status": status, "result": text, **fields},
+    ]
+
+
+def _item(kind: str, **fields: Any) -> dict[str, Any]:
+    return {"type": "item.completed", "item": {"id": "item_0", "type": kind, **fields}}
+
+
+def _turn_failed(message: str) -> list[dict[str, Any]]:
+    """codex prints the error twice: a top-level `error`, then `turn.failed`."""
+    return [{"type": "error", "message": message},
+            {"type": "turn.failed", "error": {"message": message}}]
+
+
+UNSUPPORTED = json.dumps({"type": "error", "error": {
+    "type": "invalid_request_error", "message": "The model is not supported with this account."}})
+
+
+@pytest.fixture
+def cli(tmp_path, monkeypatch):
+    """Points a profile's runner at a fake CLI printing `events`, `stderr`, exit 1."""
+
+    def _point(profile: str, events: list[dict[str, Any]], stderr: str = "") -> None:
+        script = tmp_path / "fake-ending-cli"
+        stdout = "".join(json.dumps(e) + "\n" for e in events)
+        script.write_text("#!" + sys.executable + "\nimport sys\n"
+                          f"sys.stdout.write({stdout!r})\nsys.stderr.write({stderr!r})\n"
+                          "sys.exit(1)\n")
+        script.chmod(0o755)
+        name = "CODEX" if profile == "codex" else "CLAUDE_CODE"
+        monkeypatch.setenv(f"{name}_BIN", str(script))
+        monkeypatch.delenv(f"{name}_ARGS", raising=False)
+
+    return _point
+
+
+PERMANENT = {
+    "a-codex-command-output": ("codex", [
+        *THREAD, _item("command_execution", command="curl localhost", exit_code=7,
+                       aggregated_output="connection refused", status="failed"),
+        *_turn_failed(UNSUPPORTED)], ""),
+    "b-codex-agent-message": ("codex", [
+        *THREAD, _item("agent_message", text="It answers service unavailable when overloaded."),
+        *_turn_failed(UNSUPPORTED)], ""),
+    "c-claude-max-turns-mcp-stderr": ("claude-code", [INIT, _said("working"), MAX_TURNS],
+                                      MCP_REFUSED + "\n"),
+    "d-claude-recovered-api-retry": ("claude-code", [INIT, API_RETRY, _said("working"), MAX_TURNS], ""),
+    # `terminal_reason: api_error` is on EVERY API error, a permanent 400 too.
+    "claude-400": ("claude-code", [INIT, *_api_failed("API Error: 400 unsupported model", 400)], ""),
+    "claude-400-quoting-an-outage": ("claude-code", [
+        INIT, *_api_failed("API Error: 400 tool result: service unavailable", 400)], ""),
+    "codex-recovered-reconnect": ("codex", [
+        *THREAD, {"type": "error", "message": f"Reconnecting... 1/5 ({CODEX_529})"},
+        _item("agent_message", text="working"), *_turn_failed(UNSUPPORTED)], ""),
+    "codex-permanent-with-stderr-noise": ("codex", [*THREAD, *_turn_failed(UNSUPPORTED)],
+                                          MCP_REFUSED + "\n"),
+}
+
+
+@pytest.mark.parametrize("case", PERMANENT)
+def test_a_permanent_ending_fails_whatever_the_stream_mentioned_before_it(
+    db, worker_factory, cli, log_stream, case
+):
+    profile, events, stderr = PERMANENT[case]
+    cli(profile, events, stderr)
+    _run_worker(db, worker_factory, held=False, profile=profile)
+
+    task = db.doc("tasks/task_1")
+    assert task["state"] == TaskState.FAILED.value, log_stream.getvalue()[-3000:]
+    assert task["end_cause"] == "runner_error"
+    assert f"{'codex' if profile == 'codex' else 'claude-code'} exited 1" in task["last_error"]
+    assert _events(db, EventType.RETRYING) == []
+
+
+TRANSIENT = {
+    "claude-529": ("claude-code", [INIT, API_RETRY, *_api_failed(
+        "API Error: Repeated 529 Overloaded errors. The API is at capacity.", 529)], "", "overloaded"),
+    "claude-500": ("claude-code", [INIT, *_api_failed(
+        "API Error: 500 Internal server error. This is a server-side issue.", 500)], "", "server_error"),
+    "claude-dropped": ("claude-code", [INIT, *_api_failed(
+        "API Error: Connection dropped (ECONNRESET).", None, api_error="connection_failed")],
+        "", "network"),
+    "claude-error-without-a-result": ("claude-code", [INIT, _api_failed(
+        "API Error: Repeated 529 Overloaded errors.", 529)[0]], "", "overloaded"),
+    "claude-no-terminal-error-stderr": ("claude-code", [INIT, _said("working")],
+                                        RESET + "\n", "network"),
+    "codex-529": ("codex", [*THREAD, *_turn_failed(CODEX_529)], "", "overloaded"),
+    "codex-500": ("codex", [*THREAD, *_turn_failed(HIGH_DEMAND)], "", "server_error"),
+    "codex-dropped": ("codex", [*THREAD, *_turn_failed(CODEX_DROPPED)], "", "network"),
+}
+
+
+@pytest.mark.parametrize("case", TRANSIENT)
+def test_a_transient_ending_is_still_retried(db, worker_factory, cli, log_stream, case):
+    profile, events, stderr, kind = TRANSIENT[case]
+    cli(profile, events, stderr)
+    _run_worker(db, worker_factory, held=False, profile=profile)
+
+    _assert_retried(db, log_stream)
+    assert _events(db, EventType.RETRYING)[0]["detail"]["kind"] == kind
+
+
+def test_the_health_record_still_reads_the_whole_detection_text(db, worker_factory, cli):
+    """The account channel is as it was: only the RETRY reads the terminal error."""
+    cli(*PERMANENT["d-claude-recovered-api-retry"])
+    reporter, _broker = _run_worker(db, worker_factory, held=True)
+
+    assert [b["kind"] for r, b in reporter.calls if r == "account-error"] == ["overloaded"]
+    assert db.doc("tasks/task_1")["state"] == TaskState.FAILED.value
+
+
+def _limit(subtype: str) -> dict[str, Any]:
+    return {**MAX_TURNS, "subtype": subtype, "errors": ["service unavailable"]}
+
+
+@pytest.mark.parametrize("parsed", [
+    [INIT, _limit("error_max_turns")],
+    [INIT, _limit("error_max_budget_usd")],
+    # `errors` on this subtype is the CLI's buffered log, not the run's end.
+    [INIT, _limit("error_during_execution")],
+    # A subagent's failed call, and an API error the run went on after.
+    [INIT, _said("API Error: 529", error="server_error", parent_tool_use_id="toolu_1")],
+    [INIT, _said("API Error: 529", error="server_error"), _said("working")],
+    [*THREAD, {"type": "error", "message": CODEX_529}, _item("agent_message", text="working")],
+    [*THREAD, {"type": "error", "message": CODEX_529}, {"type": "turn.completed"}],
+    None, [], "prose",
+])
+def test_what_is_not_the_end_of_the_run_names_no_retry(parsed):
+    assert cliagent.terminal_provider_error(parsed, "") is None
+
+
+def test_the_carried_message_is_one_redacted_line():
+    leaked = _token()
+    found = cliagent.terminal_provider_error(
+        [INIT, *_api_failed(f"API Error: 500 key {leaked}\nmore " + "x" * 500, 500)], "")
+    assert found is not None and found[0] == "server_error"
+    assert leaked not in found[1] and "\n" not in found[1] and len(found[1]) <= 200
