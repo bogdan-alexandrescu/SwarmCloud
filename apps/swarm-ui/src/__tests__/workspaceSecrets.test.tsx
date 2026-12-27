@@ -346,7 +346,7 @@ describe('who may manage', () => {
     await landed()
     // MUTATION: treat a missing flag as true (`!== false`) -> fails.
     expect(screen.queryByRole('button', { name: /delete/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^add a secret/i })).toBeNull()
+    expect(screen.queryByRole('link', { name: /^add a secret/i })).toBeNull()
   })
 
   it('a non-manager\'s add form does not open: its link is refused, and nothing is written', async () => {

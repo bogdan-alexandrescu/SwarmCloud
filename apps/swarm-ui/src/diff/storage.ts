@@ -22,3 +22,15 @@ export function rememberViewMode(mode: ViewMode): void {
     // Nothing to do: the choice still holds until the viewer unmounts.
   }
 }
+
+/**
+ * THE MODE IN THE ADDRESS (issue 522): what `diff.view` becomes when the
+ * reader chooses `chosen`, given the choice stored before it. Split is always
+ * written. Unified is the absence of the key, unless the stored choice was
+ * split: a reader whose device remembers split would open a key-less link
+ * split, so the link names unified and reproduces what this reader saw.
+ */
+export function viewParamFor(chosen: ViewMode, storedBefore: ViewMode): ViewMode | null {
+  if (chosen === 'split') return 'split'
+  return storedBefore === 'split' ? 'unified' : null
+}

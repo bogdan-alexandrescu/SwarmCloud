@@ -279,8 +279,9 @@ describe('one workflow as two panes', () => {
     await waitFor(() => expect(document.querySelector('.sg')).toBeTruthy())
     const tally = document.querySelector<HTMLButtonElement>('.sg button.sg-tally')!
     fireEvent.click(tally)
-    expect(onView).toHaveBeenLastCalledWith(expect.stringContaining('tab=table'))
-    expect(onView).toHaveBeenLastCalledWith(expect.stringContaining(`stepstate=${encodeURIComponent(STAGE_ANY_STATE).replace(/%20/g, '+')}`))
+    // A new entry (issue 523), as the tab strip's: Back returns to the Graph.
+    expect(onView).toHaveBeenLastCalledWith(expect.stringContaining('tab=table'), { push: true })
+    expect(onView).toHaveBeenLastCalledWith(expect.stringContaining(`stepstate=${encodeURIComponent(STAGE_ANY_STATE).replace(/%20/g, '+')}`), { push: true })
   })
 
   it('draws the Table in the left pane and a picked row opens in the inspector, never under the row', async () => {

@@ -26,6 +26,7 @@ import { declarations, flatRules, splitTop, type CascadeEnv } from './cssgate'
 import { painted } from './marks'
 import { noteProbe } from './probes'
 import { at, task } from './runfixture'
+import { withoutWorkspace } from '../workspaceAddress' // the bar names the workspace in hand too (issue 521)
 
 const WIDE: CascadeEnv = { width: 1440 }
 const PHONE: CascadeEnv = { width: 390 }
@@ -312,7 +313,7 @@ describe("CH-2: the head's read age is the screen's own", () => {
     await act(async () => {
       succeeded!.click()
     })
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/agents/recent?state=succeeded'))
+    await waitFor(() => expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe('/agents/recent?state=succeeded'))
     await act(async () => {})
     expect(listReads, 'the click read the list again; the check would prove nothing').toBe(readsBefore)
     expect(pending).toBe(0)

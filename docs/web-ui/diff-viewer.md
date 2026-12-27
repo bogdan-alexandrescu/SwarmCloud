@@ -100,6 +100,32 @@ control is a labelled `<button>` or `<input>`. The scroller is a labelled,
 focusable region that carries its keys in `aria-keyshortcuts`, and the viewer
 prints no how-to line (design-system.md §8.5).
 
+## What lives in the URL (issue 522)
+
+Three keys, under the viewer's own prefix (`diff.`, `SHARED_PARAMS` in
+`src/routeParams.ts`), so the same spelling is read on every page that draws
+the viewer and never collides with a page's own `view` or `q`:
+
+| Key | What it holds | History |
+|---|---|---|
+| `diff.view` | `unified` or `split` | replace |
+| `diff.filter` | the file list's path filter | replace |
+| `diff.find` | the Find query | replace |
+
+All three replace: each is a choice about how to look at the same patch, or
+typing, and Back should leave the page rather than undo a keystroke.
+`diff.view` wins over the stored choice (`swarm.diff.view` in localStorage):
+a pasted link opens as its author saw it. Choosing Split writes
+`diff.view=split` and stores it; choosing Unified removes the key when the
+stored choice was not split, and writes `diff.view=unified` when it was, so a
+link still reproduces what the reader saw. Below the split width
+(`SPLIT_MIN_WIDTH`) or on a phone the viewer draws unified whatever the key
+says. On the agent's Changes pane the open file is the path
+(`/changes/<file>`; an unknown file shows one notice, `File in this link not
+found.`, and the bar is rewritten to `/changes`) and the patch window's byte
+offset is `?offset=` (replace); see docs/web-ui/03-agents-and-workflows.md
+§2.7.
+
 ## What it does not do yet
 
 * It is not mounted anywhere (see above).

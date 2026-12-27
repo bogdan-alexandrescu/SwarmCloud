@@ -41,14 +41,16 @@
  * caller administers it, who joined by request (`GET /v1/workspace/members`,
  * admin only, so a member's row never asks for it). A platform admin of N
  * workspaces so makes up to 2N more reads here. A fact whose read failed
- * says "not known", never 0. THE LEAD'S AND A SETUP STEP'S CONFIG LINK SELECTS
- * ITS WORKSPACE FIRST, then navigates (`chooseTenant`, the tenant block's
- * switch), so the page it lands on reads that workspace; the workspace page
- * selects its own (App.tsx `WorkspacePageRoute`).
+ * says "not known", never 0. THE LEAD'S AND A SETUP STEP'S CONFIG LINK NAMES
+ * ITS ROW'S WORKSPACE IN ITS HREF (`?workspace=<id>`, issue 521, owner
+ * 2026-11-29), not the tab's: the address wins, so the page it lands on reads
+ * that workspace, and a plain click goes to that same path without picking
+ * anything itself -- a click, a cmd-click and a copied link open the same
+ * page. The workspace page views its own (App.tsx `WorkspacePageRoute`).
  *
  * THE LEAD names the administered workspace furthest behind, its next step,
- * and one button, "Open <X>'s Config", which selects it and opens that step's
- * Config page (CONFIG-ADMIN-POLISH; part of archived issue 2157, S10a).
+ * and one button, "Open <X>'s Config", which opens that step's Config page in
+ * that workspace (CONFIG-ADMIN-POLISH; part of archived issue 2157, S10a).
  *
  * THE ROLE IS THE ONE THE API ACTS ON (VQ-044; part of archived issue 2391): each entry's
  * `role` is `RoleStore.resolve`'s answer, which is `admin` for a platform admin
@@ -56,7 +58,7 @@
  * never calls it a stored role, and marks such a row "admin as a platform
  * admin", the words People and roles uses for the same answer.
  */
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react'
+import { useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react'
 import { loadAdminWorkspaceRoles, loadMe, loadMyTenants, type TenantChoice } from './api'
 import { SetupProgress, behindOf, setupCount, setupNext, setupSteps, type SetupStep } from './ConfigSetup'
 import { loadWorkspaceJoined, loadWorkspaceRoster, loadWorkspaceSetup } from './configSetupApi'
@@ -64,12 +66,13 @@ import type { Result } from './fetch'
 import type { JoinedMembers, OnboardingDoc, WorkspaceRoster } from './types'
 import { ButtonLink, Chip, EmptyState, Segmented, routedClick } from './components'
 import { InfoTip } from './InfoTip'
-import { chooseTenant } from './fetch'
 import { AdminLead } from './AdminSettings'
 import { feedData, notificationsSnapshot, subscribeNotifications } from './notificationFeed'
-import { addressToPath, workspacePageAddress } from './paths'
+import { addressToPath, addressToPathIn, workspacePageAddress } from './paths'
 import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
 import { roleOf } from './roles'
+import { LinkNotice, RouteParamsContext, useRouteParamOrLocal } from './routeParam'
+import { WORKSPACES_ORDERS, refusedPairs, type WorkspacesOrderKey } from './routeParams'
 import { PageHead } from './Shell'
 import { adminWorkspaces, isReach, joinsToDecide, nameTenants } from './Spine'
 import { WORKSPACE_NEW_ADDRESS } from './WorkspaceSettings'
@@ -79,6 +82,9 @@ const CONFIG_LANDING = 'config/github'
 
 /** One workspace's own page, `/admin/workspaces/<tenant>` (paths.ts), opened on People. */
 export const workspacePagePath = (tenantId: string): string => addressToPath(workspacePageAddress(tenantId))
+
+/** A Config page in one row's workspace: `?workspace=<that id>`, whatever the tab's own (issue 521). */
+const configPath = (tenantId: string, to: string): string => addressToPathIn(to, tenantId)
 
 /** Whose list this is: a platform admin's, a workspace admin's, or a member's (read only). */
 export type WorkspacesView = 'platform' | 'admin' | 'member'
@@ -100,7 +106,8 @@ export function listedWorkspaces(
   return { view: 'member', listed: groups.filter((c) => !isReach(c)), personal }
 }
 
-export type WorkspacesOrder = 'behind' | 'name'
+/** The list's order, as the registry's `?order=` names it (routeParams.ts `WORKSPACES_ORDERS`). */
+export type WorkspacesOrder = WorkspacesOrderKey
 
 /**
  * Furthest behind first: fewest setup steps done first, ties by name; a
@@ -238,7 +245,12 @@ function Counts({ view, total, setUp, behind }: { view: WorkspacesView; total: n
 }
 
 function WorkspaceList({ choices, platformAdmin, open, openPage }: { choices: readonly TenantChoice[]; platformAdmin: boolean; open: Open; openPage: OpenPage }) {
-  const [order, setOrder] = useState<WorkspacesOrder>('behind')
+  // THE ORDER RIDES ON THE ADDRESS (issue 527): A to Z is `?order=name`,
+  // written in place; Furthest behind is the bare address; a value it does
+  // not take is said once. Mounted alone (no route) it is the list's own state.
+  const [order, setOrder] = useRouteParamOrLocal<WorkspacesOrder>('order', { fallback: 'behind' })
+  const route = useContext(RouteParamsContext)
+  const refused = refusedPairs(route?.view, { order: (raw) => (WORKSPACES_ORDERS as readonly string[]).includes(raw) })
   const { view, listed, personal } = listedWorkspaces(choices, platformAdmin)
   const admins = new Set(listed.filter((c) => view === 'platform' || roleOf(c) === 'admin').map((c) => c.tenant_id))
   // `nameTenants` keeps no role, so whose admin role is a platform admin's is read before naming.
@@ -272,12 +284,13 @@ function WorkspaceList({ choices, platformAdmin, open, openPage }: { choices: re
           title={`${behind.name} is furthest behind`}
           body={behindNext !== null ? `Next: ${behindNext.label.toLowerCase()} (${behindNext.line}).` : undefined}
           action={
-            <ButtonLink kind="primary" href={addressToPath(behindNext?.to ?? CONFIG_LANDING)} onClick={(e) => open(e, behind.w.tenant_id, behindNext?.to ?? CONFIG_LANDING)}>
+            <ButtonLink kind="primary" href={configPath(behind.w.tenant_id, behindNext?.to ?? CONFIG_LANDING)} onClick={(e) => open(e, behind.w.tenant_id, behindNext?.to ?? CONFIG_LANDING)}>
               Open {behind.name}’s Config
             </ButtonLink>
           }
         />
       )}
+      <LinkNotice notice={refused.length === 0 ? null : { kind: 'ignored', pairs: refused }} />
       <Segmented
         small
         label="Order"
@@ -319,7 +332,7 @@ function WorkspaceList({ choices, platformAdmin, open, openPage }: { choices: re
                 ) : read.status === 'error' ? (
                   <small className="wya-reading">Setup not read: {read.error.message}</small>
                 ) : (
-                  <SetupProgress name={w.display_name} steps={steps ?? setupSteps(null, false)} onNext={(s, e) => open(e, w.tenant_id, s.to)} />
+                  <SetupProgress name={w.display_name} steps={steps ?? setupSteps(null, false)} onNext={(s, e) => open(e, w.tenant_id, s.to)} nextHref={(s) => configPath(w.tenant_id, s.to)} />
                 )}
               </div>
               <span className="wya-facts" aria-label={`Who holds a role in ${w.display_name}`}>
@@ -358,17 +371,13 @@ export function WorkspacesYouAdminScreen({ go }: { go: (to: string) => void }) {
   const me = useUrRead(loadMe, 'me')
   const who = me.state.status === 'ok' || me.state.status === 'stale' ? me.state.data : null
   const platformAdmin = who?.principal.is_admin === true
-  const open: Open = (e, tenantId, to) => {
-    if (!routedClick(e)) return
-    e.preventDefault()
-    chooseTenant(tenantId)
-    go(to)
-  }
   const goTo: Go = (e, to) => {
     if (!routedClick(e)) return
     e.preventDefault()
     go(to)
   }
+  // The href's own path: App reads the row's workspace off it (the address wins); nothing is picked here.
+  const open: Open = (e, tenantId, to) => goTo(e, configPath(tenantId, to))
   const openPage: OpenPage = (e, tenantId) => goTo(e, workspacePageAddress(tenantId))
   const choices = mine.state.status === 'ok' || mine.state.status === 'stale' ? mine.state.data : []
   const view = mine.state.status === 'ok' || mine.state.status === 'stale' ? listedWorkspaces(choices, platformAdmin).view : platformAdmin ? 'platform' : null

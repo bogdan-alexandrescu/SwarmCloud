@@ -17,6 +17,7 @@ import {
 } from 'react'
 
 import { AgentLogs } from './AgentLogs'
+import { InfoTip } from './InfoTip'
 import {
   closeLiveToMembers,
   loadLiveSession,
@@ -740,9 +741,13 @@ export function LiveControl({
             </p>
           )}
           <h4>Take control of the agent’s browser?</h4>
+          {/* One must-stay line; the sentences are its (i)'s tip, word for word (issue 439). */}
           <p>
-            The agent waits while you are in control, and every member watching sees the page; password fields are
-            painted over. Where the page wants an account, use one made for this agent where you can, not your own.
+            Every member watching sees the page{' '}
+            <InfoTip
+              about="taking control"
+              tip="The agent waits while you are in control, and every member watching sees the page; password fields are painted over. Where the page wants an account, use one made for this agent where you can, not your own."
+            />
           </p>
           {verdict.tone === 'warn' && <p className="live-ask-warn">{verdict.say}</p>}
           <span className="live-ask-actions">
@@ -791,6 +796,7 @@ export function LiveBrowserPane({
   theater: openTheater = false,
   onHandoffReady,
   onPicture,
+  go,
 }: {
   task: Task
   live: LiveState
@@ -805,6 +811,8 @@ export function LiveBrowserPane({
   theater?: boolean
   /** "I'm ready to sign in" was accepted: the agent's view reads the task again. */
   onHandoffReady?: () => void
+  /** App's router, for the theater's prev, next and OTHER LIVE links. */
+  go?: (to: string) => void
 }) {
   const [logs, setLogs] = useState(false)
   // The element noVNC draws into, for the theater to borrow; null until LiveScreen has mounted it.
@@ -838,13 +846,14 @@ export function LiveBrowserPane({
   const unused = useAgentUnused(open, task.state)
 
   // THE THEATER ASKED FOR IS HELD THROUGH START-UP (part of archived issue 1346, comment
-  // 3). The router reads `?theater=1` on arrival only and writes the bar back
-  // without it (App.tsx `Route.theater`), and <TheaterHost> is drawn only
-  // once a session exists: a tab opened while the browser was starting read
-  // `openTheater` after the route had dropped it, and opened without the
-  // theater. The request is kept here from arrival (or a later ask) and
-  // spent on the first host drawn, so a browser that restarts does not
-  // reopen a theater the person closed.
+  // 3). <TheaterHost> is drawn only once a session exists. `theater=1` now
+  // stays in the route's view (issue 522: the route is the one writer, and
+  // the host opens from it), so a tab opened while the browser was starting
+  // still finds it; the request is also kept here from arrival (or a later
+  // ask) and spent on the first host drawn, which writes it back into the
+  // view should a route write have dropped it in between. Closing takes it
+  // off the view, so a browser that restarts does not reopen a theater the
+  // person closed.
   const theaterAsked = useRef(openTheater)
   const theaterWas = useRef(openTheater)
   if (openTheater && !theaterWas.current) theaterAsked.current = true
@@ -978,7 +987,10 @@ export function LiveBrowserPane({
             <summary title="About this address" aria-label="About this address">
               ⓘ
             </summary>
-            <span className="live-strip-say">{verdict.say}</span>
+            {/* The fold is the strip's (i): its sentence is help (issue 439). */}
+            <span className="live-strip-say" data-help-description="">
+              {verdict.say}
+            </span>
           </details>
         )}
         <BrowserBadges status={tools} qaIdentity={qaIdentityOf(task.input)} />
@@ -999,6 +1011,7 @@ export function LiveBrowserPane({
     <TheaterHost
       session={theater}
       initiallyOpen={theaterAsked.current}
+      go={go}
       strip={strip}
       handoff={handoff}
       logs={<AgentLogs task={task} />}
@@ -1545,10 +1558,13 @@ function MemberControl({ taskId, session, reload }: { taskId: string; session: L
       {asking && (
         <div ref={dialog.ref} className="live-ask is-members" role="dialog" aria-modal="true" aria-label="Let any member take control">
           <h4>Let any member take control?</h4>
+          {/* One must-stay line; the sentences are its (i)'s tip, word for word (issue 439). */}
           <p>
-            While the agent asks for help, any member of this workspace can take control of its browser, not only you.
-            This stays on for this agent&apos;s later attempts too, until you turn it off here. Every take is in the
-            audit, and you can still take control from them.
+            Stays on for later attempts{' '}
+            <InfoTip
+              about="letting any member take control"
+              tip="While the agent asks for help, any member of this workspace can take control of its browser, not only you. This stays on for this agent's later attempts too, until you turn it off here. Every take is in the audit, and you can still take control from them."
+            />
           </p>
           <span className="live-ask-actions">
             <Button kind="primary" onClick={() => send(true)}>

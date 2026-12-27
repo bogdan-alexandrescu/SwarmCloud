@@ -17,9 +17,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AccountHealthBody } from '../AccountHealthPage'
+import { RouteHarness } from './routeharness'
 import { loadAccountHealthBoard, type AccountHealthBoard } from '../api'
 import {
   HEALTH_KINDS,
@@ -156,8 +158,11 @@ function board(
   }
 }
 
+/** A writable route: the phone's sub-tab and the picked mark are its `view` and `event`. */
+const onRoute = { wrapper: ({ children }: { children: ReactNode }) => <RouteHarness path="/capacity/account-health">{children}</RouteHarness> }
+
 function desktop(b: AccountHealthBoard) {
-  return render(<AccountHealthBody board={b} now={NOW} phone={false} />)
+  return render(<AccountHealthBody board={b} now={NOW} phone={false} />, onRoute)
 }
 
 describe('F1: the tiles and the list', () => {
@@ -207,7 +212,7 @@ describe('F1: the tiles and the list', () => {
     const { container } = desktop(board(accounts, events))
 
     const row = container.querySelector<HTMLElement>('tr[data-account="eng:ai-eng-2"]')!
-    expect(within(row).getByRole('link', { name: 'ai-eng-2' }).getAttribute('href')).toBe('#capacity/llm-providers/plans?account=eng%3Aai-eng-2')
+    expect(within(row).getByRole('link', { name: 'ai-eng-2' }).getAttribute('href')).toBe('/capacity/llm-providers/plans?account=eng%3Aai-eng-2')
     expect(row.textContent).toContain('Overloaded (529)')
     expect(row.textContent).toContain('15 min ago')
   })
@@ -293,7 +298,7 @@ describe('F4: the honest states', () => {
     const callout = container.querySelector<HTMLElement>('[data-state="reauth"]')!
     expect(callout.dataset.account).toBe('eng:acct-3')
     expect(within(callout).getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe(
-      '#capacity/llm-providers/plans?account=eng%3Aacct-3',
+      '/capacity/llm-providers/plans?account=eng%3Aacct-3',
     )
   })
 
@@ -335,7 +340,7 @@ describe('F5: the phone groups open problems first', () => {
 
   it('shows the tiles, the cards and the lanes behind the Accounts switch', () => {
     const { accounts, events } = pool()
-    const { container } = render(<AccountHealthBody board={board(accounts, events)} now={NOW} phone />)
+    const { container } = render(<AccountHealthBody board={board(accounts, events)} now={NOW} phone />, onRoute)
 
     fireEvent.click(screen.getByRole('button', { name: 'Accounts' }))
 
@@ -565,7 +570,7 @@ describe('fourth review: the marks in their lanes, the phone’s switch and the 
   it('keeps the phone’s Incidents/Accounts choice across a resize that crosses the phone breakpoint', () => {
     const { accounts, events } = pool()
     const b = board(accounts, events)
-    const { rerender } = render(<AccountHealthBody board={b} now={NOW} phone />)
+    const { rerender } = render(<AccountHealthBody board={b} now={NOW} phone />, onRoute)
     fireEvent.click(screen.getByRole('button', { name: 'Accounts' }))
     expect(screen.getByRole('button', { name: 'Accounts' }).getAttribute('aria-pressed')).toBe('true')
 
@@ -586,7 +591,7 @@ describe('fourth review: the marks in their lanes, the phone’s switch and the 
     const card = container.querySelector<HTMLElement>('[data-state="reauth"]')!
     expect(card.dataset.account).toBe('eng:acct-3')
     expect(within(card).getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe(
-      '#capacity/llm-providers/plans?account=eng%3Aacct-3',
+      '/capacity/llm-providers/plans?account=eng%3Aacct-3',
     )
   })
 
@@ -703,12 +708,12 @@ describe('the page carries its explanations behind its labels, not on its surfac
     const sign = within(dead).getAllByRole('link', { name: 'Sign in again' })
     expect(sign).toHaveLength(1)
     expect(sign[0]!.classList.contains('c-btn')).toBe(true)
-    expect(sign[0]!.getAttribute('href')).toBe('#capacity/llm-providers/plans?account=eng%3Aacct-3')
+    expect(sign[0]!.getAttribute('href')).toBe('/capacity/llm-providers/plans?account=eng%3Aacct-3')
 
     const ok = container.querySelector<HTMLElement>('tr[data-account="eng:ai-eng-2"]')!
     const open = within(ok).getByRole('link', { name: 'Open' })
     expect(open.classList.contains('c-btn')).toBe(true)
-    expect(open.getAttribute('href')).toBe('#capacity/llm-providers/plans?account=eng%3Aai-eng-2')
+    expect(open.getAttribute('href')).toBe('/capacity/llm-providers/plans?account=eng%3Aai-eng-2')
   })
 
   it('puts the re-auth reason on a status tick, not in a paragraph', () => {

@@ -554,7 +554,7 @@ describe('Provider quota says what its cap is and which pool it feeds (CP-8)', (
     const link = row.querySelector('td[data-label="Feeds pool"] a')
     expect(link, 'the pool is not a link').not.toBeNull()
     // To THAT pool's row on Pools (archived issue 128), not to the top of the screen.
-    expect(link!.getAttribute('href')).toBe(`#capacity/pools?pool=${encodeURIComponent('provider:anthropic:tenant:eng')}`)
+    expect(link!.getAttribute('href')).toBe(`/capacity/pools?pool=${encodeURIComponent('provider:anthropic:tenant:eng')}`)
     // The pool's name as Pools prints it, its id in the title (QA1 capacity-18).
     expect(link!.textContent).toBe('anthropic · eng')
     expect(link!.getAttribute('title')).toBe('provider:anthropic:tenant:eng')

@@ -74,6 +74,17 @@ TAIL_KEEP_BYTES = 1024 * 1024
 LEFTOVER_GRACE_SECONDS = 2.0
 #: How often a reader waiting on a quiet pipe looks at its stop flag.
 READ_POLL_SECONDS = 0.2
+#: How long what a stopped child left running in OTHER sessions (`sweep_leftovers`)
+#: gets after its SIGTERM before it is killed. The same as
+#: `LEFTOVER_GRACE_SECONDS`, and short for the same reason: the fresh session
+#: waits for it, and a dev server or a test run needs no more to exit on a
+#: SIGTERM it handles; one that does not handle it is killed either way.
+LEFTOVER_SWEEP_GRACE_SECONDS = 2.0
+#: How long the sweep waits, after its SIGKILL, for the kernel to finish the
+#: processes it killed before it reads /proc for survivors.
+SWEEP_KILL_SETTLE_SECONDS = 1.0
+#: How often the sweep re-reads /proc while it waits.
+SWEEP_POLL_SECONDS = 0.05
 
 
 @dataclass
@@ -359,6 +370,9 @@ class ChildProcess:
         self._started_at = 0.0
         self._timed_out = False
         self._killed = False
+        #: What a `terminate(..., sweep_descendants=True)` could not stop: () when
+        #: it stopped everything, or swept nothing.
+        self.sweep_survivors: tuple[ProcStat, ...] = ()
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -472,20 +486,45 @@ class ChildProcess:
             except (ProcessLookupError, OSError):
                 pass
 
-    def terminate(self, grace_seconds: float, *, reason: str = "terminated") -> None:
-        """SIGTERM the process group, then SIGKILL anything still alive."""
+    def terminate(
+        self, grace_seconds: float, *, reason: str = "terminated", sweep_descendants: bool = False
+    ) -> None:
+        """SIGTERM the process group, then SIGKILL anything still alive.
+
+        With `sweep_descendants` (issue 492), also stop what the child started
+        in OTHER process groups or sessions: the group signal never reaches
+        them. Claude Code runs every Bash tool command in its own session, so
+        a command still running when the runner stopped the CLI survived,
+        was re-parented to pid 1 and kept its memory into the next session
+        (7.8 GiB in task_7897ae15; the container was OOM-killed 15 s into the
+        fresh one). The child's descendants are read from /proc while it is
+        alive -- once it is dead they no longer name it as their parent --
+        and stopped once it is dead (`sweep_leftovers`); what survives is in
+        `sweep_survivors` and logged. Off by default: the worker's own stops
+        are unchanged; the runner asks for it where one session is followed
+        by another in the same container.
+
+        A child that has already exited is not swept: there is nothing left
+        to read its descendants from.
+        """
         if self._proc is None or self._proc.poll() is not None:
             return
+        snapshot = snapshot_descendants(self._proc.pid, logger=self._log) if sweep_descendants else None
         self._log.warning("terminating child", reason=reason, pid=self._proc.pid, grace=grace_seconds)
         self._signal_group(signal.SIGTERM)
-        if self.wait(grace_seconds) is not None:
-            return
-        self._log.error(
-            "child ignored SIGTERM; escalating to SIGKILL", pid=self._proc.pid, reason=reason
-        )
-        self._killed = True
-        self._signal_group(signal.SIGKILL)
-        self.wait(10)
+        if self.wait(grace_seconds) is None:
+            self._log.error(
+                "child ignored SIGTERM; escalating to SIGKILL", pid=self._proc.pid, reason=reason
+            )
+            self._killed = True
+            self._signal_group(signal.SIGKILL)
+            self.wait(10)
+        if snapshot is not None:
+            # The child led its own group (`start_new_session`), so the group
+            # its stop just signalled is its pid.
+            self.sweep_survivors = sweep_leftovers(
+                snapshot, handled_group=self._proc.pid, logger=self._log
+            )
 
     def mark_timed_out(self) -> None:
         self._timed_out = True
@@ -627,6 +666,279 @@ def run_child(
         child.mark_timed_out()
         child.terminate(grace_seconds, reason="timeout")
     return child.finish()
+
+
+# ---------------------------------------------------------------------------
+# The descendant sweep -- what a stopped session left running in other sessions
+# ---------------------------------------------------------------------------
+#
+# WHY (issue 492). `ChildProcess.terminate` signals the child's process GROUP.
+# A process the child started in another group or session -- every Bash tool
+# command of Claude Code is one -- is not in it, survives the stop, and is
+# re-parented to PID 1. Between two sessions of one attempt nothing else stops
+# it (the pre-publish reap runs only before a publish), so it keeps its memory
+# into the next session.
+#
+# HOW, AND WHAT IT NEVER TOUCHES. While the child is alive its descendants are
+# read by parent pid from /proc/<pid>/stat -- only stat, which is what
+# hardening.py lets the worker read of another process, and only the command
+# name, never argv: an argv can carry a secret, and a survivor is logged. Once
+# the child is dead, each snapshot entry still alive WITH THE SAME START TIME
+# (a pid can be reused; the start time tells the two apart), and what those
+# have forked since, is signalled: its process group and itself, SIGTERM, a
+# grace, SIGKILL. Never `os.kill(-1, ...)`, which from the runner would reach
+# the worker too; never pid 1, this process or its parent, nor any group or
+# session holding one of them, nor the child's own group, which its stop has
+# already handled (`_protected_ids`).
+
+
+@dataclass(frozen=True)
+class ProcStat:
+    """One process as /proc/<pid>/stat gives it. The command name, never argv."""
+
+    pid: int
+    ppid: int
+    pgid: int
+    sid: int
+    #: Field 22, clock ticks after boot: with `pid`, names one process.
+    start: int
+    state: str
+    name: str
+
+    @property
+    def gone(self) -> bool:
+        """A zombie has exited and only awaits its reaper."""
+        return self.state in ("Z", "X")
+
+
+@dataclass(frozen=True)
+class ProtectedIds:
+    """What the sweep never signals, whatever the process table says."""
+
+    pids: frozenset[int]
+    groups: frozenset[int]
+    sessions: frozenset[int]
+
+    def holds(self, entry: ProcStat) -> bool:
+        return (
+            entry.pid in self.pids
+            or entry.pgid in self.groups
+            or entry.sid in self.sessions
+            or entry.pid <= 1
+            or entry.pgid <= 1
+        )
+
+
+def _read_proc_stat(proc_root: str, pid: int) -> ProcStat:
+    """Parse /proc/<pid>/stat. Raises OSError (gone) or ValueError/IndexError.
+
+    The name (field 2) may hold spaces and parentheses, so the line is split
+    after the LAST ')', as `metrics._proc_stat` does: what follows starts at
+    field 3, so state, ppid, pgid and session (fields 3-6) are indices 0-3
+    and starttime (field 22) is index 19.
+    """
+    with open(f"{proc_root}/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+        raw = fh.read()
+    close = raw.rindex(")")
+    fields = raw[close + 2 :].split()
+    return ProcStat(
+        pid=pid,
+        ppid=int(fields[1]),
+        pgid=int(fields[2]),
+        sid=int(fields[3]),
+        start=int(fields[19]),
+        state=fields[0],
+        name=raw[raw.index("(") + 1 : close],
+    )
+
+
+def _proc_stat_table(proc_root: str = "/proc") -> dict[int, ProcStat]:
+    """Every process in `proc_root`; an entry that vanishes mid-read is skipped.
+
+    Raises OSError when `proc_root` itself cannot be listed."""
+    table: dict[int, ProcStat] = {}
+    for entry in os.listdir(proc_root):
+        if not entry.isdigit():
+            continue
+        try:
+            table[int(entry)] = _read_proc_stat(proc_root, int(entry))
+        except (OSError, ValueError, IndexError):
+            continue  # exited under us, or a line we could not parse
+    return table
+
+
+def _descendants_of(table: dict[int, ProcStat], roots: set[int]) -> list[ProcStat]:
+    """Every live process below `roots` by parent pid, the roots excluded."""
+    children: dict[int, list[ProcStat]] = {}
+    for entry in table.values():
+        children.setdefault(entry.ppid, []).append(entry)
+    found: list[ProcStat] = []
+    seen = set(roots)
+    queue = list(roots)
+    while queue:
+        for entry in children.get(queue.pop(), ()):
+            if entry.pid in seen:
+                continue
+            seen.add(entry.pid)
+            queue.append(entry.pid)
+            if not entry.gone:
+                found.append(entry)
+    return found
+
+
+def snapshot_descendants(
+    root_pid: int, *, proc_root: str = "/proc", logger: Any = None
+) -> tuple[ProcStat, ...]:
+    """The live descendants of `root_pid`, read while it is alive; () when /proc
+    cannot be listed (logged when a logger is given), so a stop goes on as before."""
+    try:
+        table = _proc_stat_table(proc_root)
+    except OSError as exc:
+        if logger is not None:
+            logger.warning(
+                "could not read the process table; what the child started in other "
+                "sessions is not stopped with it",
+                pid=root_pid,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+        return ()
+    return tuple(_descendants_of(table, {root_pid}))
+
+
+def _protected_ids(
+    table: dict[int, ProcStat], *, self_pid: int, parent_pid: int, handled_group: int
+) -> ProtectedIds:
+    """Pid 1, this process and its parent, and every group and session holding one
+    of them, plus `handled_group`. Each pid is also its own group and session id
+    here, so a table that lacks one of them still protects it."""
+    pids = frozenset({1, self_pid, parent_pid})
+    groups = set(pids) | {handled_group}
+    sessions = set(pids)
+    for pid in pids:
+        entry = table.get(pid)
+        if entry is not None:
+            groups.add(entry.pgid)
+            sessions.add(entry.sid)
+    return ProtectedIds(pids=pids, groups=frozenset(groups), sessions=frozenset(sessions))
+
+
+def _leftovers(
+    known: dict[int, int], table: dict[int, ProcStat], protected: ProtectedIds
+) -> list[ProcStat]:
+    """What of `known` (pid -> start time) is still alive as the same process, and
+    what those have forked since; `known` grows by the latter. Never a
+    protected process."""
+    same = {pid for pid, start in known.items()
+            if pid in table and table[pid].start == start and not table[pid].gone}
+    for entry in _descendants_of(table, same):
+        known.setdefault(entry.pid, entry.start)
+        if known[entry.pid] == entry.start:
+            same.add(entry.pid)
+    return [table[pid] for pid in sorted(same) if not protected.holds(table[pid])]
+
+
+def _signal_leftovers_of(
+    targets: list[ProcStat],
+    sig: int,
+    *,
+    protected: ProtectedIds,
+    signal_process: Callable[[int, int], None],
+    signal_group: Callable[[int, int], None],
+    logger: Any,
+) -> None:
+    """Signal each distinct process group of `targets`, then each target."""
+    for kind, ident, send in (
+        *(("group", pgid, signal_group) for pgid in sorted({t.pgid for t in targets})),
+        *(("pid", t.pid, signal_process) for t in targets),
+    ):
+        if ident <= 1 or (kind == "group" and ident in protected.groups) or (
+            kind == "pid" and ident in protected.pids
+        ):
+            continue  # `ProtectedIds.holds` already left these out; never by accident
+        try:
+            send(ident, sig)
+        except ProcessLookupError:
+            continue  # it exited first
+        except OSError as exc:
+            logger.warning(
+                "could not signal a process the stopped child left running",
+                target=kind,
+                id=ident,
+                signal=signal.Signals(sig).name,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+
+
+def sweep_leftovers(
+    snapshot: tuple[ProcStat, ...],
+    *,
+    handled_group: int,
+    logger: Any,
+    proc_root: str = "/proc",
+    self_pid: int | None = None,
+    parent_pid: int | None = None,
+    signal_process: Callable[[int, int], None] = os.kill,
+    signal_group: Callable[[int, int], None] = os.killpg,
+    grace_seconds: float | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> tuple[ProcStat, ...]:
+    """Stop what `snapshot` names that outlived its stopped ancestor; return survivors.
+
+    SIGTERM, up to `grace_seconds` (default `LEFTOVER_SWEEP_GRACE_SECONDS`),
+    SIGKILL, then /proc is read again: what is still alive is returned and
+    logged by pid and command name. Never raises: an unreadable /proc is
+    logged and nothing is signalled. `proc_root`, the pids, the signallers and
+    `sleep` are injectable so a test can drive it on a fabricated /proc.
+    """
+    if not snapshot:
+        return ()
+    grace = LEFTOVER_SWEEP_GRACE_SECONDS if grace_seconds is None else grace_seconds
+    me = os.getpid() if self_pid is None else self_pid
+    parent = os.getppid() if parent_pid is None else parent_pid
+    known = {entry.pid: entry.start for entry in snapshot}
+    send = {"signal_process": signal_process, "signal_group": signal_group, "logger": logger}
+    try:
+        table = _proc_stat_table(proc_root)
+        protected = _protected_ids(table, self_pid=me, parent_pid=parent, handled_group=handled_group)
+        targets = _leftovers(known, table, protected)
+        if not targets:
+            return ()
+        stopped = {t.pid for t in targets}
+        _signal_leftovers_of(targets, signal.SIGTERM, protected=protected, **send)
+        end = time.monotonic() + grace
+        while True:
+            targets = _leftovers(known, _proc_stat_table(proc_root), protected)
+            stopped.update(t.pid for t in targets)
+            if not targets or time.monotonic() >= end:
+                break
+            sleep(SWEEP_POLL_SECONDS)
+        if targets:
+            _signal_leftovers_of(targets, signal.SIGKILL, protected=protected, **send)
+            end = time.monotonic() + SWEEP_KILL_SETTLE_SECONDS
+            while True:
+                targets = _leftovers(known, _proc_stat_table(proc_root), protected)
+                stopped.update(t.pid for t in targets)
+                if not targets or time.monotonic() >= end:
+                    break
+                sleep(SWEEP_POLL_SECONDS)
+    except OSError as exc:
+        logger.warning(
+            "could not read the process table; what the stopped child left running "
+            "in other sessions may still be alive",
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return ()
+    survivors = tuple(targets)
+    logger.info(
+        "stopped what the stopped child left running in other sessions",
+        stopped=len(stopped) - len(survivors),
+    )
+    if survivors:
+        logger.warning(
+            "processes the stopped child left running survived SIGKILL",
+            survivors=[{"pid": t.pid, "name": t.name} for t in survivors],
+        )
+    return survivors
 
 
 # ---------------------------------------------------------------------------

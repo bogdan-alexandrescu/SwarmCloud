@@ -9,7 +9,9 @@ A stale index says so, every time. Two sets of paths make a row stale:
     is in the clone, and says `unknown` when it is not -- never zero.
   * DIRTIED IN THIS STEP: what the agent has changed against the base since
     the step began, committed or not, and the files it has added. Read again
-    for every answer, because the agent edits between questions.
+    for every answer, because the agent edits between questions. One
+    `swarm-lookup` command is one question however many pages it reads: its
+    answers share the observation its first one read (`Freshness.held`).
 
 ONE GIT CALL PER ANSWER (docs/design/graph-service.md §4.3). Once, at start,
 the server builds a PRIVATE git index of the base commit
@@ -45,9 +47,10 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 CHANGED = "changed since the index"
 DIRTY = "dirtied in this step"
@@ -162,6 +165,10 @@ class Freshness:
     _notes: list[str] = field(default_factory=list)
     _index: Path | None = None
     _scratch: tempfile.TemporaryDirectory | None = None
+    #: The observation every answer inside `held()` is given, and how many
+    #: `held()` blocks are open.
+    _held: Observation | None = None
+    _holds: int = 0
 
     @classmethod
     def establish(cls, index_sha: str, *, workdir: Path | str | None,
@@ -221,8 +228,41 @@ class Freshness:
         _git_status(self.workdir, "update-index", "-q", "--refresh", "--unmerged",
                     index=self._index)
 
+    @contextmanager
+    def held(self) -> Iterator[None]:
+        """Every answer inside shares ONE observation, read at the first.
+
+        For one `swarm-lookup` command, which pages a layer through hundreds
+        of answers within one process: the agent cannot edit between the
+        pages of its own command, so a git call per page re-read the same
+        tree (a doc-search ran 978). The guarantee is the one an answer has
+        always had: the tree as it was when the command read it, and every
+        row on a path dirtied or changed by then marked. The next command
+        observes again, so an edit between two commands is always seen.
+        """
+        self._holds += 1
+        try:
+            yield
+        finally:
+            self._holds -= 1
+            if not self._holds:
+                self._held = None
+
     def observe(self) -> Observation:
-        """The block for one answer, the dirty set read now in one git call."""
+        """The block for one answer, the dirty set read now in one git call
+        (or the one read at the start of the open `held()` block)."""
+        if self._held is not None:
+            held = self._held
+            return Observation(block=dict(held.block), changed=held.changed,
+                               dirty=held.dirty, dirty_dirs=held.dirty_dirs)
+        seen = self._observe_now()
+        if self._holds:
+            self._held = seen
+            return Observation(block=dict(seen.block), changed=seen.changed,
+                               dirty=seen.dirty, dirty_dirs=seen.dirty_dirs)
+        return seen
+
+    def _observe_now(self) -> Observation:
         dirty: set[str] | None = None
         dirty_dirs: tuple[str, ...] = ()
         if self.workdir is not None and self._index is not None:

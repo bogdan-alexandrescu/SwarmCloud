@@ -20,9 +20,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { AccountHealthBody } from '../AccountHealthPage'
+import { RouteHarness } from './routeharness'
 import { loadAccountHealthBoard, type AccountHealthBoard } from '../api'
 import { poolIncidents, when, type HealthAccount, type HealthStatus } from '../accountHealthModel'
 
@@ -33,6 +35,9 @@ async function fixtureBoard(): Promise<AccountHealthBoard> {
   if (r.status !== 'ok' || r.data.health.kind !== 'ok') throw new Error('the fixture board did not load')
   return r.data
 }
+
+/** A writable route: the phone's Incidents/Accounts choice is its `view`. */
+const onRoute = { wrapper: ({ children }: { children: ReactNode }) => <RouteHarness path="/capacity/account-health">{children}</RouteHarness> }
 
 const row = (c: HTMLElement, id: string) => c.querySelector(`tr[data-account="${id}"]`) as HTMLElement
 
@@ -50,7 +55,7 @@ describe('capacity-04: an account the broker holds back says so beside its healt
 
   it('says it on the phone’s account card too', async () => {
     const b = await fixtureBoard()
-    const { container } = render(<AccountHealthBody board={b} now={b.readAt} phone />)
+    const { container } = render(<AccountHealthBody board={b} now={b.readAt} phone />, onRoute)
     fireEvent.click(within(container.querySelector('.ah-switch') as HTMLElement).getByRole('button', { name: 'Accounts' }))
     const card = container.querySelector('a.ah-acard[data-account="u-owner:weekly-burn"]') as HTMLElement
     expect(card.querySelector('[data-broker]')?.textContent).toMatch(/^Paused/)
@@ -101,7 +106,7 @@ describe('capacity-06: one "since" for the re-auth incident', () => {
 describe('capacity-09: the phone switch keeps focus', () => {
   it('leaves focus on the chosen button after either choice, and moves with the arrow keys', async () => {
     const b = await fixtureBoard()
-    const { container } = render(<AccountHealthBody board={b} now={b.readAt} phone />)
+    const { container } = render(<AccountHealthBody board={b} now={b.readAt} phone />, onRoute)
     const sw = container.querySelector('.ah-switch') as HTMLElement
     const accounts = within(sw).getByRole('button', { name: 'Accounts' })
     accounts.focus()

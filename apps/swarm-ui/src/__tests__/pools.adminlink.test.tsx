@@ -92,7 +92,7 @@ function openCells(): HTMLElement[] {
 }
 
 function limitsLinks(root: ParentNode = document): HTMLAnchorElement[] {
-  return [...root.querySelectorAll<HTMLAnchorElement>('a[href^="#admin/limits"]')]
+  return [...root.querySelectorAll<HTMLAnchorElement>('a[href^="/admin/limits"], a[href^="#admin/limits"]')]
 }
 
 describe('Capacity › Pools links a row to Pool limits for an admin only (#3015)', () => {
@@ -100,8 +100,8 @@ describe('Capacity › Pools links a row to Pool limits for an admin only (#3015
     await renderPools('admin')
     await waitFor(() => expect(limitsLinks().length).toBe(2), WAIT)
     for (const cell of openCells()) {
-      const a = cell.querySelector<HTMLAnchorElement>('a[href^="#admin/limits"]')
-      expect(a?.getAttribute('href')).toMatch(/^#admin\/limits\?pool=/)
+      const a = cell.querySelector<HTMLAnchorElement>('a[href^="/admin/limits"]')
+      expect(a?.getAttribute('href')).toMatch(/^\/admin\/limits\?pool=/)
       expect(a?.textContent).toBe('limit')
       expect(cell.textContent).toContain(' · limit')
     }

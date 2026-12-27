@@ -29,6 +29,8 @@ ROOT = Path(__file__).resolve().parents[3]
 LOCALS = ROOT / "terraform" / "infra" / "locals.tf"
 APPS = ROOT / "apps"
 CLAUDETURN = APPS / "swarm-voice" / "swarm_voice" / "claudeturn.py"
+VOICE_API = APPS / "swarm-api" / "swarm_api" / "voice"
+VOICE_TF = ROOT / "terraform" / "infra" / "voice.tf"
 
 #: A model id as code spells one; `claude-haiku-4-5-20251001` and
 #: `claude-haiku-4-5@20251001` read as `claude-haiku-4-5`.
@@ -42,7 +44,7 @@ SKIP_DIRS = {"node_modules", "tests", "test", "__tests__", "dist", "build", ".ve
 FILE_EXCEPTIONS = {
     "apps/swarm-api/swarm_api/modelprices.py":
         "the price seed lists every model the platform prices, current and retired: "
-        "a former pin (claude-fable-5-1) stays so tasks recorded on it are still priced",
+        "a former pin (claude-fable-5-1, claude-opus-5-5, claude-sonnet-5-5) stays so tasks recorded on it are still priced",
 }
 
 #: (file, id) -> why that file names a class's model that is not its pin.
@@ -108,12 +110,16 @@ def literal_ids() -> dict[tuple[str, str], list[int]]:
     return seen
 
 
-def test_the_map_names_one_pin_per_class_and_fable_is_5_2():
+def test_the_map_names_one_pin_per_class_fable_is_5_2_opus_5_6_and_sonnet_5_6():
     pins = runner_models()
 
     assert set(pins) == {"opus", "fable", "sonnet", "haiku"}
     # The owner's re-pin of 2026-11-23.
     assert pins["fable"] == "claude-fable-5-2"
+    # The owner's re-pin of 2026-12-23, made on 2026-12-26.
+    assert pins["opus"] == "claude-opus-5-6"
+    # The owner's re-pin of 2026-12-25, made on 2026-12-26.
+    assert pins["sonnet"] == "claude-sonnet-5-6"
     for cls, model in pins.items():
         assert MODEL_ID.fullmatch(model) and MODEL_ID.fullmatch(model).group(1) == cls, (cls, model)
 
@@ -179,3 +185,25 @@ def test_the_voice_defaults_are_their_classes_pins():
     assert _module_str(CLAUDETURN, "FRONT_MODEL") == pins["haiku"]
     assert _module_str(CLAUDETURN, "PLANNER_MODEL_ENV") == "VOICE_PLANNER_MODEL"
     assert _module_str(CLAUDETURN, "FRONT_MODEL_ENV") == "VOICE_FRONT_MODEL"
+
+
+def test_the_voice_ledger_prices_an_unnamed_turn_at_the_default_planner_class():
+    """ledger.PLANNER_MODEL prices a planner turn whose usage names no model,
+    so it is the pin of the class the planner runs when the setting names
+    none. The scan above only holds it to its OWN family's pin: it passed
+    while this named the opus pin and the planner ran fable."""
+    default_class = _module_str(VOICE_API / "speech_catalogue.py", "PLANNING_CLASS")
+    pin = runner_models()[default_class]
+
+    # The settings' default is that class, and it is the class a deployment
+    # and swarm-voice run when a session's start names no planner model.
+    catalogue = (VOICE_API / "speech_catalogue.py").read_text(encoding="utf-8")
+    assert re.search(r'^    "planner_model": PLANNING_CLASS,$', catalogue, re.M)
+    rendered = re.findall(r'"__VOICE_PLANNER_MODEL__",\s*local\.runner_models\["(\w+)"\]',
+                          VOICE_TF.read_text(encoding="utf-8"))
+    assert rendered == [default_class]
+    assert _module_str(CLAUDETURN, "MODEL") == pin
+
+    assert _module_str(VOICE_API / "ledger.py", "PLANNER_MODEL") == pin, (
+        f"voice/ledger.py PLANNER_MODEL is not the {default_class} class's pin, "
+        "the model the voice planner runs by default")

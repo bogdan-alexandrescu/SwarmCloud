@@ -28,6 +28,7 @@ import type { Task, TaskState, Workflow, WorkflowStep } from '../types'
 import type { CascadeEnv } from './cssgate'
 import { build, painted } from './marks'
 import { attempt } from './runfixture'
+import { helpIn } from './proseruns'
 import { ownFromBoard } from './workflowsById'
 
 const api = vi.hoisted(() => ({
@@ -163,7 +164,7 @@ afterEach(() => {
 })
 
 async function page(): Promise<void> {
-  render(<WorkflowsScreen view="wf=wf_fan" onView={() => {}} />)
+  render(<WorkflowsScreen view="wf=wf_fan" />)
   await waitFor(() => expect(document.querySelector('.wfp:not(.is-loading) .wfp-head')).toBeTruthy())
 }
 
@@ -338,9 +339,11 @@ describe('WG-7: each Changes scope says what it covers', () => {
     changes(null)
     const note = await screen.findByRole('note', { name: 'What this page shows' })
     // MUTATION: drop the scope note from `ChangesMatrix`.
-    expect(note.textContent).toMatch(/every step’s files, side by side/i)
-    expect(note.textContent).toMatch(/Agent’s changes ›/)
-    expect(note.textContent).toMatch(/whole patch/)
+    // Behind the note's (i), word for word (issue 439); the note keeps its scope as a label.
+    expect(helpIn(note)).toMatch(/every step’s files, side by side/i)
+    expect(helpIn(note)).toMatch(/Agent’s changes ›/)
+    expect(helpIn(note)).toMatch(/whole patch/)
+    expect(note.textContent).toMatch(/^Every step’s files/)
   })
 
   it('says a filtered page shows one step, and how to see them all', async () => {
@@ -430,7 +433,7 @@ describe('D2: a workflow cost still being read reads "reading", never "not repor
   // Cost is the Spent column since the redesign (frame graph-workflows-rest).
   it('the list’s Spent cell waits on no attempt read: its steps’ totals come with the list (console load speed, 2026-11-01)', async () => {
     api.loadWorkflowUsage.mockReturnValue(new Promise(() => {}))
-    render(<WorkflowsScreen view="" onView={() => {}} />)
+    render(<WorkflowsScreen view="" />)
     const cell = await waitFor(() => {
       const td = document.querySelector<HTMLElement>('.wfg-table tr[data-workflow="wf_fan"] td[data-col="spent"]')
       expect(td).toBeTruthy()

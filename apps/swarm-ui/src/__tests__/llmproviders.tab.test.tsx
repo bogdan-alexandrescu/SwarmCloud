@@ -77,14 +77,14 @@ describe('Capacity › LLM Providers’ addresses', () => {
     expect(addressToPath(canonical(fromAddress('capacity/llm-providers')))).toBe('/capacity/llm-providers/plans')
   })
 
-  it('keeps Plans’ chosen account and view on its address', () => {
-    expect(landsOn('/capacity/llm-providers/plans', '?account=eng%3Ab&view=timeline')).toBe('/capacity/llm-providers/plans?account=eng%3Ab&view=timeline')
+  it('keeps Plans’ chosen account on its address, and drops the view it does not draw', () => {
+    expect(landsOn('/capacity/llm-providers/plans', '?account=eng%3Ab&view=timeline')).toBe('/capacity/llm-providers/plans?account=eng%3Ab')
   })
 
   it.each([
     ['/capacity/accounts', '', '/capacity/llm-providers/plans'],
     ['/capacity/accounts', '?account=eng%3Ab', '/capacity/llm-providers/plans?account=eng%3Ab'],
-    ['/capacity/accounts', '?account=eng%3Ab&view=timeline', '/capacity/llm-providers/plans?account=eng%3Ab&view=timeline'],
+    ['/capacity/accounts', '?account=eng%3Ab&view=timeline', '/capacity/llm-providers/plans?account=eng%3Ab'],
   ])('lands the old %s%s on %s', (path, search, want) => {
     // MUTATION: drop the redirect in fromAddress and Accounts stays where it was.
     expect(landsOn(path, search)).toBe(want)

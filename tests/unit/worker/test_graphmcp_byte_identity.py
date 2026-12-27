@@ -4,8 +4,8 @@
 over the fixture snapshot for every tool." This is that test. `GOLDEN` is a
 sha256 per pre-existing tool over every answer -- every page -- it gives for
 every symbol, file and a few searches, on the KG2 fixture snapshot
-(graphmcp_fixtures, with the history and rules layers
-test_graphmcp_context_tools adds) and on the hand-written one of
+(graphmcp_fixtures, with the context layers test_graphmcp_context_tools
+hands the indexer's writer) and on the hand-written one of
 test_graphmcp_source, under the empty observation and under a marking one,
 at a small cap (so paging and marks meet the cap) and at the real one.
 
@@ -52,8 +52,12 @@ GOLDEN = {
     "tests_for": "d44dc12d5976e380c84171e078bd9411325b1e12024fb55fe3d3d4f80a7ca827",
     "neighbours": "35c968e859173a1a7d626218aec200ec9228981c90bbcd03a641d6f13962b164",
     "territory": "ddf1e4a9c720bcfd19b8fdba4e3f054cc5836b9275ef970edb0af24cb3afc124",
-    "similar_changes": "76169e55e0ba76cb72ba26b907d94fcdecbe34b2e54489228058ad069d1ccc41",
-    "rules_for": "79d757322bb8bb4e50de511039a280ee81577761b30465f24b3ddb17234ea0a9",
+    # Re-recorded with TOOLS_VERSION "3" (docs/design/document-layer.md, the
+    # reader fix): both read the context layers where and as the indexer
+    # writes them, and both snapshots' context layers moved to that shape.
+    # Every other tool's digest above is unchanged.
+    "similar_changes": "3d0795de7317de7c99e4c5eb7d2c3cb4139bf1cf3e7e9d0c71686748758aff5d",
+    "rules_for": "0c880112d96f3396106c12e2b0cb9f85d76cea9522582305983f545fd29a78c3",
 }
 
 
@@ -61,13 +65,11 @@ def build_snapshots(root: Path) -> dict[str, Path]:
     """The two snapshots, written under `root` with this tree's fixtures."""
     import graphmcp_fixtures as gf
     import repo_index_fixtures as fx
-    from test_graphmcp_context_tools import FILES, HISTORY, RULES, add_layer, by_module
+    from test_graphmcp_context_tools import FILES, LAYERS, with_context
     from test_graphmcp_source import write_hand_snapshot
 
     repo = fx.build_repo(root / "repo", FILES)
-    fixture = gf.write_snapshot(gf.graph_of(repo), root / "fixture")
-    add_layer(fixture, "history", by_module(HISTORY))
-    add_layer(fixture, "rules", {"*": RULES})
+    fixture = with_context(gf.graph_of(repo), root / "fixture", LAYERS)
     return {"fixture": fixture, "hand": write_hand_snapshot(root / "hand")}
 
 

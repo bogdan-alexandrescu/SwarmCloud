@@ -58,7 +58,9 @@ async function mountList(runs: unknown[]) {
   vi.stubEnv('VITE_LIVE', '1')
   vi.resetModules()
   const { RunsScreen } = await import('../Runs')
-  const utils = render(<RunsScreen view={null} go={vi.fn()} />)
+  const { RouteHarness } = await import('./routeharness')
+  // Under a router, as App mounts it: the list's filters are the route's (issue 523).
+  const utils = render(<RouteHarness path="/work/runs"><RunsScreen view={null} go={vi.fn()} /></RouteHarness>)
   await waitFor(() => expect(utils.container.querySelector('.rn-row')).not.toBeNull(), WAIT)
   return utils
 }

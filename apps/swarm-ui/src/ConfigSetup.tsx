@@ -559,10 +559,21 @@ export function SetupMeter() {
  * strip's count, its segments and its next step, from that workspace's own
  * read, so an admin of several sees which one is behind. The same steps the
  * strip draws (`setupSteps`), never a second derivation. `onNext` opens the
- * next step's page in that workspace; the page decides how (it selects the
- * workspace first).
+ * next step's page in that workspace and `nextHref` names that workspace in
+ * the link (issue 521), so a cmd-click or a copied link opens the same page.
  */
-export function SetupProgress({ name, steps, onNext }: { name: string; steps: readonly SetupStep[]; onNext?: (step: SetupStep, e: MouseEvent) => void }) {
+export function SetupProgress({
+  name,
+  steps,
+  onNext,
+  nextHref,
+}: {
+  name: string
+  steps: readonly SetupStep[]
+  onNext?: (step: SetupStep, e: MouseEvent) => void
+  /** The next step's href; by default its page in the workspace in hand. Admin › Workspaces names the row's (issue 521). */
+  nextHref?: (step: SetupStep) => string
+}) {
   const next = nextOf(steps)
   const nextStep = steps.find((s) => s.key === next) ?? null
   const { done, of, unknown } = setupCount(steps)
@@ -583,7 +594,7 @@ export function SetupProgress({ name, steps, onNext }: { name: string; steps: re
         {nextStep !== null ? (
           <>
             Next:{' '}
-            <a href={addressToPath(nextStep.to)} onClick={(e) => onNext?.(nextStep, e)}>
+            <a href={nextHref !== undefined ? nextHref(nextStep) : addressToPath(nextStep.to)} onClick={(e) => onNext?.(nextStep, e)}>
               {stepAction(nextStep)}
             </a>{' '}
             ({nextStep.line})

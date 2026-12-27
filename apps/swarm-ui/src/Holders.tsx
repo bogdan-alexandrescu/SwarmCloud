@@ -5,7 +5,9 @@ import { Segmented, ToneMark } from './components'
 import { HelpCard } from './HelpCard'
 import { StateMark, WarnMark } from './marks'
 import { Mark } from './primitives'
-import { HOLDERS_POLL_MS, capacityPoll, paneHref, tableMode, useLinkedParam, useLinkedPool, usePhoneTables } from './capacityPoll'
+import { HOLDERS_POLL_MS, capacityPoll, tableMode, useLinkedParam, useLinkedPool, usePhoneTables } from './capacityPoll'
+import { LinkNotice, useRouteParam } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 import { Screen } from './Shell'
 import { LeaseRef, TaskRef } from './TaskRef'
 import './styles/capacity.css'
@@ -565,6 +567,9 @@ function Drift({ board, coverage, rows }: { board: HoldersBoard; coverage: Lease
   )
 }
 
+/** A linked tenant no loaded row has: one notice, the same object every render so its dismiss holds. */
+const TENANT_NOT_FOUND: LinkNoticeData = { kind: 'not-found', thing: 'Tenant' }
+
 function HolderTable({
   rows,
   coverage,
@@ -584,19 +589,21 @@ function HolderTable({
   // IN THE ADDRESS (QA G5-23): `?tenant=`, so a filtered list can be linked
   // to and survives a reload, beside the `?pool=` a Pools row links with.
   // A linked tenant with no row here filters nothing: `All` is drawn chosen,
-  // never an empty table under a tenant chip that is not on screen.
-  const linkedTenant = useLinkedParam('tenant')
+  // never an empty table under a tenant chip that is not on screen, and the
+  // page says so ('Tenant in this link not found.') rather than drop it
+  // silently. Only over loaded rows: this table is drawn once the read is in.
+  // Read and written through the route helper (issue 520): the chip writes
+  // the route App holds, never the address bar.
+  const [linkedTenant, writeTenant] = useRouteParam<string | null>('tenant', { fallback: null })
   // AND BY POOL, WHEN A LINK NAMED ONE (archived issue 125): a Pools row's name links here
   // as `?pool=<name>`, and the table draws the leases whose `pools` list names
-  // it. `All pools` drops it; the address is moved too, so a reload does not
-  // bring it back, and `cleared` holds the choice until the router has.
-  const linked = useLinkedPool()
-  const [cleared, setCleared] = useState<string | null>(null)
-  const pool = linked !== null && linked !== cleared ? linked : null
+  // it. `All pools` drops it from the route, so a reload does not bring it back.
+  const [pool, writePool] = useRouteParam<string | null>('pool', { fallback: null })
   const now = useNow(AGE_TICK_MS)
   const inPool = pool === null ? rows : rows.filter((l) => Array.isArray(l.pools) && l.pools.includes(pool))
   const tenants = [...new Set(inPool.map((l) => l.tenant_id))].sort()
   const tenant = linkedTenant !== null && tenants.includes(linkedTenant) ? linkedTenant : null
+  const tenantMissing = linkedTenant !== null && tenant === null
   const shown = tenant === null ? inPool : inPool.filter((l) => l.tenant_id === tenant)
   const sorted = [...shown].sort((a, b) => b.units - a.units)
   // A POOL THAT DOES NOT EXIST IS NOT A ZERO (live QA CAP-5). `?pool=nope:x`
@@ -605,19 +612,15 @@ function HolderTable({
   // read listed; when that read failed, nothing is claimed either way.
   const unknownPool = pool !== null && inPool.length === 0 && pools !== null && !pools.some((p) => p.name === pool)
   const filtered = pool !== null || tenant !== null
-  const clearPool = (name: string) => {
-    setCleared(name)
-    if (typeof window !== 'undefined') window.location.hash = paneHref('capacity/holders', { tenant })
-  }
-  const setTenant = (next: string | null) => {
-    if (typeof window !== 'undefined') window.location.hash = paneHref('capacity/holders', { pool, tenant: next })
-  }
+  const clearPool = () => writePool(null)
+  const setTenant = (next: string | null) => writeTenant(next)
   const phone = usePhoneTables()
   return (
     /* §B6.1: the screen's one full-width table is the one box on it. It was
        a card wrapping a card-body wrapping a `.ctl-table`, which drew two
        rounded edges 16px apart around five columns. */
     <section className="section hold-all">
+      {tenantMissing && <LinkNotice notice={TENANT_NOT_FOUND} />}
       <div className="ctl-toolbar">
         {/* "EVERY HOLDER" IS A CLAIM, and over a cut window it is false. The
             heading stays -- it names what the table is FOR -- and the note
@@ -635,7 +638,7 @@ function HolderTable({
             <button
               type="button"
               className="hold-pool-clear"
-              onClick={() => clearPool(pool)}
+              onClick={clearPool}
             >
               All pools
             </button>
@@ -704,7 +707,7 @@ function HolderTable({
                     No pool is named <span className="mono">{pool}</span> in the capacity read ·{' '}
                     <Mark kind="absent" say={`The capacity read lists no pool named ${pool}, so nothing here was measured for it.`} />
                     {' · '}
-                    <button type="button" className="hold-pool-clear" onClick={() => clearPool(pool)}>
+                    <button type="button" className="hold-pool-clear" onClick={clearPool}>
                       All pools
                     </button>
                   </td>
@@ -720,7 +723,7 @@ function HolderTable({
                       <Mark kind="zero" say={`Every live lease was read, and none of them holds ${pool}.`} />
                     )}
                     {' · '}
-                    <button type="button" className="hold-pool-clear" onClick={() => clearPool(pool)}>
+                    <button type="button" className="hold-pool-clear" onClick={clearPool}>
                       All pools
                     </button>
                   </td>

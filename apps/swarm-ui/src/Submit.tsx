@@ -30,6 +30,8 @@ import { ContractRefusalPanel, contractRefusal, type ContractRefusal } from './C
 import { apiHeaders, chosenTenant, classifyFailure, dropRefusedTenant, isPaused, writeRefused, type ApiError, type Result } from './fetch'
 import { HelpCard } from './HelpCard'
 import { clearTaskPrefill, peekTaskPrefill } from './submitPrefill'
+import { LinkNotice, useRouteParam } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 import { ModelClassSelect, RoomFact, RunnerPicker, UnreadRoom, sentModelClass, useProviderKeys } from './RunnerPicker'
 import { useInView } from './useInView'
 import { AUTO, BROWSER_TOOL_KEY, BrowserToolPicker, declaredBrowserTools, jevAllowed, profileEgress, useJevJudgment, useTypesafeKey, withBrowserTool } from './BrowserToolPicker'
@@ -1012,11 +1014,15 @@ export function AddSetting({ idPrefix, offers, onAdd, onOwn }: {
       </button>
       {open && (
         <div id={listId} className="sbf-addset-list" role="group" aria-label="settings to add">
+          {/* EACH KEY'S NOTE BEHIND ITS (i) (issue 439): the list is of keys; a
+              note of a dozen words under each made it a page of prose. */}
           {offers.map((s) => (
-            <button type="button" key={s.name} className="sbf-addset-item" onClick={() => { onAdd(s); setOpen(false) }}>
-              <span className="mono">{s.name}</span>
-              <em>{s.note}</em>
-            </button>
+            <span key={s.name} className="sbf-addset-row">
+              <button type="button" className="sbf-addset-item" onClick={() => { onAdd(s); setOpen(false) }}>
+                <span className="mono">{s.name}</span>
+              </button>
+              <InfoTip about={s.name} tip={s.note} end />
+            </span>
           ))}
           <button type="button" className="sbf-addset-item is-own" onClick={() => { onOwn(); setOpen(false) }}>
             <span>a setting of your own</span>
@@ -1115,6 +1121,9 @@ export function repositorySlug(url: string): string {
   return m?.[1] ?? sent
 }
 
+/** A link's `?profile=` the catalogue does not serve: one notice, and no runner chosen. */
+const PROFILE_NOT_FOUND: LinkNoticeData = { kind: 'not-found', thing: 'Runner profile' }
+
 function Form({ capacity }: { capacity: Capacity }) {
   // A tenant switch made with this form open keeps it, and its button then
   // names the tenant it will submit as (intake-tenants.html 2A).
@@ -1130,9 +1139,19 @@ function Form({ capacity }: { capacity: Capacity }) {
   // tokens page's "Run a test task"; submitPrefill.ts). It is a pick the
   // person made there, of a runner this catalogue serves; the button still
   // waits for their press here.
+  //
+  // THE RUNNER AND THE REPOSITORY ARE THE ROUTE'S (issue 523):
+  // `/submit/task?profile=<name>&repo=<url>` keeps them across a reload and in
+  // a copied link. A profile is only ever a name (invariant 10), and one the
+  // catalogue does not serve chooses nothing and says so once. The prompt
+  // never rides in the address: it is taken from the module (submitPrefill.ts).
+  const [routeProfile, setRouteProfile] = useRouteParam<string>('profile', { fallback: '' })
+  const [routeRepo, setRouteRepo] = useRouteParam<string>('repo', { fallback: '' })
   const [handed] = useState(() => peekTaskPrefill())
   useEffect(() => clearTaskPrefill(), [])
-  const handedProfile = handed !== null && capacity.runner_profiles[handed.profile] !== undefined ? handed.profile : ''
+  const asked = routeProfile !== '' ? routeProfile : handed?.profile ?? ''
+  const profileUnknown = routeProfile !== '' && capacity.runner_profiles[routeProfile] === undefined
+  const handedProfile = asked !== '' && capacity.runner_profiles[asked] !== undefined ? asked : ''
   const [chosen, setChosen] = useState(handedProfile)
   const [fields, setFields] = useState<InputField[]>(() =>
     handed === null || handed.prompt === ''
@@ -1144,7 +1163,7 @@ function Form({ capacity }: { capacity: Capacity }) {
   const [dispatch, setDispatch] = useState<DispatchDraft>({
     strategy: DEFAULT_STRATEGY,
     carrier: DEFAULT_CARRIER,
-    repositoryUrl: handed?.repositoryUrl ?? '',
+    repositoryUrl: routeRepo !== '' ? routeRepo : handed?.repositoryUrl ?? '',
   })
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' })
   // A SUBMIT WAS ATTEMPTED (visual QA run 6, QA-103), by Enter or the button,
@@ -1270,6 +1289,9 @@ function Form({ capacity }: { capacity: Capacity }) {
     const card = runnerCard(formRef.current, name)
     pickedAt.current = card === null ? null : { name, top: card.getBoundingClientRect().top }
     setChosen(name)
+    // A link's profile the reader changed: the address follows the pick
+    // (replace), so a reload does not bring the handed one back.
+    if (routeProfile !== '') setRouteProfile(name)
     setBrowserTool(AUTO)
     setQaOn(false)
     setModelClass(null)
@@ -1375,6 +1397,9 @@ function Form({ capacity }: { capacity: Capacity }) {
   // away from its own card until then.
   const another = () => {
     setChosen('')
+    // A blank form: the link's runner and repository leave the address too.
+    setRouteProfile(null)
+    setRouteRepo(null)
     setBrowserTool(AUTO)
     setQaOn(false)
     setModelClass(null)
@@ -1577,6 +1602,7 @@ function Form({ capacity }: { capacity: Capacity }) {
               image, command, resource spec or backend -- and a `<select>` hid
               the very thing that makes that safe. `RunnerPicker` is the one
               control both Submit forms draw. */}
+          {profileUnknown && <LinkNotice notice={PROFILE_NOT_FOUND} />}
           <RunnerPicker group="runner-profile" label="runner" profiles={catalogue} chosen={chosen}
             keys={keys} onPick={pick} invalid={runnerMissing}
             describedBy={runnerMissing && bad.runner_profile ? refusedSayId('runner_profile') : undefined} />
@@ -2014,7 +2040,10 @@ function Refused({ outcome, onField }: {
           ))}
         </ul>
       )}
-      <p>{outcome.sent ? 'Nothing was created. Change what it names and submit again.' : 'Nothing was sent, so nothing was created.'}</p>
+      {/* NOTHING-WAS-CREATED STAYS ONE LINE; WHAT TO DO IS ITS (i) (issue 439). */}
+      <p>{outcome.sent
+        ? <>Nothing was created <InfoTip about="the refusal" tip="Nothing was created. Change what it names and submit again." /></>
+        : 'Nothing was sent, so nothing was created.'}</p>
     </div>
   )
 }
@@ -2031,10 +2060,11 @@ function Created({ task, woke }: { task: Task; woke: boolean }) {
           names the state the task is actually in. The glyph's own screen keeps
           one, on step 1. The topic is still one click away on the Agents screen,
           where an empty `live` tab is the case the sentence cannot cover. */}
+      {/* WHO PAYS STAYS ONE LINE; ITS SENTENCE IS THE (i) (issue 439). */}
       <p>
-        That is not a running agent — it costs nothing until admission takes
-        it.
-        {task.park_reason ? <> It is parked: <code>{String(task.park_reason)}</code>.</> : null}</p>
+        Not running · costs nothing yet{' '}
+        <InfoTip about="what was created" tip="That is not a running agent — it costs nothing until admission takes it." />
+        {task.park_reason ? <> · parked: <code>{String(task.park_reason)}</code></> : null}</p>
       {/* The id verbatim: not truncated, not transformed. This is what gets pasted. */}
       <p className="mono sbf-id">{task.id}</p>
       {/* READ BACK OFF THE 201, not off the form. The form says what was asked
@@ -2048,8 +2078,9 @@ function Created({ task, woke }: { task: Task; woke: boolean }) {
       {/* A SENTENCE, SET AS ONE (live QA SUB-7): it was a `checked-at` line,
           which is the micro MONOSPACE of a read's age, not prose. */}
       <p className="sbf-woke">
-        {woke ? 'The scheduler was woken by this submission.'
-          : 'The scheduler was not woken; it will pick this up on its next pass.'}{' '}
+        {woke ? 'Scheduler woken' : 'Scheduler not woken'}{' '}
+        <InfoTip about="the scheduler" tip={woke ? 'The scheduler was woken by this submission.'
+          : 'The scheduler was not woken; it will pick this up on its next pass.'} />{' '}
         {/* The EXPLICIT drawer form. `#work/<id>` also resolves -- it is
             the shape the old nav wrote -- but only after every tab name
             has had its chance to match, so a task whose id ever spelled

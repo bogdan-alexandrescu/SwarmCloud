@@ -238,6 +238,32 @@ _case(fd.PERSON_READY_REMOVAL,
        task("agent-said-ready", last_error="ready_removed_by_person")])
 
 
+_case(fd.PERSON_CLOSE,
+      # issue 473: a person closed the merge step's own pull request unmerged,
+      # outside the workflow. The worker (`merge._closed_outside`) ends the step
+      # CANCELLED merge_refused with this refusal code; the step's end is right.
+      [task("closed-by-hand", state="CANCELLED", runner_profile="merge", end_cause="merge_refused",
+            result_summary={"merge": {"refusal": {
+                "code": "pull_request_closed",
+                "message": "pull request #7 was closed without merging, outside the workflow; "
+                           "there is nothing left to merge"}}})],
+      # A step started against a pull request already closed (or not its own)
+      # is `run.refuse` -- FAILED with the same code -- and a defect to read; so
+      # is a post-verdict refusal with that code, a CANCELLED merge step whose
+      # code is another and only whose message names it, and a step that only
+      # names the string in `last_error`.
+      [task("closed-before", runner_profile="merge", end_cause="merge_refused",
+            result_summary={"merge": {"refusal": {"code": "pull_request_closed",
+                                                  "message": "pull request #7 is closed"}}}),
+       task("verdict-closed", runner_profile="post-verdict", end_cause="verdict_refused",
+            result_summary={"verdict": {"refusal": {"code": "pull_request_closed"}}}),
+       task("cancelled-head-moved", state="CANCELLED", runner_profile="merge",
+            end_cause="merge_refused",
+            result_summary={"merge": {"refusal": {"code": "head_moved",
+                                                  "message": "pull_request_closed"}}}),
+       task("agent-said-closed", last_error="pull_request_closed")])
+
+
 @pytest.mark.parametrize("rule", fd.SKIP_RULES)
 def test_each_skip_rule_skips_exactly_its_case_and_names_itself(rule: str):
     skipped, control, extra = CASES[rule]
@@ -257,11 +283,11 @@ def test_each_skip_rule_skips_exactly_its_case_and_names_itself(rule: str):
     assert not ids & reviewed_ids(digest)
 
 
-def test_the_rules_are_the_designs_eight_and_no_others():
+def test_the_rules_are_the_designs_nine_and_no_others():
     # MUTATION: a rule added (or one the agent could add) changes this tuple.
     assert fd.SKIP_RULES == ("self", "acceptance_deliberate", "verify_fence", "person_cancel",
                              "question_unanswered", "fix_round_live", "person_push",
-                             "person_ready_removal")
+                             "person_ready_removal", "person_close")
 
 
 def test_a_workflow_failed_only_by_a_person_push_is_skipped_with_its_step():
@@ -292,12 +318,88 @@ def test_a_workflow_failed_only_by_a_persons_ready_removal_is_skipped_with_its_s
     assert set(digest.skipped[fd.PERSON_READY_REMOVAL]) == {"merge-step", "wf_ready"}
 
 
+def test_an_issue_run_a_persons_push_superseded_is_skipped_as_person_push():
+    """archived issue 474: an issue run whose green head a person pushed ends
+    `superseded_by_person_push`; failure-review never reviews it, whatever its
+    state, while a FAILED run with no outcome and the same sentence is."""
+    sentence = ("auto_merge did not merge pull request #7: its head abc was not pushed by "
+                "any of this run's tasks. It is green at abc; merge it yourself")
+    done = {"id": "run_done", "tenant_id": OTHER, "state": "DONE",
+            "outcome": "superseded_by_person_push", "updated_at": at(1)}
+    failed = {"id": "run_failed", "tenant_id": OTHER, "state": "FAILED",
+              "outcome": "superseded_by_person_push", "error": sentence, "updated_at": at(1)}
+    control = {"id": "run_control", "tenant_id": OTHER, "state": "FAILED",
+               "error": sentence, "updated_at": at(1)}
+    old = {"id": "run_old", "tenant_id": OTHER, "state": "DONE",
+           "outcome": "superseded_by_person_push", "updated_at": at(200)}
+
+    digest = build(docs_of(runs=[done, failed, control, old]))
+
+    # MUTATION: drop the superseded-run branch of `build`'s parent pass and
+    # run_failed is reviewed and nothing is counted.
+    assert set(digest.skipped[fd.PERSON_PUSH]) == {"run_done", "run_failed"}
+    assert reviewed_ids(digest) == {"run_control"}
+
+
+def test_a_superseded_runs_own_failed_step_is_reviewed_without_the_runs_flag():
+    step = task("step", workflow_id="wf_1", metadata={"issue_run": "run_1"})
+    run = {"id": "run_1", "tenant_id": OTHER, "state": "FAILED", "updated_at": at(1),
+           "workflow_id": "wf_1", "outcome": "superseded_by_person_push"}
+
+    digest = build(docs_of(step, runs=[run]))
+
+    assert reviewed_ids(digest) == {"step"}
+    assert "issue_run_failed" not in _entries(digest)["step"]
+    assert digest.skipped[fd.PERSON_PUSH] == ["run_1"]
+
+
+def test_the_superseded_outcome_and_the_restated_worker_facts_are_the_workers():
+    """archived issue 474: one string, three modules; and what the issue run
+    restates of the worker's person-push rule is the worker's."""
+    from agent_worker import merge
+    from swarm_api import issueci, issueruns
+
+    # MUTATION: rename any side's string and this fails.
+    assert (fd.SUPERSEDED_BY_PERSON_PUSH == issueruns.OUTCOME_SUPERSEDED_BY_PERSON_PUSH
+            == merge.SUPERSEDED_BY_PERSON_PUSH == "superseded_by_person_push")
+    assert issueci.PLATFORM_COMMITTER_EMAILS == merge.PLATFORM_COMMITTER_EMAILS
+    assert issueci.WORKER_COMMIT_LINE == merge.WORKER_COMMIT_LINE
+    assert issueci.GITHUB_COMMITTER_EMAIL == merge.GITHUB_COMMITTER_EMAIL
+
+
 def test_the_ready_removal_code_is_the_one_the_worker_writes():
     """archived issue 3602: the digest's constant is held equal to the worker's refusal code."""
     from agent_worker import merge
 
     # MUTATION: rename either side's string and this fails.
     assert fd.READY_REMOVED_BY_PERSON == merge.READY_REMOVED_BY_PERSON == "ready_removed_by_person"
+
+
+def test_a_workflow_failed_only_by_a_persons_close_is_skipped_with_its_step():
+    """issue 473: the workflow FAILED only because a person closed its merge
+    step's pull request unmerged is not reviewed either."""
+    step = task("merge-step", state="CANCELLED", runner_profile="merge", end_cause="merge_refused",
+                workflow_id="wf_close",
+                result_summary={"merge": {"refusal": {"code": "pull_request_closed"}}})
+    workflow = {"workflow_id": "wf_close", "tenant_id": OTHER, "state": "FAILED",
+                "updated_at": at(1), "steps": [{"step_id": "merge", "task_id": "merge-step"}]}
+    digest = build(docs_of(step, workflows=[workflow]))
+    # MUTATION: drop the PERSON_CLOSE branch of `skip_rule` and both are reviewed.
+    assert reviewed_ids(digest) == set()
+    assert set(digest.skipped[fd.PERSON_CLOSE]) == {"merge-step", "wf_close"}
+
+
+def test_the_pull_request_closed_code_is_the_one_the_worker_writes():
+    """issue 473: the digest's constant is held equal to the worker's refusal
+    code, and to what `merge._closed_outside` really writes on a CANCELLED end."""
+    from agent_worker import merge
+    from swarm_common.states import TaskState
+
+    # MUTATION: rename either side's string and this fails.
+    assert fd.PULL_REQUEST_CLOSED == merge.PULL_REQUEST_CLOSED == "pull_request_closed"
+    outcome = merge._closed_outside({}, 7)
+    assert outcome.state is TaskState.CANCELLED
+    assert outcome.summary["refusal"]["code"] == fd.PULL_REQUEST_CLOSED
 
 
 # --------------------------------------------------------------------------
@@ -660,6 +762,7 @@ def test_the_content_reader_reads_a_streams_last_bytes_in_the_tasks_own_tenant()
     content = fd.ApiContent(inspection=inspection, log_view=None)
     tail = content.log_tail(task("ours", tenant=PLATFORM), "agent_stderr")
     # MUTATION: read from offset 0 only and the end of the log, which explains it, is lost.
+    assert tail is not None
     assert tail.endswith("THE END") and len(tail.encode()) <= fd.LOG_TAIL_BYTES
     assert {c["tenant_id"] for c in inspection.calls} == {PLATFORM}
     assert all(c["stream"] == ["agent_stderr"] for c in inspection.calls)
@@ -679,6 +782,7 @@ def test_platform_log_lines_read_only_swarm_services_for_the_agents_own_attempts
     content = fd.ApiContent(inspection=FakeInspection(""), log_view=VIEW, logs=logs)
     attempts = [{"attempt_id": "att_1"}, {"attempt_id": 'att_2" OR true'}]
     lines = content.platform_logs(task("ours", tenant=PLATFORM, completed_at=at(1)), attempts)
+    assert lines is not None
     assert "lease silent" in lines
     view, filter_text, _ = logs.calls[0]
     assert view == VIEW

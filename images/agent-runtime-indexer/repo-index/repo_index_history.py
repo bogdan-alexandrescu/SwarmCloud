@@ -80,14 +80,43 @@ and runs `git`; it writes nothing and reaches no network.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import posixpath
 import re
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Iterable
+
+
+def _shared_module(name: str) -> ModuleType:
+    """A module installed beside this file, loaded by path.
+
+    The image runs the writer as `python3.11 -I`, which puts no script directory
+    on `sys.path`, and the writer loads this file by path too; so a sibling is
+    found the same way, and a missing one fails the writer's self-test.
+    """
+    loaded = sys.modules.get(name)
+    if loaded is not None:
+        return loaded
+    path = Path(__file__).resolve().with_name(name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None or not path.is_file():
+        raise ImportError(f"{path.name} is not installed beside {Path(__file__).name}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+#: The path resolver, shared with the document layer (docs/design/document-layer.md,
+#: "Resolution is shared, not re-implemented").
+_markdown = _shared_module("repo_index_markdown")
+PathIndex = _markdown.PathIndex
 
 #: The layers, in the order the writer stores them.
 LAYERS = ("history", "co_change", "test_fixes", "rules", "cannot_push", "test_runners")
@@ -151,7 +180,6 @@ _CONTINUATION = re.compile(r"^##\s+Continuation\b", re.MULTILINE)
 _HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 _BACKTICK = re.compile(r"`([^`\n]{1,300})`")
 _BARE = re.compile(r"(?<![\w./`-])((?:[\w.-]+/)+[\w.-]*|[\w-]+(?:\.[\w-]+)+)")
-_DOTTED = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$")
 #: A house-rule line that freezes the path it names: "`x/` is FROZEN", "never
 #: edit `y`". Not the bare word: "a frozen-contract change is also an entry in
 #: `docs/contract-change-requests.md`" names a doc every lane must edit.
@@ -172,8 +200,8 @@ VITEST_DEFAULT = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
 
 # --- the tracked tree ----------------------------------------------------------
 
-class Tree:
-    """The graph's `files`, with what a mention resolves against."""
+class Tree(PathIndex):
+    """The graph's `files`, with what a mention resolves against (`PathIndex`)."""
 
     def __init__(self, root: Path, files: Iterable[dict]) -> None:
         self.root = root
@@ -186,26 +214,7 @@ class Tree:
             paths.append(path)
             if row.get("test"):
                 self.tests.add(path)
-        self.files = sorted(set(paths))
-        self.file_set = set(self.files)
-        dirs: set[str] = set()
-        for path in self.files:
-            parent = posixpath.dirname(path)
-            while parent:
-                dirs.add(parent)
-                parent = posixpath.dirname(parent)
-        self.dirs = dirs
-        self.by_basename: dict[str, list[str]] = {}
-        for path in self.files:
-            self.by_basename.setdefault(posixpath.basename(path), []).append(path)
-        # Every dotted name a `.py` file is importable as, from its last two
-        # parts up: `swarm_api.refusals` -> apps/swarm-api/swarm_api/refusals.py.
-        self.modules: dict[str, list[str]] = {}
-        for path in self.files:
-            if path.endswith(".py"):
-                parts = path[:-3].split("/")
-                for start in range(len(parts) - 2, -1, -1):
-                    self.modules.setdefault(".".join(parts[start:]), []).append(path)
+        super().__init__(paths)
 
     def test_side(self, path: str) -> bool:
         return path in self.tests or any(
@@ -220,35 +229,17 @@ class Tree:
         except OSError:
             return None
 
-    def resolve(self, token: str, near: str) -> tuple[str, str, str] | None:
-        """(path, target, how) for a mention, or None when it names nothing tracked."""
-        token = token.strip().strip("'\"()[]{}<>,;").rstrip(".:")
-        token = re.sub(r":\d+(?:-\d+)?$", "", token)  # path:line
-        token = re.sub(r"^\./", "", token)
-        if not token or len(token) > 300 or token.startswith(("http:", "https:", "/")):
-            return None
-        bare = token.rstrip("/")
-        if bare in self.file_set and not token.endswith("/"):
-            return bare, "file", "file"
-        if bare in self.dirs:
-            return bare, "dir", "dir"
-        # Relative to the mentioning file's own directory.
-        here = posixpath.normpath(posixpath.join(posixpath.dirname(near), bare))
-        if here in self.file_set and "/" in bare:
-            return here, "file", "file"
-        if _DOTTED.match(token) and token not in self.by_basename:
-            # The module itself, or a symbol in it (`swarm_api.refusals.SWITCHES`).
-            parts = token.split(".")
-            for name in (token, ".".join(parts[:-1]) if len(parts) > 2 else ""):
-                hits = self.modules.get(name) or []
-                if len(hits) == 1:
-                    return hits[0], "file", "module"
-            return None
-        if "/" not in bare and bare not in GENERIC_BASENAMES:
-            hits = self.by_basename.get(bare) or []
-            if len(hits) == 1 and "." in bare:
-                return hits[0], "file", "basename"
-        return None
+    def resolve(self, token: str, near: str, *, modules: bool = True,
+                generic: frozenset[str] = GENERIC_BASENAMES) -> tuple[str, str, str] | None:
+        """(path, target, how) for a mention, or None when it names nothing tracked.
+
+        The shared resolver, with this layer's generic basenames; a path
+        relative to the mentioning file is a `file` mention here, as it was.
+        """
+        found = super().resolve(token, near, modules=modules, generic=generic)
+        if found is not None and found[2] == "relative":
+            return found[0], found[1], "file"
+        return found
 
 
 # --- git ----------------------------------------------------------------------

@@ -27,6 +27,7 @@ import { HelpCard } from '../HelpCard'
 import { HelpScreen } from '../HelpSection'
 import { HELP } from '../help'
 import { RECENT_WORKFLOWS_KEY } from '../Spine'
+import { withWorkspace } from '../workspaceAddress'
 import type { CascadeEnv } from './cssgate'
 import { painted, resolveColour, THEMES } from './marks'
 import { contrast } from './spaceprobe'
@@ -69,9 +70,10 @@ describe('D25: Submit reads as the place you are on', () => {
       // chooser and its three forms, the one open lit -- never Work's pages.
       const panel = c.querySelector<HTMLElement>('.sk-panel')!
       expect(panel.querySelector('.sk-pt')?.textContent).toBe('Submit')
-      const lit = [...panel.querySelectorAll<HTMLAnchorElement>('[aria-current="page"]')].map((a) => a.getAttribute('href'))
+      // A link names the workspace in hand (issue 521): the page's own path, without it.
+      const lit = [...panel.querySelectorAll<HTMLAnchorElement>('[aria-current="page"]')].map((a) => withWorkspace(a.getAttribute('href') ?? '', null))
       expect(lit, 'Submit lit some other page than the one open').toEqual([path])
-      expect(panel.querySelector('a[href="/agents/live"], a[href="/workflows"]'), 'Work’s pages are drawn on Submit').toBeNull()
+      expect(panel.querySelector('a[href="/agents/live"], a[href^="/agents/live?"], a[href="/workflows"], a[href^="/workflows?"]'), 'Work’s pages are drawn on Submit').toBeNull()
     })
   }
 

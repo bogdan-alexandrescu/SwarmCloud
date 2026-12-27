@@ -35,6 +35,7 @@ import type { Result } from '../fetch'
 import type { Task, TaskState, Workflow, WorkflowStep } from '../types'
 import type { CascadeEnv } from './cssgate'
 import { build, painted } from './marks'
+import { helpIn } from './proseruns'
 import { attempt } from './runfixture'
 import { ownFromBoard } from './workflowsById'
 
@@ -245,7 +246,7 @@ function observeBanner(bannerInView: boolean): void {
 }
 
 async function page(): Promise<void> {
-  render(<WorkflowsScreen view="wf=wf_fan" onView={() => {}} />)
+  render(<WorkflowsScreen view="wf=wf_fan" />)
   await waitFor(() => expect(document.querySelector('.wfp:not(.is-loading) .wfp-head')).toBeTruthy())
 }
 
@@ -473,7 +474,7 @@ describe('b. F2: the inspector says each thing once, in words', () => {
 
 describe('c. F3: the list row', () => {
   it('reads "claude-code · 6 steps" and "4/6 · 1 failed · 1 cancelled"', async () => {
-    render(<WorkflowsScreen view="" onView={() => {}} />)
+    render(<WorkflowsScreen view="" />)
     const row = await waitFor(() => {
       const r = document.querySelector<HTMLElement>('.wfg-table tr[data-workflow="wf_fan"]')
       expect(r).toBeTruthy()
@@ -632,7 +633,8 @@ describe('g. the policy chip reads as configuration', () => {
     const details = within(ov).getByText('Policy').closest('details')!
     // MUTATION: drop the "configuration, not an outcome" sentence -- the
     // policy reads as what happened again, exactly the bug this guards.
-    expect(flat(details)).toMatch(/A failed step stops the workflow: no step after it starts\. This is what the workflow was submitted with: configuration, not an outcome\./)
+    // Behind the fold's (i), word for word (issue 439).
+    expect(helpIn(details)).toMatch(/A failed step stops the workflow: no step after it starts\. This is what the workflow was submitted with: configuration, not an outcome\./)
   })
 
   it('says a workflow submitted to continue keeps going when a step fails', async () => {

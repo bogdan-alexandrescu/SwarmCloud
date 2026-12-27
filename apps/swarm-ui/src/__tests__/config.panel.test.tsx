@@ -16,6 +16,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { withWorkspace } from '../workspaceAddress'
 
 type Json = Record<string, unknown>
 
@@ -235,7 +236,7 @@ describe('the Admin panel in groups (S1b, S1c)', () => {
     [...document.querySelectorAll<HTMLElement>('.sk-panel [role="group"]')].map((g) => ({
       name: g.getAttribute('aria-label'),
       rows: [...g.querySelectorAll('.sk-pk .sk-pl')].map((e) => (e.textContent ?? '').replace(' ↗', '')),
-      hrefs: [...g.querySelectorAll('a.sk-pk')].map((a) => a.getAttribute('href')),
+      hrefs: [...g.querySelectorAll('a.sk-pk')].map((a) => withWorkspace(a.getAttribute('href') ?? '', null)),
     }))
 
   it('draws a platform admin their workspaces, then the platform\'s pages, then In Automate links only', async () => {
@@ -284,7 +285,7 @@ describe('Workspaces you admin, each with its own setup progress (S10a)', () => 
     expect(eng!.querySelector('.cfg-progress-h b')?.textContent).toBe('Setup 3 of 4 steps')
     expect(eng!.querySelector('.cfg-progress-next')?.textContent).toBe('Next: Set secrets (3 to set: linear and 2 more)')
     expect(ops!.querySelector('.cfg-progress-h b')?.textContent).toBe('Setup 2 of 4 steps')
-    expect(ops!.querySelector('.cfg-progress-next a')?.getAttribute('href')).toBe('/config/repositories')
+    expect(ops!.querySelector('.cfg-progress-next a')?.getAttribute('href')).toBe('/config/repositories?workspace=ops')
     // MUTATION: drop the comparison -> nothing says which is behind and this fails.
     const lead = screen.getByRole('region', { name: 'Your workspaces' })
     expect(lead.querySelector('b')?.textContent).toBe('ops is furthest behind')

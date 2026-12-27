@@ -98,7 +98,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Protocol, Sequence
+from typing import Any, Callable, Iterable, Mapping, Protocol, Sequence
 
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 
@@ -579,6 +579,27 @@ class ProcessInfo:
     pgid: int
     rss_bytes: int
     name: str
+    #: The REAL uid, from the `Uid:` line of `/proc/<pid>/status`; None when it
+    #: could not be read. An unknown uid is never a candidate for the guard.
+    uid: int | None = None
+
+
+def _proc_uid(entry: Path) -> int | None:
+    """The real uid of /proc/<pid> from its `status` (`Uid:\treal\teffective...`).
+
+    `status` is world-readable, and the one file of another process the
+    worker reads that keeps reporting its owner when that process is
+    non-dumpable (hardening.py). None when it cannot be read or parsed.
+    """
+    try:
+        with open(entry / "status", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("Uid:"):
+                    parts = line.split()
+                    return int(parts[1]) if len(parts) >= 2 else None
+    except (OSError, ValueError):
+        return None
+    return None
 
 
 def _proc_ids(entry: Path) -> tuple[int, int, int, str]:
@@ -607,30 +628,72 @@ def proc_process_table() -> list[ProcessInfo]:
             pid, ppid, pgid, name = _proc_ids(entry)
         except (OSError, ValueError, IndexError):
             continue  # exited between the listing and the read
-        out.append(ProcessInfo(pid=pid, ppid=ppid, pgid=pgid, rss_bytes=_proc_rss(pid), name=name))
+        out.append(
+            ProcessInfo(
+                pid=pid, ppid=ppid, pgid=pgid, rss_bytes=_proc_rss(pid), name=name, uid=_proc_uid(entry)
+            )
+        )
+    return out
+
+
+def _descendants(roots: Iterable[int], children: Mapping[int, list[int]], *, stop: set[int]) -> set[int]:
+    """`roots` and everything under them by parent pid, never entering `stop`."""
+    out: set[int] = set()
+    stack = [pid for pid in roots if pid not in stop]
+    while stack:
+        pid = stack.pop()
+        if pid in out or pid in stop:
+            continue
+        out.add(pid)
+        stack.extend(children.get(pid, ()))
     return out
 
 
 def memory_guard_victim(
-    table: Sequence[ProcessInfo], runner_pid: int, *, worker_pid: int
+    table: Sequence[ProcessInfo],
+    runner_pid: int,
+    *,
+    worker_pid: int,
+    worker_uid: int | None = None,
 ) -> ProcessInfo | None:
-    """The agent process to sacrifice: the largest-RSS one of the runner's.
+    """The agent process to sacrifice: the largest-RSS one of the agent's.
 
-    The runner's are its descendants by parent pid and the members of its
-    process group (procman starts it with `start_new_session`, so the group is
-    the runner's own; a dev server that double-forks to init stays in it).
+    The agent's are, first, the runner's descendants by parent pid and the
+    members of its process group (procman starts it with `start_new_session`,
+    so the group is the runner's own; a dev server that double-forks to init
+    stays in it).
+
+    And, second (issue 492), every process of the worker's uid re-parented to
+    pid 1, with everything under it. The agent CLI runs a Bash tool command in
+    its own session and group; once that CLI is stopped (a context-ceiling or
+    account-swap restart) the command lands under pid 1, in neither the tree
+    nor the group, and a 7.8 GiB orphan left the guard only the fresh
+    session's tsc and lint to kill while the kernel took the container. The
+    agent and the worker share a uid, so the uid alone says nothing more than
+    "not another user's"; what keeps the worker's own processes out is:
+
+    * an unknown uid (`ProcessInfo.uid` None) is never a candidate;
+    * pid 1 itself never is, nor anything when the worker IS pid 1 (no init):
+      then the children of pid 1 are the worker's own helpers;
+    * the worker's own ancestors under pid 1 (a launcher in a dev container)
+      and their trees never are: the walk starts only from orphans that are
+      not the worker's ancestors, and never enters the worker;
+    * the worker's children are under the worker, not pid 1, and nothing the
+      worker starts daemonises away from it while the worker lives.
+
     Never the worker (`worker_pid`) or any of its ancestors by parent pid in
-    `table`, the runner, or the runner's direct children -- the agent CLI,
-    whose death ends the attempt as surely as the OOM killer would. None when
-    nothing is left to choose.
+    `table`, even inside the runner's group, nor the runner, nor the runner's
+    direct children -- the agent CLI, whose death ends the attempt as surely as
+    the OOM killer would. None when nothing is left to choose.
 
     The worker's pid is passed in, never read from `os.getpid()` (issue 518):
     a caller that is not the worker -- pytest run by an agent inside its own
-    container -- would otherwise protect itself instead of the worker, and a
-    wider rule for the runner's tree could then make the worker's tree or the
-    caller's own ancestors (the agent CLI) candidates. In production the
-    worker's only ancestor is pid 1, which was never a candidate.
+    container -- would otherwise protect itself instead of the worker, and the
+    orphan rule above would make the worker's tree, the agent CLI included,
+    candidates. `worker_uid` defaults to this process's: the agent and the
+    worker share it.
     """
+    uid = os.getuid() if worker_uid is None else worker_uid
     by_pid = {p.pid: p for p in table}
     children: dict[int, list[int]] = {}
     for p in table:
@@ -638,21 +701,21 @@ def memory_guard_victim(
     runner = by_pid.get(runner_pid)
     group = runner.pgid if runner is not None else runner_pid
     agents: set[int] = {p.pid for p in table if p.pgid == group}
-    stack, seen = [runner_pid], set()
-    while stack:
-        pid = stack.pop()
-        if pid in seen:
-            continue
-        seen.add(pid)
-        agents.add(pid)
-        stack.extend(children.get(pid, ()))
+    agents |= _descendants([runner_pid], children, stop=set())
     ancestry: set[int] = set()
     cursor: int | None = worker_pid
     while cursor is not None and cursor not in ancestry:
         ancestry.add(cursor)
         parent = by_pid.get(cursor)
         cursor = parent.ppid if parent is not None else None
-    protected = {*ancestry, runner_pid, *children.get(runner_pid, ())}
+    protected = {1, *ancestry, runner_pid, *children.get(runner_pid, ())}
+    if worker_pid != 1:
+        orphans = [p.pid for p in table if p.ppid == 1 and p.uid is not None and p.uid == uid]
+        agents |= {
+            pid
+            for pid in _descendants(orphans, children, stop=protected)
+            if by_pid[pid].uid is not None and by_pid[pid].uid == uid
+        }
     candidates = [by_pid[pid] for pid in agents - protected if pid in by_pid and by_pid[pid].rss_bytes > 0]
     if not candidates:
         return None

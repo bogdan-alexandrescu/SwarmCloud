@@ -27,6 +27,7 @@ import type { Result } from '../fetch'
 import type { Task, TaskPage, TaskState } from '../types'
 import type { CascadeEnv } from './cssgate'
 import { painted } from './marks'
+import { withoutWorkspace } from '../workspaceAddress' // the bar names the workspace in hand too (issue 521)
 
 const api = vi.hoisted(() => ({ loadTasks: vi.fn(), loadResourceClasses: vi.fn() }))
 
@@ -262,14 +263,14 @@ describe('G2-22: the list’s filters are in the address', () => {
       expect(group.checked).toBe(true)
       expect((screen.getByRole('checkbox', { name: 'Failed first' }) as HTMLInputElement).checked).toBe(true)
       // The router's normalise pass wrote the same path back, not a bare `/agents/recent`.
-      expect(window.location.pathname + window.location.search).toBe('/agents/recent?group=wf&first=failed')
+      expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe('/agents/recent?group=wf&first=failed')
       fireEvent.click(group)
       await act(async () => {})
-      expect(window.location.pathname + window.location.search).toBe('/agents/recent?first=failed')
+      expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe('/agents/recent?first=failed')
       // Opening an agent keeps the list it came from in its path.
       fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="task_bbbbbbbb00000000000b"]')!)
       await act(async () => {})
-      expect(window.location.pathname + window.location.search).toBe(
+      expect(window.location.pathname + withoutWorkspace(window.location.search)).toBe(
         '/agents/recent/task_bbbbbbbb00000000000b?first=failed',
       )
     } finally {

@@ -21,6 +21,7 @@ import type { AccountsBoard } from '../api'
 import type { Result } from '../fetch'
 import type { AccountsPage } from '../types'
 import type { PoolAccount } from '../accountsPool'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -39,6 +40,10 @@ const { AccountsScreen } = await import('../Accounts')
 const pool = await import('../accountsPool')
 
 const WAIT = { timeout: 5000 } as const
+
+/** The route the screen is mounted at (issue 520: the harness, not the address bar). */
+let at = '/capacity/llm-providers/plans'
+
 const H = 3_600_000
 const D = 24 * H
 // Pinned so the dates below are fixed words: the fixture clock was Oct 19
@@ -107,16 +112,21 @@ function board(accounts: PoolAccount[]): Result<AccountsBoard> {
 async function mount(accounts: PoolAccount[]) {
   api.loadAccountsBoard.mockResolvedValue(board(accounts))
   api.loadTasksInState.mockResolvedValue({ status: 'empty', fetchedAt: NOW })
-  render(<AccountsScreen />)
+  render(
+    <RouteHarness path={at}>
+      <AccountsScreen  />
+    </RouteHarness>,
+  )
   return screen.findByRole('region', { name: 'Can the pool take a new agent' }, WAIT)
 }
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(NOW))
-  window.history.replaceState(null, '', '/#capacity/accounts?view=table')
+  at = '/capacity/llm-providers/plans?view=table'
 })
 afterEach(() => {
+  at = '/capacity/llm-providers/plans'
   vi.useRealTimers()
   window.localStorage.clear()
 })
@@ -154,7 +164,7 @@ describe('capacity-03: a reset already past is not when the account clears', () 
   })
 
   it('draws no "clears <a past time>" on the Timeline', async () => {
-    window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+    at = '/capacity/llm-providers/plans?view=timeline'
     await mount([passed, coming])
     const tl = await screen.findByRole('region', { name: 'Subscription accounts, timeline' }, WAIT)
     await waitFor(() => expect(tl.querySelector('.acct-tl-lane')).not.toBeNull(), WAIT)

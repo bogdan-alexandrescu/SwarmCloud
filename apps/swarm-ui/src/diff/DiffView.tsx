@@ -87,7 +87,7 @@
 // non-empty find or path filter also stops there, because the agent drawer
 // this view sits in closes on any Escape that reaches it.
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 
 import { findMatches, firstMatchFrom, hitSegments, hitsInFile, type FindMatch, type LineHit } from './find'
@@ -110,11 +110,12 @@ import {
   type ContextState,
   type Row,
 } from './rows'
-import { rememberedViewMode, rememberViewMode, type ViewMode } from './storage'
+import { rememberedViewMode, rememberViewMode, viewParamFor, type ViewMode } from './storage'
 import type { Token } from './highlight'
 import { HIGHLIGHT_MAX_LINE, highlightLanguage } from './lang'
 import { useHighlighter } from './useHighlighter'
 import { Button, ButtonLink } from '../components'
+import { RouteParamsContext, useRouteParam } from '../routeParam'
 // The console's one definition of phone width (HelpCard `phoneWidth`, 560px),
 // as a hook that follows the media query.
 import { usePhoneTables as usePhoneWidth } from '../capacityPoll'
@@ -202,6 +203,14 @@ export interface DiffViewProps {
   initialFile?: string | null
   /** Called with the path of each file the READER opens (list, picker, sheet, n / p, find). */
   onFileChange?: (path: string) => void
+  /**
+   * Called once for each `initialFile` the patch does not hold, after the
+   * patch is drawn (never while its caller is still reading it): a route that
+   * named a file says its link was wrong instead of the viewer opening the
+   * first file as if it had been asked to. Without it the first file opens
+   * silently, as before.
+   */
+  onMissingFile?: (path: string) => void
   /**
    * The pull request this patch became, linked from the bar. Drawn only when
    * given, and only for an http(s) address: a `javascript:` URL from anywhere
@@ -415,21 +424,38 @@ export function fileIndex(files: readonly DiffFile[], path: string | null | unde
   return exact !== -1 ? exact : files.findIndex((f) => f.newPath === path || f.oldPath === path)
 }
 
+/**
+ * ONE OF THE VIEWER'S OWN KEYS, `diff.<name>` (issue 522): the route's under a
+ * RouteParamsProvider, written with the registry's history kind (replace for
+ * all three), on whatever page draws the viewer; the viewer's own state
+ * without one (a screen mounted alone, a test), as it always was.
+ */
+function useDiffParam<T>(name: string, fallback: T): [T, (value: T) => void] {
+  const routed = useContext(RouteParamsContext) !== null
+  const [url, setUrl] = useRouteParam<T>(name, { prefix: 'diff', fallback })
+  const [local, setLocal] = useState<T>(fallback)
+  return routed ? [url, setUrl] : [local, setLocal]
+}
+
 function Viewer({ files, props }: { files: DiffFile[]; props: DiffViewProps }) {
-  const { getFile, stepOf, onFileChange, initialFile, fullHeight, pins } = props
+  const { getFile, stepOf, onFileChange, onMissingFile, initialFile, fullHeight, pins } = props
   const rootRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const filterRef = useRef<HTMLInputElement>(null)
   const findRef = useRef<HTMLInputElement>(null)
   const alive = useRef(true)
 
-  const [preferred, setPreferred] = useState<ViewMode>(rememberedViewMode)
+  // The mode: the address's `diff.view`, else the reader's stored choice,
+  // else unified (storage.ts).
+  const [linkedMode, setLinkedMode] = useDiffParam<ViewMode | null>('view', null)
+  const [stored, setStored] = useState<ViewMode>(rememberedViewMode)
+  const preferred: ViewMode = linkedMode ?? stored
   const [width, setWidth] = useState<number>(() => (typeof window === 'undefined' ? 1024 : window.innerWidth))
   const [viewport, setViewport] = useState(FALLBACK_VIEWPORT)
   const [scrollTop, setScrollTop] = useState(0)
   const [context, setContext] = useState<ReadonlyMap<number, ContextState>>(() => new Map())
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
-  const [filter, setFilter] = useState('')
+  const [filter, setFilter] = useDiffParam('filter', '')
   // The first file of the patch is the first row of the list (rows.ts
   // `groupByDirectory`), so opening at 0 is opening at the top of the list --
   // unless the route named a file.
@@ -440,7 +466,7 @@ function Viewer({ files, props }: { files: DiffFile[]; props: DiffViewProps }) {
   const [sheet, setSheet] = useState(false)
   // Find: the query, its matches across the whole patch, which one is current,
   // and the match still to be scrolled to once its file's rows are built.
-  const [found, setFound] = useState<{ query: string; matches: FindMatch[] }>({ query: '', matches: [] })
+  const [findQuery, setFindQuery] = useDiffParam('find', '')
   const [current, setCurrent] = useState(-1)
   const [reveal, setReveal] = useState<FindMatch | null>(null)
   // Collapsed files: every large one to begin with. And the hunk j or k is
@@ -502,6 +528,10 @@ function Viewer({ files, props }: { files: DiffFile[]; props: DiffViewProps }) {
   const everyGroup = useMemo(() => groupByDirectory(files), [files])
   const groups = useMemo(() => (filter === '' ? everyGroup : groupByDirectory(files, filter)), [everyGroup, files, filter])
   const everyFile = useMemo(() => listOrder(everyGroup), [everyGroup])
+  const found = useMemo(
+    () => ({ query: findQuery, matches: findMatches(files, everyFile, findQuery) }),
+    [files, everyFile, findQuery],
+  )
   // n and p walk the list as drawn: the filtered list beside a wide pane, the
   // whole patch in the phone picker, which has no filter.
   const order = useMemo(() => (narrow ? everyFile : listOrder(groups)), [narrow, everyFile, groups])
@@ -657,9 +687,26 @@ function Viewer({ files, props }: { files: DiffFile[]; props: DiffViewProps }) {
 
   const search = (query: string): void => {
     const matches = findMatches(files, everyFile, query)
-    setFound({ query, matches })
+    setFindQuery(query)
     goToMatch(matches, firstMatchFrom(matches, everyFile, selected))
   }
+
+  // A link that names a Find query lands on its first match from the open
+  // file, as typing it would.
+  useEffect(() => {
+    if (found.query !== '') goToMatch(found.matches, firstMatchFrom(found.matches, everyFile, selectedRef.current))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // A file the route named that this patch does not hold: said once per
+  // path, so the caller's notice is not repeated on every render.
+  const missingSaid = useRef<string | null>(null)
+  useEffect(() => {
+    if (onMissingFile === undefined || initialFile === null || initialFile === undefined || initialFile === '') return
+    if (fileIndex(files, initialFile) !== -1 || missingSaid.current === initialFile) return
+    missingSaid.current = initialFile
+    onMissingFile(initialFile)
+  }, [files, initialFile, onMissingFile])
 
   const stepMatch = (dir: 1 | -1): void => {
     const n = found.matches.length
@@ -694,8 +741,10 @@ function Viewer({ files, props }: { files: DiffFile[]; props: DiffViewProps }) {
   const hits = useMemo(() => hitsInFile(found.matches, selected), [found.matches, selected])
 
   const choose = (m: ViewMode): void => {
-    setPreferred(m)
+    const before = rememberedViewMode()
+    setStored(m)
     rememberViewMode(m)
+    setLinkedMode(viewParamFor(m, before))
   }
 
   const onKey = (e: KeyboardEvent<HTMLElement>): void => {

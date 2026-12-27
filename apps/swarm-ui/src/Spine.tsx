@@ -45,10 +45,11 @@ import { AGENT_TABS, type AgentTab } from './agentlist'
 import { USE_FIXTURES, WORKSPACE_RENAMED_EVENT, loadApprovals, loadCapacity, loadMe, loadMyTenants, loadOnboarding, loadStats, loadWorkflowsById, type NotificationFeed, type ResourceClasses, type TenantChoice } from './api'
 import { classifyEnvironment, envTreatment, servedEnvironment, SwarmMark } from './Brand'
 import { Banner, Button, ButtonLink, NamedMark, Toaster, acknowledge, routedClick } from './components'
+import { InfoTip } from './InfoTip'
 import { chooseTenant, chosenTenant, clearTenantSwitch, errorHeading, noteTenantSwitch, preferencesUnavailableSnapshot, probeSnapshot, read, route, subscribePreferencesUnavailable, subscribeProbes, subscribeTenant, subscribeTenantSwitch, tenantSwitchSnapshot, type Result } from './fetch'
 import { HELP_GROUPS, HELP, TOPIC_IDS, helpAnchor } from './help'
 import { STATE_MARK, type MarkHue, type MarkName } from './marks'
-import { addressToPath, workspacePagePathTenant } from './paths'
+import { addressToPath, linkPath, workspacePagePathTenant } from './paths'
 import { onVoiceTalk, PageHead } from './Shell'
 import { AdminRoleRefusal } from './WorkspaceRefusal'
 import { shortcut, typedIntoField } from './shortcuts'
@@ -392,7 +393,7 @@ export function litPage(section: PanelSection, tab: string, agentTab: AgentTab):
 /** The path an address is written as, for a link's `href`. */
 export function hrefOf(to: string): string {
   // Home is the console's root, `/` (App.tsx `HOME`): no address writes it.
-  if (to === HOME_ADDRESS) return '/'
+  if (to === HOME_ADDRESS) return linkPath('/')
   return addressToPath(to)
 }
 
@@ -3184,7 +3185,16 @@ function TenantPicker({
           {reach.map(row)}
         </div>
       )}
-      <span className="sk-tf">Kept for this tab&rsquo;s session; a new tab opens in your default. Every request names it, and the API checks your membership each time; switching reloads this page&rsquo;s reads.</span>
+      {/* A SHORT LINE AND ITS (i) (issue 439): how long the choice lasts,
+          and the sentences that explain it behind the mark, word for word. */}
+      <span className="sk-tf">
+        This tab only{' '}
+        <InfoTip
+          about="switching workspace"
+          end
+          tip="Kept for this tab’s session; a new tab opens in your default. Every request names it, and the API checks your membership each time; switching reloads this page’s reads."
+        />
+      </span>
     </div>
   )
   if (at !== 'sheet') return list

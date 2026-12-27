@@ -34,10 +34,12 @@ COSIGN_VERSION = "2.4.1"
 GCRANE_VERSION = "0.20.2"
 #: Exact: 1.3.6 refuses the state and a newer one diverges plans (lesson 12).
 TERRAFORM_VERSION = "1.16.2"
-#: The release the images carry (docs/versions.md), 1.37.2: the first that
-#: links x/net v0.57.0 (CVE-2026-39821). Within one minor of a 1.36 or newer
-#: GKE control plane, as kubectl must be.
-KUBECTL_VERSION = "1.37.2"
+#: The release the images carry (docs/versions.md), 1.37.4: 1.37 is the first
+#: line that links x/net v0.57.0 (CVE-2026-39821), 1.37.3 is go1.26.11
+#: (CVE-2026-97054; 2026-12-06), and 1.37.4 links x/net v0.62.0 and x/text
+#: v0.43.0 (CVE-2026-78669, -78661, -56851; 2026-12-10). Within one minor of a
+#: 1.36 or newer GKE control plane, as kubectl must be.
+KUBECTL_VERSION = "1.37.4"
 JQ_VERSION = "1.8.2"
 GCLOUD_VERSION = "591.0.0"
 #: The GKE auth plugin kubectl execs for a GKE context (CLUSTER-REACH), as
@@ -110,19 +112,19 @@ PINS: dict[tuple[str, str, str], Pinned] = {
     ("terraform", "darwin", "arm64"): Pinned(
         "terraform", TERRAFORM_VERSION, f"{_TERRAFORM}_darwin_arm64.zip",
         "7c0a0b31c8aa541351369bcf7b62a7289fbc21de7e577669aeba6d42f4e6cc41", "terraform"),
-    # dl.k8s.io's own kubectl.sha256 beside each binary (release/v1.37.2/bin/<os>/<arch>/), read 2026-11-24.
+    # dl.k8s.io's own kubectl.sha256 beside each binary (release/v1.37.4/bin/<os>/<arch>/), read 2026-12-10.
     ("kubectl", "linux", "amd64"): Pinned(
         "kubectl", KUBECTL_VERSION, f"{_KUBECTL}/linux/amd64/kubectl",
-        "c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4"),
+        "dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8"),
     ("kubectl", "linux", "arm64"): Pinned(
         "kubectl", KUBECTL_VERSION, f"{_KUBECTL}/linux/arm64/kubectl",
-        "fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509"),
+        "266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871"),
     ("kubectl", "darwin", "amd64"): Pinned(
         "kubectl", KUBECTL_VERSION, f"{_KUBECTL}/darwin/amd64/kubectl",
-        "88379aff5c8111de6be0a394adffba2819e44cde269f3ab23cef76de1a48eaa8"),
+        "c05ca5243893c412800aae8f5fbec76408775bc4df5bff20c0d174cc8a51f410"),
     ("kubectl", "darwin", "arm64"): Pinned(
         "kubectl", KUBECTL_VERSION, f"{_KUBECTL}/darwin/arm64/kubectl",
-        "55701af0d51815ee335f240e48acf0959c3c23017ed3fa816e880c4a92bae581"),
+        "8d1fa50cc2f7d4bce004a0fd91c3e4d25cb4f8af4ba72c0ca2f6087c594b4e70"),
     # jq's sha256sum.txt on its jq-1.8.2 GitHub release, read 2026-10-30.
     ("jq", "linux", "amd64"): Pinned(
         "jq", JQ_VERSION, f"{_JQ}/jq-linux-amd64",

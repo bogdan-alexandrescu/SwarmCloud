@@ -51,6 +51,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountsBoard, ServedAccount } from '../api'
 import type { Result } from '../fetch'
 import PLANS_CSS from '../styles/llm-providers.css?raw'
+import { RouteHarness, fakeHistory, type FakeHistory } from './routeharness'
 
 const OK = { status: 'ok', fetchedAt: 0, data: { ok: true } } as const
 const FAIL = {
@@ -96,6 +97,11 @@ const { LlmProvidersScreen } = await import('../LlmProviders')
 
 const WAIT = { timeout: 5000 } as const
 
+/** The route the screen is mounted at (issue 520: the harness, not the address bar), and its history. */
+let at = '/capacity/llm-providers/plans'
+let hist: FakeHistory = fakeHistory(at)
+
+
 /** The person's own workspace, theirs to manage: `/v1/tenants/mine` as it serves the owner of u-owner's plans. */
 const PERSONAL = { tenant_id: 'u-owner', display_name: 'Your workspace (u-owner)', kind: 'user', via: 'personal', role: { name: 'admin', source: 'personal' } } as const
 
@@ -121,13 +127,19 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  at = '/capacity/llm-providers/plans'
   vi.useRealTimers()
   cleanup()
   window.history.replaceState(null, '', '/')
 })
 
 async function openPlans(): Promise<HTMLElement> {
-  render(<LlmProvidersScreen sub="plans" />)
+  hist = fakeHistory(at)
+  render(
+    <RouteHarness path={at} history={hist}>
+      <LlmProvidersScreen sub="plans" />
+    </RouteHarness>,
+  )
   return screen.findByRole('region', { name: 'Plans' }, WAIT)
 }
 
@@ -157,7 +169,7 @@ function withCaps(label: string, caps: Partial<ServedAccount> & { pools?: string
 }
 
 async function manage(label: string): Promise<HTMLElement> {
-  fireEvent.click(within(card(label)).getByRole('button', { name: `Manage ${label}` }))
+  fireEvent.click(within(card(label)).getByRole('link', { name: `Manage ${label}` }))
   return screen.findByRole('dialog')
 }
 
@@ -286,7 +298,8 @@ describe('Plans: the cards', () => {
     expect(cards.length).toBeGreaterThan(3)
     const first: Readonly<Record<string, string>> = { 'weekly-burn': 'Resume', 'retired-laptop': 'Sign in again' }
     for (const c of cards) {
-      const names = within(c).queryAllByRole('button').map((b) => b.textContent)
+      // The card's controls: its buttons, then Manage, a link to the plan's sheet.
+      const names = [...within(c).queryAllByRole('button'), ...within(c).queryAllByRole('link', { name: /^Manage / })].map((b) => b.textContent)
       const label = c.getAttribute('aria-label')!
       // A plan lent to this workspace is its owner's to manage: its card carries no control.
       const owned = c.getAttribute('data-plan')!.startsWith('u-owner:')
@@ -346,7 +359,12 @@ describe('Plans: the cards', () => {
       const accounts = r.data.page.accounts.filter((a) => a.provider === 'openai-api')
       return { ...r, data: { ...r.data, page: { ...r.data.page, accounts } } }
     })
-    render(<LlmProvidersScreen sub="plans" />)
+    hist = fakeHistory(at)
+    render(
+      <RouteHarness path={at} history={hist}>
+        <LlmProvidersScreen sub="plans" />
+      </RouteHarness>,
+    )
     const empty = await screen.findByRole('region', { name: 'No plans' }, WAIT)
     expect(within(empty).getByRole('heading', { name: /No plans/ })).toBeTruthy()
     expect(within(empty).getByRole('button', { name: 'Add plan' })).toBeTruthy()
@@ -360,7 +378,7 @@ describe('Plans: the cards', () => {
   })
 
   it('opens the Manage sheet of the plan ?account= names', async () => {
-    window.history.replaceState(null, '', '/capacity/llm-providers/plans?account=u-owner%3Afull-six')
+    at = '/capacity/llm-providers/plans?account=u-owner%3Afull-six'
     await openPlans()
     const sheet = await screen.findByRole('dialog', { name: 'full-six' })
     expect(within(sheet).getByRole('button', { name: 'Remove plan' })).toBeTruthy()
@@ -368,7 +386,7 @@ describe('Plans: the cards', () => {
   })
 
   it('draws no scrim when ?account= names a plan not in the list', async () => {
-    window.history.replaceState(null, '', '/capacity/llm-providers/plans?account=u-owner%3Agone')
+    at = '/capacity/llm-providers/plans?account=u-owner%3Agone'
     await openPlans()
     // MUTATION: draw the scrim for any linked id and the page is dimmed with nothing over it.
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -968,7 +986,7 @@ describe('Plans: Manage signs a plan in again', () => {
     expect(text(card('shared'))).toContain('Sign-in needed')
     expect(within(card('shared')).queryAllByRole('button')).toEqual([])
     cleanup()
-    window.history.replaceState(null, '', '/capacity/llm-providers/plans?account=eng%3Ashared')
+    at = '/capacity/llm-providers/plans?account=eng%3Ashared'
     await openPlans()
     const sheet = await screen.findByRole('dialog', { name: 'shared' })
     // MUTATION: draw the section outside the owner's gate and a borrower could re-register the owner's plan.
@@ -1034,7 +1052,7 @@ describe('Plans: a card that needs a sign-in has Sign in again', () => {
     const sec = sheet.querySelector('section[aria-label="Sign in again"]')
     // MUTATION: open Manage the way its own button does and focus stays on the sheet's heading.
     await waitFor(() => expect(document.activeElement).toBe(sec))
-    expect(window.location.search + window.location.hash).toContain('account=u-owner%3Aretired-laptop')
+    expect(hist.entries[hist.index]).toContain('account=u-owner%3Aretired-laptop')
     expect(api.beginAccountSignIn).not.toHaveBeenCalled()
     expect(api.beginDeviceSignIn).not.toHaveBeenCalled()
   })
@@ -1051,7 +1069,7 @@ describe('Plans: a card that needs a sign-in has Sign in again', () => {
       expect(text(c)).toContain('Sign-in needed')
       // MUTATION: draw the button on every owned card and a viewer of the owner gets one.
       expect(within(c).queryByRole('button', { name: /Sign in again/ })).toBeNull()
-      expect(within(c).getByRole('button', { name: 'Manage retired-laptop' })).toBeTruthy()
+      expect(within(c).getByRole('link', { name: 'Manage retired-laptop' })).toBeTruthy()
     })
   }
 
@@ -1066,7 +1084,7 @@ describe('Plans: a card that needs a sign-in has Sign in again', () => {
       const c = card('shared')
       // MUTATION: offer the button on owned cards only and a lent card has none.
       const press = await within(c).findByRole('button', { name: 'Sign in again shared' }, WAIT)
-      expect(within(c).queryByRole('button', { name: 'Manage shared' })).toBeNull()
+      expect(within(c).queryByRole('link', { name: 'Manage shared' })).toBeNull()
       fireEvent.click(press)
       // MUTATION: open the sheet without switching and the tab still acts as u-owner.
       expect(chosenTenant()).toBe('eng')
@@ -1097,7 +1115,7 @@ describe('Plans: a card that needs a sign-in has Sign in again', () => {
     for (const label of ['primary', 'codex-plan', 'shared']) {
       expect(within(card(label)).queryByRole('button', { name: /Sign in again/ }), label).toBeNull()
     }
-    expect(within(card('primary')).getByRole('button', { name: 'Manage primary' })).toBeTruthy()
+    expect(within(card('primary')).getByRole('link', { name: 'Manage primary' })).toBeTruthy()
   })
 
   it('fits a phone at 390: the button is held inside its card', async () => {

@@ -349,6 +349,20 @@ export interface LaneMark {
   at: number
 }
 
+/**
+ * A mark's name in a link (`?event=`): a served event carries no id, so it is
+ * `<account_id>@<event.at>@<kind>`, the event's own served time as written.
+ */
+export function markId(mk: LaneMark): string {
+  return `${mk.account_id}@${mk.event.at}@${mk.event.kind}`
+}
+
+/** The first mark named `id`, compared whole (an account id may hold `@`); null for none. */
+export function findMark(marks: readonly LaneMark[], id: string | null): LaneMark | null {
+  if (id === null) return null
+  return marks.find((mk) => markId(mk) === id) ?? null
+}
+
 /** Every served event inside the span, one mark each. */
 export function laneMarks(record: AccountHealthRecord, start: number, now: number): LaneMark[] {
   const out: LaneMark[] = []

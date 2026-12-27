@@ -169,8 +169,8 @@ describe('the Approvals list, as cards', () => {
     await mount('', routes(INBOX))
     await screen.findByTestId('apl-waiting', undefined, WAIT)
     const chips = within(screen.getByRole('group', { name: 'Kind' }))
-    expect(visible(chips.getByRole('button', { name: /^Every kind/ }))).toBe('Every kind · 3')
-    expect(visible(chips.getByRole('button', { name: /^Spec/ }))).toBe('Spec · 2')
+    expect(visible(chips.getByRole('link', { name: /^Every kind/ }))).toBe('Every kind · 3')
+    expect(visible(chips.getByRole('link', { name: /^Spec/ }))).toBe('Spec · 2')
   })
 
   it('lays the cards out on one column at 390px and three on a desktop', async () => {

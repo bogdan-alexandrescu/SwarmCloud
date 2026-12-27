@@ -6,8 +6,9 @@ THE LAYERS, and where each is read from today:
 |---|---|
 | S symbols and edges | the staged snapshot: callers N hops, callees 1 hop, the module's siblings |
 | T test map | the snapshot's `tests` layer and its file-level test edges |
-| H history | the snapshot's `history` index layer when the indexer wrote one (lane CTXQ-H), and the checkout's own `git log` |
-| R rules | the snapshot's `rules` index layer when there is one, and the checkout's tracked Markdown and test files that NAME a seed path |
+| H history | the snapshot's `history` and `co_change` context layers when the indexer wrote them (lane CTXQ-H), and the checkout's own `git log` |
+| R rules | the snapshot's `rules` and `cannot_push` context layers when there are some, and the checkout's tracked Markdown and test files that NAME a seed path |
+| D documents | the snapshot's `doc_edges` and `sections` markdown layers, as POINTERS to the sections linked to a seed, and its `overview` (`documents`); when they are readable, they replace the checkout's Markdown scan |
 | I in-flight | the stager's `inflight.json` (phase 2's route); absent is UNKNOWN |
 | cannot-push | `.github/workflows/**` always, the stager's `cannot_push` and `hard_stop_paths`, and R rows marked so |
 
@@ -18,13 +19,55 @@ they are never older than the checkout. The clone is usually shallow, so
 `git log` finds little history in production: the indexer's H layer is what
 carries it there, and this reads both.
 
-THE H AND R SHARD ROWS this reader takes (one shard per module, as KG2's
-layers are keyed, or one keyed `*`); unknown fields are ignored:
+THE H AND R SHARD ROWS this reader takes are the indexer's, read where it
+writes them: under the manifest key `context_shards` (never `index_shards`:
+`repo_graph_shards.build` writes them there and nothing ever wrote them
+elsewhere, so there is no older shape to read), each layer sharded by
+`repo_graph_shards.context_key`. The rows are `repo_index_history`'s; unknown
+fields are ignored:
 
-    history: {"path", "changes": [{"pr", "sha", "title", "at", "fix", "files"}],
-              "co_change": [{"path", "support", "confidence"}]}
-    rules:   {"path", "docs": [{"path", "section"}], "guards": [{"test", "support"}],
-              "cannot_push": bool, "why"}
+    history:     {"path", "changes": [{"pr", "sha", "title", "date", "fix", "files"}]},
+                 by the module of "path"
+    co_change:   {"path", "partner", "partner_kind", "commits", "support"}, likewise
+    rules:       one FLAT row per mention, {"path", "target": "file"|"dir",
+                 "kind": "house_rule"|"guard"|"doc", "source", "section",
+                 "evidence", "commits"}: a file's rules under its directory, a
+                 directory rule under the directory it names, so a seed path
+                 reads its directory, every ancestor and "." (`context_keys`)
+                 and keeps the rows that reach it (`rule_reaches`)
+    cannot_push: {"pattern", "why", "source", "line"}, one shard keyed "*"
+
+What they add is still bounded by the pack's own limits: the writer keeps at
+most 20 rules a path, and every row goes through the same quotas
+(`rank.QUOTAS`), byte budget and never-cut section as the checkout's.
+
+THE D ROWS (docs/design/document-layer.md, "In the context pack, by
+pointer"). When the staged snapshot has the document layer, `documents` takes
+`doc` and `rule` candidates from `doc_edges` for the seed paths and symbols,
+instead of the checkout's Markdown scan, which stays only for a snapshot
+without the layer. The rows are `repo_index_markdown.extract`'s, read through
+`Snapshot.markdown`:
+
+    doc_edges: {"kind", "from", "to", "line", "evidence", "confidence"}, by the
+               module of "to"; only the kinds whose "from" is a section
+               (`SECTION_EDGE_KINDS`) at `DOC_MIN_CONFIDENCE` or more
+    sections:  {"id", "path", "heading": [outermost first], "lines": [first,
+               last], ...}, by the module of the doc
+
+A row is a POINTER: the section's path, its own line range and its heading
+path as the ref, and why naming the edge and its evidence. The section's
+text is never copied, not even its lead (a pointer is opened with the lookup's
+`section` subcommand, which reads the checkout), and nothing is summarised
+(owner, 2026-12-06). One row per section, ranked by confidence, then the
+count of its edges into the seeds, then path and line, and at most
+`MAX_DOC_POINTERS` of them; the pack's doc quota and byte budget then bound
+what is shown (`render`: pointers are fitted last, so they never push out a
+row the pack carries without the layer). Every repository string in a pointer
+is made printable here (`printable`) and clipped by the renderer, so a heading
+or path holding a newline, a control character or the pack's own framing
+cannot forge a line. Only the staged snapshot is read. A layer that is
+absent, unstaged, unreadable or corrupt, or a store fault, leaves the pool as
+it was: the pack is then the one it is without the layer.
 
 Every walk is bounded and none recurses: tracked files come from
 `git ls-files`, which never follows a link, and each read is capped.
@@ -35,8 +78,8 @@ from __future__ import annotations
 import posixpath
 import re
 import subprocess
+import unicodedata
 from dataclasses import asdict, dataclass, field
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -44,9 +87,10 @@ from ..graphmcp.snapshot import WHOLE, Snapshot, SnapshotError, module_of, path_
 from .seeds import Seeds
 
 KINDS = ("symbol", "caller", "callee", "test", "guard", "rule", "doc", "similar_pr",
-         "in_flight", "cannot_push")
-#: Rows that are never cut by the budget (§4.3): P and W are the costliest misses.
-ALWAYS = ("in_flight", "cannot_push")
+         "in_flight", "cannot_push", "overview")
+#: Rows that are never ranked (§4.3): P and W are the costliest misses, never
+#: cut; the overview pointer is the header's one line (`render`), not a row.
+ALWAYS = ("in_flight", "cannot_push", "overview")
 #: Workflow files: the forge credential cannot push them, for any repository
 #: (`swarm_api.repositories.HARD_STOP_PATHS_DEFAULT` says why).
 WORKFLOW_GLOB = ".github/workflows/**"
@@ -73,6 +117,24 @@ GENERIC_BASENAMES = frozenset({
 _PR = re.compile(r"\(#(\d+)\)\s*$")
 _FIX = re.compile(r"\b(?:fix|fixes|fixed|repair|repairs|revert|reverts)\b", re.I)
 _HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
+#: The document layer's edges whose `from` is a section
+#: (`repo_index_markdown`'s kinds); code naming a doc starts at a file.
+SECTION_EDGE_KINDS = frozenset({"links_file", "links_section", "names_file", "names_symbol"})
+#: The design's "The context pack shows only edges of confidence 0.8 or more";
+#: lower ones are the lookup's, labelled heuristic.
+DOC_MIN_CONFIDENCE = 0.8
+#: Section pointers one pack's pool holds, best first: the doc quota (5, or 12
+#: for a design step) shows a few, docs-for pages them all, and pack.json
+#: carries these, so a doc set naming a hub file cannot bloat it.
+MAX_DOC_POINTERS = 40
+#: Characters of a heading part or path kept in a pointer before the
+#: renderer's own clip (`render._FIELD_CHARS`); the writer clips a heading part
+#: to 120 already.
+MAX_POINTER_CHARS = 300
+#: Unicode categories written as a visible escape in a pointer: controls (a
+#: newline, ESC, DEL, C1), format characters and the line and paragraph
+#: separators, as the graph tools escape repository text.
+_UNPRINTABLE = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 
 @dataclass
@@ -123,6 +185,10 @@ class Pool:
             new, old = getattr(cand, name), getattr(have, name)
             if new is not None and (old is None or new > old):
                 setattr(have, name, new)
+
+    def discard(self, keep: Any) -> None:
+        """Drop every candidate for which `keep(candidate)` is false."""
+        self._rows = {key: cand for key, cand in self._rows.items() if keep(cand)}
 
     def has(self, kind: str, ref: str) -> bool:
         return (kind, ref) in self._rows
@@ -398,51 +464,285 @@ def rules(pool: Pool, checkout: Path, seeds: Seeds, extra_paths: Iterable[str],
             break
 
 
-def _index_rows(snap: Snapshot, layer: str, paths: Iterable[str]) -> list[dict]:
-    """Rows of an H or R index layer for `paths`, when the indexer wrote it."""
-    table = ((snap.manifest.get("index_shards") or {}).get(layer) or {}) \
-        if snap.format_version >= 3 else {}
-    if not isinstance(table, dict) or not table:
+def context_keys(path: str) -> list[str]:
+    """`repo_graph_shards.context_keys`: the shard keys a reader of `path` reads --
+    its directory, each ancestor, then `.`."""
+    keys = []
+    current = posixpath.dirname(path.strip("/"))
+    while current:
+        keys.append(current)
+        current = posixpath.dirname(current)
+    return keys + ["."]
+
+
+def rule_reaches(row: dict, path: str) -> bool:
+    """`repo_graph_shards.rule_reaches`: a `rules` row's own file, or a directory above it."""
+    if row.get("target") != "dir":
+        return row.get("path") == path
+    root = str(row.get("path") or ".")
+    return root == "." or path == root or path.startswith(root + "/")
+
+
+def _context_rows(snap: Snapshot, layer: str, keys: Iterable[str]) -> list[dict]:
+    """The rows of a context layer's shards named `keys`, when the indexer wrote it.
+
+    A shard that cannot be read is skipped: the checkout's own scan and
+    `git log` still stand, and the pack never fails on an advisory layer.
+    """
+    if not snap.has_layer(layer):
         return []
-    wanted = set(paths)
     rows: list[dict] = []
-    for key in sorted({module_of(p) for p in wanted} | {WHOLE}):
-        entry = table.get(key)
-        if not isinstance(entry, dict):
-            continue
+    for key in sorted(set(keys)):
         try:
-            shard = snap._decode(entry)  # noqa: SLF001 -- the same checked reader
+            rows.extend(snap.shard(layer, key).rows)
         except SnapshotError:
             continue
-        rows.extend(r for r in shard.rows if str(r.get("path")) in wanted
-                    or any(fnmatchcase(p, str(r.get("path"))) for p in wanted))
     return rows
 
 
 def index_rules(pool: Pool, snap: Snapshot, seeds: Seeds) -> list[dict]:
     """Layer R from the snapshot. Returns its cannot-push rows for `cannot_push`."""
+    paths = seeds.paths()
+    from_rules: set[tuple[str, str]] = set()
+    keys = {key for path in paths for key in context_keys(path)}
+    for row in _context_rows(snap, "rules", keys):
+        source = str(row.get("source") or "")
+        target = next((p for p in paths if rule_reaches(row, p)), None)
+        if not source or target is None:
+            continue
+        if row.get("kind") == "guard":
+            commits = row.get("commits")
+            pool.add(Candidate(kind="guard", ref=source, path=path_of(source),
+                               why=f"polices {target}", evidence="index",
+                               support=commits if isinstance(commits, int) else None))
+            continue
+        section = str(row.get("section") or "")
+        rule = row.get("kind") == "house_rule" or posixpath.basename(source) in RULE_DOCS
+        cand = Candidate(kind="rule" if rule else "doc",
+                         ref=f"{source} § {section}" if section else source, path=source,
+                         why=f"names {target}: keep it true", evidence="index")
+        pool.add(cand)
+        from_rules.add(cand.key())
+    documents(pool, snap, seeds, from_rules)
     blocked: list[dict] = []
-    for row in _index_rows(snap, "rules", seeds.paths()):
-        target = str(row.get("path"))
-        for doc in row.get("docs") or []:
-            if not isinstance(doc, dict) or not doc.get("path"):
-                continue
-            rel, section = str(doc["path"]), str(doc.get("section") or "")
-            rule = posixpath.basename(rel) in RULE_DOCS
-            pool.add(Candidate(kind="rule" if rule else "doc",
-                               ref=f"{rel} § {section}" if section else rel, path=rel,
-                               why=f"names {target}: keep it true", evidence="index"))
-        for guard in row.get("guards") or []:
-            if isinstance(guard, dict) and guard.get("test"):
-                test = str(guard["test"])
-                support = guard.get("support")
-                pool.add(Candidate(kind="guard", ref=test, path=path_of(test),
-                                   why=f"polices {target}", evidence="index",
-                                   support=support if isinstance(support, int) else None))
-        if row.get("cannot_push"):
-            blocked.append({"glob": target, "why": str(row.get("why") or "a lane cannot "
-                                                                         "push this path")})
+    for row in _context_rows(snap, "cannot_push", [WHOLE]):
+        pattern = str(row.get("pattern") or "").strip()
+        if pattern:
+            blocked.append({"glob": pattern,
+                            "why": str(row.get("why") or "a lane cannot push this path")})
     return blocked
+
+
+# --- D: the document layer, by pointer ------------------------------------------
+
+def printable(text: Any, limit: int = MAX_POINTER_CHARS) -> str:
+    """Repository text as one printable line: every control, format or
+    separator character written as a visible `\\uXXXX` escape (a newline
+    among them), then clipped to `limit` characters."""
+    out = "".join(f"\\u{ord(c):04x}" if unicodedata.category(c) in _UNPRINTABLE else c
+                  for c in str(text)[: limit * 2])
+    return out if len(out) <= limit else out[: limit - 1] + "…"
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _lines(row: dict) -> tuple[int, int] | None:
+    lines = row.get("lines")
+    if (isinstance(lines, list) and len(lines) == 2
+            and all(isinstance(n, int) and not isinstance(n, bool) for n in lines)
+            and 0 < lines[0] <= lines[1]):
+        return lines[0], lines[1]
+    return None
+
+
+def _wanted(seeds: Seeds) -> list[tuple[str, frozenset[str] | None]]:
+    """(path, the targets kept in it) for each seed path: a seed file or test
+    keeps every edge into it or a section or symbol of it (None); a path only
+    a seed symbol lives in keeps the edges to that symbol."""
+    whole = set(seeds.files) | set(seeds.tests)
+    out: list[tuple[str, frozenset[str] | None]] = []
+    for path in seeds.paths():
+        named = frozenset(s for s in seeds.symbols if path_of(s) == path)
+        out.append((path, None if path in whole else named))
+    return out
+
+
+def _section_pointers(snap: Snapshot, seeds: Seeds) -> list[Candidate] | None:
+    """The pointer candidates, best first; None when the layer cannot answer."""
+    if not (snap.has_layer("doc_edges") and snap.has_layer("sections")):
+        return None
+    edges: dict[str, list[dict]] = {}
+    for path, only in _wanted(seeds):
+        for edge in snap.markdown("doc_edges", path=path):
+            confidence = _number(edge.get("confidence"))
+            source, target = edge.get("from"), edge.get("to")
+            if (edge.get("kind") not in SECTION_EDGE_KINDS or confidence is None
+                    or confidence < DOC_MIN_CONFIDENCE or not isinstance(source, str)
+                    or not isinstance(target, str) or "#" not in source
+                    or (only is not None and target not in only)):
+                continue
+            have = edges.setdefault(source, [])
+            if edge not in have:
+                have.append(edge)
+    sections: dict[str, dict] = {}
+    for doc in sorted({source.rpartition("#")[0] for source in edges}):
+        for row in snap.markdown("sections", path=doc):
+            if isinstance(row.get("id"), str):
+                sections.setdefault(row["id"], row)
+    # A shard refused while reading makes its layer absent (`Snapshot._drop`):
+    # then the layer did not answer, and the pack stays as it is without it.
+    if not (snap.has_layer("doc_edges") and snap.has_layer("sections")):
+        return None
+    found: list[tuple[tuple, Candidate]] = []
+    for source, into in edges.items():
+        row = sections.get(source)
+        lines = _lines(row) if row is not None else None
+        heading = row.get("heading") if row is not None else None
+        doc = row.get("path") if row is not None else None
+        if (row is None or lines is None or not isinstance(doc, str)
+                or not isinstance(heading, list) or source.rpartition("#")[0] != doc):
+            continue
+        into.sort(key=lambda e: (-(_number(e.get("confidence")) or 0.0), str(e.get("to")),
+                                 str(e.get("evidence"))))
+        best = into[0]
+        confidence = _number(best.get("confidence")) or 0.0
+        title = " > ".join(printable(part) for part in heading if isinstance(part, str))
+        ref = f"{printable(doc)}:{lines[0]}-{lines[1]}" + (f" {title}" if title else "")
+        why = (f"names `{printable(best.get('to'))}` "
+               f"({printable(best.get('evidence'), 40)} {round(confidence, 2)})")
+        if len(into) > 1:
+            why += f", {len(into)} edges into the seeds"
+        kind = "rule" if posixpath.basename(doc) in RULE_DOCS else "doc"
+        cand = Candidate(kind=kind, ref=ref, path=doc, why=why, confidence=confidence,
+                         evidence=printable(best.get("evidence"), 40),
+                         extra={"section": printable(source), "lines": list(lines),
+                                "edges": len(into)})
+        found.append(((-confidence, -len(into), doc, lines[0], ref), cand))
+    found.sort(key=lambda pair: pair[0])
+    return [cand for _key, cand in found[:MAX_DOC_POINTERS]]
+
+
+def _deeper(label: str, files: list[str]) -> list[str]:
+    """`label`, then each directory below it holding more than half of the
+    community's files, one component at a time (the child holding most of
+    them; shortest, then first, on a tie)."""
+    chain, here = [label], label
+    while True:
+        prefix = "" if here == "." else here + "/"
+        counts: dict[str, int] = {}
+        for path in files:
+            parts = path[len(prefix):].split("/") if path.startswith(prefix) else []
+            if len(parts) >= 2 and parts[0]:
+                counts[parts[0]] = counts.get(parts[0], 0) + 1
+        child = min(counts, key=lambda c: (-counts[c], len(c), c)) if counts else ""
+        if not child or counts[child] * 2 <= len(files):
+            return chain
+        here = prefix + child
+        chain.append(here)
+
+
+def _name_candidates(label: str, files: list[str]) -> list[str]:
+    """`_deeper`'s directories, shortest first, then the files: those directly
+    in the deepest directory first, each group in path order."""
+    chain = _deeper(label, files)
+    inside = sorted(f for f in files if (posixpath.dirname(f) or ".") == chain[-1])
+    rest = sorted(f for f in files if (posixpath.dirname(f) or ".") != chain[-1])
+    return list(dict.fromkeys([*chain, *inside, *rest]))
+
+
+def community_names(rows: list[dict]) -> dict[str, str]:
+    """community id -> the name its overview page goes by (document-layer.md,
+    "How communities get names without a model"), always a path in the tree:
+    the community's `label` when no other community has it; else the first
+    of its `_name_candidates` no other community's candidates hold, which is
+    the deepest directory holding more than half of its files when that tells
+    it apart, else the first of its own files in path order (directly in that
+    directory first). No counter, no bracket; unique for every community with
+    a file of its own, and independent of row order. A row with no id is
+    skipped; a namesake with no file of its own keeps its label. The
+    indexer's `repo_index_overview.community_names` names the pages by the
+    same rule; a test holds the two equal."""
+    found: list[tuple[str, str, list[str]]] = []
+    for row in rows:
+        ident = row.get("id") if isinstance(row.get("id"), str) else ""
+        if not ident:
+            continue
+        files = row.get("files")
+        members = sorted({f for f in files if isinstance(f, str) and f}) \
+            if isinstance(files, list) else []
+        label = row.get("label") if isinstance(row.get("label"), str) else ""
+        found.append((ident, label or ".", members))
+    shared: dict[str, int] = {}
+    for _ident, label, _members in found:
+        shared[label] = shared.get(label, 0) + 1
+    tried = {ident: _name_candidates(label, members) if shared[label] > 1 else [label]
+             for ident, label, members in found}
+    held: dict[str, int] = {}
+    for paths in tried.values():
+        for path in paths:
+            held[path] = held.get(path, 0) + 1
+    return {ident: next((p for p in tried[ident] if held[p] == 1), label)
+            for ident, label, _members in found}
+
+
+def _overview_pointer(snap: Snapshot, seeds: Seeds) -> Candidate | None:
+    """The overview pointer when the snapshot stores a map (`WHOLE`), naming
+    the community of the first seed path that has a page of its own, by the
+    name the overview gives that page (`community_names`)."""
+    if not snap.has_layer("overview") or snap.entry("overview", WHOLE) is None:
+        return None
+    if not snap.markdown("overview", path=WHOLE):
+        return None  # an empty or refused map is no map
+    extra: dict[str, Any] = {}
+    for path in seeds.paths():
+        community = snap.community_of(path)
+        if not isinstance(community, dict):
+            continue
+        ident, label = str(community.get("id") or ""), community.get("label")
+        if (ident and ident != WHOLE and isinstance(label, str) and label
+                and snap.entry("overview", ident) is not None
+                and snap.markdown("overview", path=ident)):
+            name = community_names(snap.shard("communities", WHOLE).rows).get(ident, label)
+            extra = {"community": printable(name), "page": printable(ident)}
+            break
+    if not snap.has_layer("overview"):
+        return None
+    return Candidate(kind="overview", ref=WHOLE, path="", extra=extra,
+                     why="the repository's map, generated from the graph")
+
+
+def documents(pool: Pool, snap: Snapshot, seeds: Seeds,
+              from_rules: frozenset[tuple[str, str]] | set[tuple[str, str]] = frozenset()
+              ) -> bool:
+    """Layer D: section pointers for the seeds and the overview pointer.
+
+    Returns whether the pointers came from the layer. When they did, the
+    checkout scan's `doc` and `rule` rows are dropped: the design keeps that
+    scan only for a snapshot without the layer. A row the rules layer also
+    produced (`from_rules`, by key) is not the scan's: `Pool.add` kept the
+    scan's copy with no evidence when it merged them, so it takes the rules
+    layer's evidence back and stays. A store fault, like an absent or corrupt layer, changes nothing.
+    """
+    try:
+        pointers = _section_pointers(snap, seeds)
+        overview = _overview_pointer(snap, seeds)
+    except SnapshotError:
+        return False
+    if overview is not None:
+        pool.add(overview)
+    if pointers is None:
+        return False
+    for cand in pool.rows():
+        if cand.key() in from_rules and cand.evidence is None:
+            cand.evidence = "index"
+    pool.discard(lambda c: not (c.kind in ("doc", "rule") and c.evidence is None))
+    for cand in pointers:
+        pool.add(cand)
+    return True
 
 
 # --- H: history ---------------------------------------------------------------
@@ -451,8 +751,12 @@ def history(pool: Pool, snap: Snapshot, checkout: Path, seeds: Seeds) -> None:
     paths = seeds.paths()
     if not paths:
         return
-    for row in _index_rows(snap, "history", paths):
+    wanted = set(paths)
+    keys = {module_of(p) for p in paths} | {WHOLE}
+    for row in _context_rows(snap, "history", keys):
         target = str(row.get("path"))
+        if target not in wanted:
+            continue
         for change in row.get("changes") or []:
             if isinstance(change, dict):
                 _similar(pool, target, change.get("pr"), str(change.get("sha") or ""),
@@ -460,13 +764,13 @@ def history(pool: Pool, snap: Snapshot, checkout: Path, seeds: Seeds) -> None:
                          bool(change.get("fix")) or bool(_FIX.search(str(change.get("title")
                                                                          or ""))),
                          evidence="index")
-        for pair in row.get("co_change") or []:
-            if isinstance(pair, dict) and pair.get("path") and is_test_path(str(pair["path"])):
-                support = pair.get("support")
-                pool.add(Candidate(kind="guard", ref=str(pair["path"]),
-                                   path=str(pair["path"]), evidence="co-change",
-                                   why=f"changed together with {target} before",
-                                   support=support if isinstance(support, int) else 1))
+    for row in _context_rows(snap, "co_change", keys):
+        target, partner = str(row.get("path")), str(row.get("partner") or "")
+        if target in wanted and partner and is_test_path(partner):
+            commits = row.get("commits")
+            pool.add(Candidate(kind="guard", ref=partner, path=partner, evidence="co-change",
+                               why=f"changed together with {target} before",
+                               support=commits if isinstance(commits, int) else 1))
     _git_history(pool, checkout, paths)
 
 

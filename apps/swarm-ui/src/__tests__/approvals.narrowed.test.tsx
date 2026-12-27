@@ -102,8 +102,8 @@ describe('Approvals keeps what is not on the board (U2)', () => {
     expect(listed().sort()).toEqual(['apr_run', 'apr_spec', 'input:task_1'])
     expect(visible(screen.getByTestId('apl-waiting').querySelector('.apc-panel-h'))).toMatch(/^Waiting\s*3, oldest first$/)
     const chips = within(screen.getByRole('group', { name: 'Kind' }))
-    for (const gone of [/^Plan/, /^Held plan/, /^Merge/, /^Proposal/]) expect(chips.queryByRole('button', { name: gone })).toBeNull()
-    expect(visible(chips.getByRole('button', { name: /^Every kind/ }))).toBe('Every kind · 3')
+    for (const gone of [/^Plan/, /^Held plan/, /^Merge/, /^Proposal/]) expect(chips.queryByRole('link', { name: gone })).toBeNull()
+    expect(visible(chips.getByRole('link', { name: /^Every kind/ }))).toBe('Every kind · 3')
   })
 
   it('counts what waits on the board from the pipeline read, and opens the board filtered to it', async () => {
@@ -111,7 +111,9 @@ describe('Approvals keeps what is not on the board (U2)', () => {
     const line = await screen.findByTestId('apl-board', undefined, WAIT)
     // MUTATION: count the inbox's board kinds (4) rather than the board's own figure (5).
     expect(visible(line)).toBe('5 waiting on the Pipeline board')
-    expect(line.tagName).toBe('BUTTON')
+    // A link (issue 524 row 18): an href for a new tab, go for a plain click.
+    expect(line.tagName).toBe('A')
+    expect(line.getAttribute('href')).toBe('/automate/pipeline?waits=person')
     expect(calls.some((c) => c.url.split('?')[0] === '/v1/pipeline')).toBe(true)
     fireEvent.click(line)
     expect(go).toHaveBeenCalledWith('automate/pipeline?waits=person')

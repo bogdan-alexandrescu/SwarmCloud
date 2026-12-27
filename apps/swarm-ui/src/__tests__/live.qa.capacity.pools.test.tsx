@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RuntimeTopology } from '../api'
 import type { Result } from '../fetch'
 import type { Capacity, Pool, RunnerProfile, Runtime } from '../types'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({ loadRuntimeTopology: vi.fn(), loadCapacity: vi.fn(), loadAdminPools: vi.fn() }))
 vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), ...api }))
@@ -97,8 +98,8 @@ describe('CAP-7: a pool chip lands on its own row', () => {
       const c = chips.find((x) => x.textContent === text)!
       return (c.closest('a') ?? c.querySelector('a') ?? c).getAttribute('href')
     }
-    expect(href('runner:alpha')).toBe(`#capacity/pools?pool=${encodeURIComponent('runner:alpha')}`)
-    expect(href('global')).toBe('#capacity/pools?pool=global')
+    expect(href('runner:alpha')).toBe(`/capacity/pools?pool=${encodeURIComponent('runner:alpha')}`)
+    expect(href('global')).toBe('/capacity/pools?pool=global')
     expect(href(PHANTOM), 'a pool nobody created linked as a row').toBe('#capacity/pools')
   })
 })
@@ -138,9 +139,8 @@ describe('CAP-12: a link to a pool this read does not hold says so', () => {
   const data = { tenant_id: 'eng', generated_at: '2026-10-11T12:00:00Z', pools: [pool('global', 1, 40)], runner_profiles: {} } as Capacity
 
   it('names the missing pool', async () => {
-    window.history.replaceState(null, '', `/capacity/pools?pool=${encodeURIComponent('runner:nope')}`)
     api.loadCapacity.mockResolvedValue(ok(data))
-    render(<CapacityScreen />)
+    render(<RouteHarness path={`/capacity/pools?pool=${encodeURIComponent('runner:nope')}`}><CapacityScreen /></RouteHarness>)
     const note = await waitFor(() => {
       const n = document.querySelector('.cap-missing')
       expect(n).not.toBeNull()
@@ -150,9 +150,8 @@ describe('CAP-12: a link to a pool this read does not hold says so', () => {
   })
 
   it('says nothing when the pool is there', async () => {
-    window.history.replaceState(null, '', '/capacity/pools?pool=global')
     api.loadCapacity.mockResolvedValue(ok(data))
-    render(<CapacityScreen />)
+    render(<RouteHarness path="/capacity/pools?pool=global"><CapacityScreen /></RouteHarness>)
     await waitFor(() => expect(document.querySelector('.cap-families')).not.toBeNull(), WAIT)
     expect(document.querySelector('.cap-missing')).toBeNull()
   })

@@ -529,7 +529,7 @@ def validate_resource_class_override(
 class UnknownModelClass(ValidationFailed):
     """422 `unknown_model_class`: the name is not one of `MODEL_CLASSES`.
 
-    A model ID sent as a class (`"claude-opus-5-5"`) lands here too: a class
+    A model ID sent as a class (`"claude-opus-5-6"`) lands here too: a class
     is a name from the frozen vocabulary, never an ID (invariant 10)."""
 
     code = "unknown_model_class"
@@ -1420,7 +1420,9 @@ DISPATCH_SWITCHES = ("code_intelligence", "quality_gates", "jev_judgments", "gra
 DISPATCH_SWITCH_VALUES = ("on", "off")
 #: The accepted words of each switch that is not on/off.
 DISPATCH_SWITCH_CHOICES: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {"graph_shape": ("skill", "tools", "off")})
+    # `terse-hooks` (2026-12-06): `terse` plus the index's answer attached to
+    # a grep and a large file's read; off unless a workflow names it.
+    {"graph_shape": ("skill", "tools", "off", "terse", "terse-hooks")})
 
 
 def dispatch_switch_values(name: str) -> tuple[str, ...]:

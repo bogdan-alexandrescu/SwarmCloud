@@ -6,8 +6,8 @@ pull request bodies it writes and a `Co-Authored-By: Claude` trailer to its
 commits unless its settings say otherwise. The worker refused a `pr-body.md`
 carrying that footer whole, so a body that said `Closes #N` published without
 it (16 of 248 PRs in 7 days, 2026-10-06). The keys are the ones the pinned CLI
-(`CLAUDE_CODE_VERSION` in images/agent-runtime-base/Dockerfile, 2.1.283)
-documents in its settings schema: `attribution` as the object form
+(`CLAUDE_CODE_VERSION` in images/agent-runtime-base/Dockerfile, 2.1.283 then;
+2.1.358 now, whose binary still names both keys) documents in its settings schema: `attribution` as the object form
 `{"commit": "", "pr": "", "sessionUrl": false}` -- the CLI's own spelling of
 "hide all attribution" -- and the deprecated `includeCoAuthoredBy: false` for
 a CLI that predates `attribution`.

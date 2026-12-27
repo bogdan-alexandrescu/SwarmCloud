@@ -32,7 +32,6 @@ import { painted } from './marks'
 import { SECTIONS, fromAddress, canonical, spineOf } from '../App'
 import { addressToPath, pathToAddress } from '../paths'
 import { PANEL_PAGES, approvalsBadge } from '../Spine'
-import { HISTORY_VIEW_KEY } from '../ScheduleHistoryTimeline'
 import SCHEDULE_DETAIL_TSX from '../ScheduleDetail.tsx?raw'
 
 const WAIT = { timeout: 4000 }
@@ -151,11 +150,8 @@ const rowOf = (id: string) => document.querySelector<HTMLElement>(`section.acd-c
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-  window.localStorage.removeItem(HISTORY_VIEW_KEY)
 })
 
-/** The firings' table, behind the History tab's toggle since archived issue 1109 (Timeline is the default). */
-const tableFirst = () => window.localStorage.setItem(HISTORY_VIEW_KEY, 'table')
 
 describe('the Automate section', () => {
   it('is a literal section between Work and Capacity, with Schedules, Pipeline, Approvals and Settings as its tabs', () => {
@@ -295,7 +291,8 @@ describe("a schedule's page head", () => {
     const first = await mountActing('schedule=sch_a', ONE(), () => null)
     await screen.findByRole('heading', { name: 'Schedule sch_a', level: 1 }, WAIT)
     expect(within(head()).getAllByRole('button').map((b) => visible(b))).toEqual(['Run now', 'Dry run', 'Pause', 'Delete…'])
-    expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy()
+    // Edit is a link to the editor's path (issue 524 row 9), not a button.
+    expect(screen.getByRole('link', { name: 'Edit' }).getAttribute('href')).toBe('/automate/schedules/sch_a/edit')
     first.unmount()
     await mountActing('schedule=sch_a', ONE({ state: 'auto_paused', next_run_at: null }), () => null)
     await screen.findByRole('heading', { name: 'Schedule sch_a', level: 1 }, WAIT)
@@ -341,6 +338,17 @@ describe("a schedule's page head", () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Not now' }))
     expect(modal()).toBeNull()
     expect(posts(calls, '/v1/schedules/sch_a:run')).toHaveLength(0)
+  })
+
+  it("opens the Run now dialog with focus on its first action, not on the help mark whose tip would cover the buttons", async () => {
+    await mountActing('schedule=sch_a', ONE(), () => null)
+    await screen.findByRole('heading', { name: 'Schedule sch_a', level: 1 }, WAIT)
+    fireEvent.click(within(head()).getByRole('button', { name: 'Run now' }))
+    const dialog = await findModal()
+    const mark = within(dialog).getByRole('button', { name: 'About Run now' })
+    expect(document.activeElement).not.toBe(mark)
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    expect(within(dialog).getByRole('tooltip', { hidden: true }).hasAttribute('hidden')).toBe(true)
   })
 
   it('deletes only with the name typed, through DELETE with confirm, and goes back to the list', async () => {
@@ -462,7 +470,6 @@ describe('one schedule', () => {
   })
 
   it('lists its firings, newest first, linking the work each made', async () => {
-    tableFirst()
     const { go } = await mountDetail({
       '/v1/schedules/sch_a': {
         status: 200,
@@ -490,7 +497,6 @@ describe('one schedule', () => {
   })
 
   it('says in plain words why a refused run was not started, under a firing that still succeeded', async () => {
-    tableFirst()
     await mountDetail({
       '/v1/schedules/sch_a': {
         status: 200,
@@ -515,7 +521,6 @@ describe('one schedule', () => {
   })
 
   it('says in plain words why a firing started nothing, on each row (SCHED)', async () => {
-    tableFirst()
     await mountDetail({
       '/v1/schedules/sch_a': {
         status: 200,
@@ -631,7 +636,6 @@ describe('one schedule on a phone', () => {
   it('draws each firing as a record, every cell named, and its facts in one column', async () => {
     // MUTATION: drop the 560px block from schedules.css.
     media(true)
-    tableFirst()
     await mountDetail({
       '/v1/schedules/sch_a': { status: 200, body: { schedule: schedule('sch_a'), firings: [firing('sch_a:1')] } },
     })
@@ -751,7 +755,7 @@ describe('live QA: automate, the list and the page', () => {
     expect(within(settings()).getByRole('button', { name: 'Settings' }).getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(within(document.querySelector<HTMLElement>('aside.as-sheet [data-sec="audit"]')!).getByRole('button', { name: 'Audit' }))
     expect(go).toHaveBeenLastCalledWith('automate/schedules?schedule=sch_a&tab=audit')
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Edit' }))
     expect(go).toHaveBeenLastCalledWith('automate/schedules?schedule=sch_a&edit=1')
   })
 

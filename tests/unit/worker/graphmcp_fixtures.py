@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TOOL_DIR = REPO_ROOT / "images" / "agent-runtime-indexer" / "repo-index"
 TENANT = "eng"
@@ -41,10 +43,18 @@ def graph_of(repo: Path) -> dict:
     return json.loads(extract.dumps(extract.graph_document(facts)))
 
 
-def write_snapshot(document: dict, dest: Path) -> Path:
-    """`dest` laid out as a staged snapshot: manifest.json and blobs/."""
+def write_snapshot(document: dict, dest: Path, *, context: dict | None = None,
+                   index: dict | None = None) -> Path:
+    """`dest` laid out as a staged snapshot: manifest.json and blobs/.
+
+    `context` (`repo_index_history.build_context`'s answer) and `index` (the
+    commit's `swarm.repo-index/v1` document) go to the writer as the indexer
+    passes them, so the manifest carries `context_shards` and
+    `document_shards` exactly where and how the indexer writes them.
+    """
     shards = load_tool("repo_graph_shards")
-    _key, manifest, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID)
+    _key, manifest, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
+                                         context=context, index=index)
     (dest / "blobs").mkdir(parents=True, exist_ok=True)
     (dest / "manifest.json").write_bytes(manifest)
     for hexdigest, data in blobs.items():
@@ -90,3 +100,19 @@ class StdioServer:
         for stream in (self.proc.stdout, self.proc.stderr):
             if stream is not None:
                 stream.close()
+
+
+def build_without_overview(document: dict, **kwargs: Any) -> tuple[str, bytes, dict[str, bytes]]:
+    """`repo_graph_shards.build(document, **kwargs)` as the writer runs it when
+    its overview render cannot finish: the writer's own, documented route. It
+    stores no `overview` key, names `markdown:overview` in `markdown.truncated`,
+    and keeps every other layer, which is how an index looks whose writer
+    predates the overview. The renderer is withheld only for this one call."""
+    shards = load_tool("repo_graph_shards")
+
+    def _no_overview_module() -> Any:
+        raise ImportError("repo_index_overview is not installed")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(shards, "_overview_module", _no_overview_module)
+        return shards.build(document, **kwargs)

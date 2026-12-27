@@ -217,10 +217,11 @@ describe('Workspaces you admin\'s lead and links (S10a)', () => {
     const buttons = [...lead.querySelectorAll('a, button')]
     // MUTATION: draw the old status line with no button -> fails.
     expect(buttons.map((b) => b.textContent)).toEqual(['Open ops’s Config'])
-    expect(buttons[0]!.getAttribute('href')).toBe('/config/repositories')
+    // It names ops, the row's workspace, not the tab's (issue 521): App picks it from the address.
+    expect(buttons[0]!.getAttribute('href')).toBe('/config/repositories?workspace=ops')
     fireEvent.click(buttons[0]!)
     const { chosenTenant } = await import('../fetch')
-    // MUTATION: open the page without selecting the workspace -> fails.
+    // MUTATION: drop the row's workspace from the path the click goes to -> fails.
     expect(chosenTenant()).toBe('ops')
     await waitFor(() => expect(window.location.pathname).toBe('/config/repositories'))
   })

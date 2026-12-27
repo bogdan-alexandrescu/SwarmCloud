@@ -213,7 +213,10 @@ describe('1. prev, next and OTHER LIVE are fed', () => {
     fireEvent.click(screen.getByRole('button', { name: '‹ prev agent' }))
     expect(`${window.location.pathname}${window.location.search}`).toBe(theaterPath('task_waiting_browser_0001', null))
 
-    fireEvent.click(within(screen.getByRole('region', { name: 'OTHER LIVE' })).getByRole('button', { name: /plain-browser/ }))
+    // OTHER LIVE's chips are links to the agent's theater (issue 522, row 28); a plain click is the router's.
+    const chip = within(screen.getByRole('region', { name: 'OTHER LIVE' })).getByRole('link', { name: /plain-browser/ })
+    expect(chip.getAttribute('href')).toBe(theaterPath('task_plain_browser_000001', null))
+    fireEvent.click(chip)
     expect(`${window.location.pathname}${window.location.search}`).toBe(theaterPath('task_plain_browser_000001', null))
     window.removeEventListener('popstate', pops)
   })

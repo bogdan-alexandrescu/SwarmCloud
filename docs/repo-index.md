@@ -24,6 +24,11 @@ GitNexus measured against the indexer, are in
 [design/knowledge-graph.md](design/knowledge-graph.md). That design amends
 request (A) of §6.3 rather than adding a request.
 
+How agents come to learn a repository, graphify evaluated and a staged plan:
+[design/repository-knowledge.md](design/repository-knowledge.md).
+
+**Related 2026-12-06 (design, nothing built):** a layer of Markdown sections, their edges to files, symbols and other sections, and an overview of each repository, all built in the index job without a language model, are designed in [design/document-layer.md](design/document-layer.md).
+
 **Related 2026-10-09 to 2026-10-11:** a step whose commit was already
 known cloned it from a one-commit bundle under
 `tenants/<tenant>/bundles/<repo_id>/`, keyed by the same `repo_id` as this
@@ -548,6 +553,132 @@ and nothing else deletes under `repos/` -- the bucket's lifecycle never
 matches it (§2.3, revised 2026-10-06, lane IX3). The longer retention first
 sketched here, for every commit an open pull request's impact plan names,
 for 30 days, is not built: such a manifest goes with its version.
+
+**The Markdown shards are split, never cut (2026-12-08).** The document
+layer ([design/document-layer.md](design/document-layer.md)) sits in the same
+manifest under its own key, `markdown_shards`, with a `markdown` block beside
+it: `sections` keyed by the doc's directory, `doc_edges` by the edge target's
+directory, `doc_out` by the source's, and the `overview` by page. One shard
+is held to 1 MiB raw (`MAX_MARKDOWN_SHARD_BYTES`). The cap used to keep a
+shard's first rows and drop the rest. Measured on this repository, that cut
+1,044 sections from `sections/docs` and 402 from `sections/docs/design`, and
+9,722 edge rows from `doc_out/docs` and `doc_out/docs/design`. Only the first
+20 of the 61 docs directly in `docs/` had any section in the index, and no
+reader warned. The cut caused 12 of 15 missed "which doc explains this"
+questions in the benchmark under `benchmarks/document-layer`.
+
+Now a key over the cap is stored as consecutive parts: `<key>`, `<key>#2`,
+`<key>#3`, and so on (`repo_graph_shards._split_shard`). Every row is kept.
+The rules:
+
+* The rows go in by document, in path order. A document is the doc for
+  `sections`, the target file for `doc_edges`, and the source file for
+  `doc_out`.
+* A document's rows go into one part. A part closes when the next document
+  would take it over the cap.
+* A document over the cap on its own starts a part of its own. Its rows run
+  over as many parts as they need, cut between rows in stored order. The next
+  document starts a new part.
+* The same rows give the same parts and the same blobs on every build.
+
+**Why `#` marks a part.** `module_of` cuts an id at its first `#`, so no
+directory key can hold one, and a part can never be taken for a key.
+
+**Older readers.** The first part keeps the bare key. An older reader that
+looks up `module_of(path)` still reads that part, which is at least what it
+read before the change. An older reader that reads every key reads every
+part. An older sweep finds every part's blob, because it walks every entry of
+the table.
+
+**Current readers.** Both `repo_graph_shards.read_markdown` and the worker's
+`graphmcp/snapshot.py` read a key's parts as one shard (`shard_parts`):
+
+* `keys` lists the key once.
+* `entry` sums `records`, `bytes` and `raw_bytes` over the parts, and lists
+  each part's own entry under `parts`.
+* `shard` returns the parts' rows in part order.
+
+A part that cannot be read, or that links outside the staged snapshot, makes
+the whole layer absent, as one bad shard does. A store fault on a part
+propagates and drops nothing. A manifest from before parts has no `#` key,
+and it reads exactly as before.
+
+**The two remaining drop rules.** The layer's 32 MiB cap and the 256 MiB
+commit ceiling still drop whole groups, in the design's order: the sections'
+body terms (since 2026-12-08), the names index (since 2026-12-27), heuristic
+edges, then all edges, then sections. Each dropped group is named in
+`markdown.truncated`, and the ceiling's drops also go in the top-level
+`truncated`. A `markdown:shard:<layer>/<key>` entry now appears only in a
+manifest written before this change. Such a base makes the next run rebuild
+the layer in full, because a base with `truncated` is never built on.
+
+**The sections' body terms (2026-12-08).** Each section's few distinctive
+body terms are stored as their own layer, `section_terms`. It holds one
+`{id, terms}` row per section, keyed and split into parts as `sections` is,
+under a sixth manifest key, `markdown_terms_shards`, with a `markdown_terms`
+block beside it. They are single tokens, never text. They come from
+`repo_index_markdown._body_terms`, which uses the section's own lines,
+lower-cased words and identifiers, and identifiers whole and split. In a fence
+only identifiers count, at half weight. Stop words are dropped, and so are
+these credential shapes: a token, or a whitespace-delimited word as written
+(`+`, `/` and `=` kept, so a base64 value is not cut into short pieces), that
+holds 16 or more hex digits, 20 or more base64 characters with a letter and a
+digit, `+` or `=`, or one of the shared redaction rules' provider prefixes (mirrored and
+held equal by a test); every line of a PEM block, `-----BEGIN` to `-----END`,
+fenced or not; and the rest of a line after a credential keyword and `:` or
+`=`, an Authorization header or a `Bearer` scheme. The shared rules' line
+check, which drops every token of a line it flags, runs only where
+`swarm_redaction` is installed; the indexer image does not install it, so in
+production these shape checks are the whole filter. A lead is stored empty
+without that check, because a sentence can hold a shape no token check sees;
+a term is one token that passed every check above, so terms are still stored.
+A secret under those lengths, or a run of only letters, `/`, `_` and `-`,
+with no known prefix and after no keyword, is not recognised. They are ranked by TF-IDF over the
+build's sections, with ties broken by the term. The cap is 16 terms and 192
+bytes per section. The key is not `markdown_shards` because an older image's
+checker refuses an unknown layer there. Under its own key, an older reader
+ignores it. The worker's reader exposes the layer as `Snapshot.body_terms()`
+under the same rules as every markdown layer: a symlinked or unreadable part
+makes the layer absent, a store fault propagates, and a missing layer is
+`{}`, never an error. The `index` tool does not serve the layer, so no answer
+prints a term. On this repository it adds 441,898 stored bytes (2,005,388
+raw) to the markdown layer's 2,488,595 (22,124,587 raw), 17.8 percent.
+
+**The names index (2026-12-27).** A name in inline code that no indexed symbol
+answers to, such as a module constant or a function a design only proposes,
+makes no edge. Its sections are kept as a text index instead: the
+`section_names` layer, one `{name, section}` row per name and section. It is
+keyed and split into parts by the section's document, as the body terms are,
+under a seventh manifest key, `markdown_names_shards`, with a `markdown_names`
+block beside it that holds the row count and the caps. It adds no node and no
+edge.
+
+* **What is a name.** A bare identifier of six characters or more, a dotted
+  name, or the part after `path::`. A trailing `()` is ignored. Inline code
+  that resolves to a file or a directory, or that holds anything else (a
+  space, `=`), gives none, and neither do fenced blocks, plain prose or
+  changelogs. A name that one or several symbols answer to is never stored:
+  `docs-for` answers it from the graph.
+* **What is never stored.** Only the name is kept, with no line and no prose.
+  The inline code must come whole through the filter the body terms use (one
+  function, `_checked_lines`), so a PEM block, a base64 value, a long hex
+  value, a provider prefix and whatever follows a credential keyword give no
+  name. The limits of that filter, stated above, apply here too.
+* **The caps**, constants in `repo_index_markdown.py`: 50 sections per name
+  (`MAX_NAME_SECTIONS`, the first in path and line order), 80 characters per
+  name (`MAX_NAME_CHARS`) and 100,000 rows per repository (`MAX_NAME_ROWS`; a
+  name that does not fit goes whole). The rows each cap cut are counted in
+  `markdown.dropped`, as `markdown:names:sections`, `markdown:names:chars` and
+  `markdown:names:rows`. They are not in `markdown.truncated`, so the next
+  run may still build on such a base.
+* **How it is read.** `Snapshot.text_names()` gives `{name: [section id]}`
+  under the body terms' rules: `{}` for an index from before it, a dropped
+  layer or an unreadable part, never an error. The `index` tool does not serve
+  it.
+
+On this repository it holds 21,285 rows for about 8,040 names and adds 267,772
+stored bytes (4,055,924 raw). The section cap cut 326 rows, and the other two
+cut none.
 
 **The write is resumable (revised 2026-10-06, lane IX1).** Blobs go up
 first, the manifest last. A blob already at its content-addressed path is
@@ -1150,7 +1281,12 @@ Why each rule:
   attempt with them, and the graph write never stores it. The worker image
   carries neither swarm_api nor pydantic, so `indexspec` restates the spec;
   `tests/unit/worker/test_index_output_repair.py` holds it to promotion's
-  answers, line for line. The extractor serves its routes in the index's own
+  answers, line for line. Repeated errors of one list field are one line
+  with a count and the first concrete location (`test_map[*].command: ...
+  (300 entries, first test_map.0.command)`), and a list cut at 20 lines ends
+  with `and N more`: on 2026-12-18 the first 20 errors were 20 of 300
+  `test_map.N.command` lines, they hid a `truncated.0` error, and the run
+  failed on it after its one repair turn. The extractor serves its routes in the index's own
   shape (`served_route`: `kind` `http` with method and path, or `export` for
   a Terraform block's address; no null keys), so the agent copies them as
   they are instead of re-mapping 538 rows by hand.
@@ -1234,6 +1370,320 @@ agent `INPUTS_UNAVAILABLE`.
 Phase 2 needs the frozen-contract request in §6.3, because `_CLI_AGENT_INPUTS`
 (`apps/common/swarm_common/profiles.py::_CLI_AGENT_INPUTS`) declares `issue` as the only
 input those profiles take, and swarm-api refuses an undeclared input.
+
+### 4.2a The graph as a shell command: `swarm-lookup` (graph_shape `terse`, 2026-12-06)
+
+**Why it exists.** Measured on this platform: steps that had the code graph
+called it in **62 of 903** cases, while text searches were **53 to 71
+percent** of build-step tool calls. The graph is precise (language-server
+edges, §2.5) but reached the agent as a JSON tool behind a skill, and agents
+work in the shell with `grep` and file reads. `swarm-lookup` gives them the
+same graph in that shape: one command, plain lines, the same answers.
+
+**What it is.** A command on the agent's `PATH`
+(`apps/agent-worker/agent_worker/graphmcp/lookup.py`), installed by the
+claude-code runner only when the workflow switch `graph_shape` is `terse`:
+
+    swarm-lookup def NAME
+    swarm-lookup callers NAME [--depth N]
+    swarm-lookup callees NAME
+    swarm-lookup tests NAME|FILE
+    swarm-lookup importers FILE|MODULE
+    swarm-lookup outline FILE
+    swarm-lookup section FILE NAME|START-END
+    swarm-lookup affected FILE...
+
+and, over the document layer ([document-layer.md](design/document-layer.md),
+"How an agent gets it"), each answer framed as repository text and redacted
+line by line:
+
+    swarm-lookup docs-for [PATH|SYMBOL] [--from-code]
+    swarm-lookup section DOC.md HEADING|ANCHOR|NUMBER|DOC.md#ID [--subtree] [--from-line N]
+    swarm-lookup doc-links DOC.md[#ID] [HEADING]
+    swarm-lookup doc-search WORDS...
+    swarm-lookup overview [PAGE NAME] [--all]
+
+**The edges a document answer shows, by evidence kind.** The Markdown pass
+(`images/agent-runtime-indexer/repo-index/repo_index_markdown.py`, its
+`CONFIDENCE` table) emits these evidence kinds, each with one declared
+confidence:
+
+| edge | evidence | confidence |
+|---|---|---|
+| section links to a file or directory | `link` | 1.0 |
+| section links to a section | `link-anchor` | 1.0 |
+| section names a file (inline code that is a tracked path) | `code-path` | 0.95; 0.8 for a directory |
+| section names a file (a path relative to the doc) | `code-relative` | 0.85 |
+| section names a file (a bare path with a `/` in prose) | `bare-path` | 0.8 |
+| section names a file (a unique path suffix, two segments or more) | `code-path-suffix` | 0.75 |
+| section names a file (a unique basename) | `code-basename` | 0.5 |
+| section names a symbol (`path::qualname` that is a symbol id) | `code-symbol-id` | 0.95 |
+| section names a symbol (a unique qualified name) | `code-qualname` | 0.75 |
+| section names a symbol (`path::name` reached through a suffix, a basename or the end of a qualname) | `code-path-symbol` | 0.75 |
+| section names a symbol (the unique tail of a qualified name) | `code-qualname-tail` | 0.6 |
+| section names a symbol (a bare identifier) | `code-name` | 0.5 |
+| source file names a doc | `code-text` | 0.9 |
+| source file names a section | `code-text-section` | 0.8 |
+
+**`docs-for`** lists the edges the context pack would show: confidence at
+least `DOC_MIN_CONFIDENCE` (0.8, imported from `contextpack.retrieve`, never
+restated in the lookup). The weaker ones are counted on one line per answer,
+by evidence kind, for example `not shown: 4 weaker mentions under confidence
+0.8: 3 code-qualname, 1 code-path-symbol`. Since the extractor added the path
+suffix and qualified-name shapes, a hidden edge is not always a guess from a
+bare word, so the line names what each one is. A subject that is a file
+counts every symbol of the file. A subject that is a class (a `def` kind in
+`MEMBER_KINDS`) also counts the edges to its members, `path#Class.member`:
+a section that names two methods of a class names the class. Each row
+prints the member it links to, and the same confidence gate applies. A
+function or method subject counts only itself. `def` is asked for the kind
+only when the edge shard holds an edge to such a dotted name, so an answer
+with nothing to count costs no extra question. A row prints its section's
+place and heading, which live in the `sections` shard of the document's
+directory: one shard holds every document of `docs/`, about 2,400 rows here.
+docs-for does not page all of it for the few sections its edges name. The
+writer stores a shard's rows grouped by document in path order, and `index`'s
+cursor is an offset into that order, so a few one-page probes find where the
+document's rows start, and only its own pages are read, with just the fields
+the row prints (`DOCS_FOR_FIELDS`). If any named section is not found that
+way, the whole shard is read as before, so no section is missed. Measured on
+a real index of this repository, whole command, median of seven: a class
+subject (`apps/agent-worker/agent_worker/graphmcp/snapshot.py#Snapshot`)
+takes 1.41 s, against 1.36 s on origin/main, which answered UNKNOWN for a class
+and read no section at all (1.04 times). A file subject
+(`apps/agent-worker/agent_worker/graphmcp/snapshot.py`) takes 1.43 s, against
+2.12 s on origin/main.
+
+**When the name is not an indexed symbol (2026-12-27).** `docs-for` falls back
+to the names index ("The names index" above). It lists the sections whose
+inline code holds the name, in the usual rows and pages, each labelled:
+
+    docs/a.md:3-9  Doc > Gate  text match: `GATE_SLOTS` appears in a code span; it is not an indexed symbol
+
+Such a row says the text is there, not that the graph links the two. It has no
+confidence, and it never stands beside an edge: a name with a symbol or any
+edge, a hidden weak one included, answers exactly as it did before. A dotted
+name that ends with the one asked for also matches, as
+`secretrelease.GATE_SLOTS` does for `GATE_SLOTS`, when the name has six
+characters or more. The label prints the name as the section writes it. Whole
+matches come first, then path and line order. A name at the 50-section cap adds
+`not shown: any section past the 50 the index keeps for one name`. The exit code
+is 0, as for any answer with rows. A name with no text match either is UNKNOWN
+(exit 4), as before. The index is read from the staged snapshot only, so a
+served graph has no fallback.
+
+**`doc-search`** ranks a section by BM25F over what its row already stores,
+with no body text: its own heading (weight 1), the headings above it,
+including the document's title (1), its 200-character lead (1.5), and its
+document's path and title (1). Every field has BM25's usual length
+normalisation (`b` 0.75). A score is also scaled by the square root of the
+share of the question's idf the row matches, so a row that repeats one common
+word ranks under one that matches several. The first ten rows hold at most
+three sections of one document (`DOC_FIRST_PER_DOCUMENT`,
+`DOC_DIVERSE_ROWS`); the document's other sections follow in score order on
+later rows and pages, so every match is still reachable.
+
+**Body terms (2026-12-08).** When the index has the `section_terms` layer,
+`doc-search` adds the section's stored body terms as a fifth field, with
+weight 0.5 (`DOC_BODY_WEIGHT`) and `b` 0.75. That is below a heading's 1, so
+a heading that names the question still wins a tie, and above nothing, so a
+section whose body explains the question is found when no heading names it.
+The layer is read from the staged snapshot only, and a term is never printed.
+Without the layer, from an older index, a served graph, or a ceiling that
+dropped it, the four fields rank exactly as before. The unknown answer says
+which search ran: "no heading or lead" without terms, and "no heading, lead
+or stored body term" with them.
+
+On the development set (now 64 questions, 26 of them added for this change:
+sections whose body, not their heading, answers the question), on a real index
+of this repository built with the real indexer (the tree without
+`benchmarks/document-layer`), first-three hits are:
+
+| ranking | the first 38 | the 26 added | all 64 |
+|---|---|---|---|
+| origin/main (61bc233) | 15 | 9 | 24 |
+| with body terms | 19 | 20 | 39 |
+
+A review found that one of the 26 added rows targeted a benchmark gold
+section (docs/design/failure-review.md, heading line 64). It was replaced by a
+question on docs/design/graph-answer-cache.md, heading line 483, and the old
+target joined `BENCHMARK_TARGETS`, so no development row may use it again. The
+replacement was chosen without reading the benchmark, so as with the earlier
+ten, the stored list guards only against the targets the reviews named; it does
+not show that no other added row is a benchmark target. The numbers above were
+measured again after the replacement and after the extractor's credential
+checks were tightened (2026-12-08); before, the table read 19, 19 and 38.
+
+The per-document limit and the coverage scaling were judged again on the 64,
+one constant at a time, on that index. Three sections per document scores 39,
+and so do 2, 4 and 10, so the limit stays at 3. A document's fourth section
+follows the first ten rows in score order, on later rows. A coverage exponent
+of 0.5 scores 39, 1.0 also scores 39, 0.25 scores 37 and 0 scores 38. It stays
+at 0.5, which keeps long questions from favouring rows that match only
+filler words. A body weight of 0.5 scores 39, 0.75 and 1.0 also score 39, and
+0.3 scores 36. It stays at 0.5, the lowest of the best, below the heading.
+Medians of three runs on the index before the replacement, before and after: `doc-search` 2.06 s and 2.49 s
+(1.21 times), `docs-for` 1.76 s and 1.70 s, and `section` 1.33 s and 1.32 s.
+
+The constants were judged on a development set of 38 questions over this
+repository's docs (`tests/unit/worker/graph_lookup_doc_devset.jsonl`). Its
+first version shared nine target sections with the benchmark's questions, and
+a later review named a tenth. Those rows were replaced, and the lookup tests
+keep the ten targets as a stored list that no development row may use. The
+list holds only the targets those reviews named, so it is a guard against
+those ten, not a proof that no other benchmark target is in the set. The
+result was checked on 22 held-out questions written before the judging and
+kept out of the repository. On a real index of this repository (the tree
+without `benchmarks/document-layer`), first-three hits are:
+
+| ranking | development set (38), before the tenth row was replaced | held out (22) | development set (38) as it stands |
+|---|---|---|---|
+| origin/main's BM25 over heading path and lead | 10 | 8 | 14 |
+| this ranking's first constants (heading weight 3, `b` 0.3 for the short fields, the full idf share, two sections per document) | 8 | 7 | 17 with the heading weight on the leaf heading, 15 on both heading fields |
+| this ranking as it ships | 14 | 8 | 16 |
+
+The first constants were under origin/main on both sets at first, so they
+were dropped. A wide range of settings scored 14 and 8; none of the settings
+best on the development set scored more than 8 held out, so the held-out
+result is "no worse than origin/main", not a gain. After the tenth row was
+replaced the constants were judged again on the development set (the held-out
+questions were not re-run): no single change of one constant scores above 16
+(heading weight 3, every weight 1, a lead weight of 2, `b` 0.3 and four
+sections per document score 16; the full share, no share and two sections per
+document 15). The first constants together score one question more under one
+reading, which does not outweigh their held-out loss, so the constants stay.
+A document-level lift, from the headings of the whole document, was tried and
+left out: it put a document's every section above the right one. The
+remaining misses mostly ask in words that only a section's body holds, and
+the index stores no body text.
+
+**`overview --all`** prints a community's name in the command column only
+when the redaction rules find nothing in that printed command. Otherwise, and
+for namesakes, the row opens the page by its id. An ambiguous page name is
+answered through the same page helper as every other list, with the 4 KiB cap
+and the `cut` trailer.
+
+Every answer comes from the graph tool server's own handler,
+`tools.HANDLERS["lookup"]`, over the same delivery as the MCP tools: the
+staged snapshot, or the shared graph service with the step's own ticket
+through the pod's shim. There is no new network path. The output is the same
+for every subcommand:
+
+- The first line names the snapshot's commit and says whether it is behind
+  the checkout.
+- Each result is one line, `path:line  kind  name`, plus a short signature or
+  source line where it helps. Rows are sorted by path, then line, so one
+  snapshot always gives one answer.
+- A page holds at most 60 lines or 6,000 characters by default (`--limit`).
+  The last line says how many results were cut and gives the exact command
+  for the next page.
+- When the list was built from edges that are not all language-server edges,
+  it ends with `possibly incomplete: N of M edges are heuristic`, and callers
+  found through heuristic edges are marked.
+- Rows on paths changed since the snapshot are marked `stale`.
+
+Two cases have their own exit codes, never an empty success: zero results
+print `unknown: not in the index`, and an ambiguous name prints its
+candidates.
+
+**Isolation (invariant 9).** The runner writes the delivery
+(`graph-lookup.json`: the snapshot or the pin, ticket file and service URL,
+and the checkout) and the launcher beside the CLI's settings, outside the
+checkout. The launcher finds that file from its own location. No argument
+names a repository, snapshot, URL or workspace, the command reads no
+environment variable, and the interpreter runs with `-I`. So the command
+reads only what the step's own ticket or staged snapshot allows.
+
+**The switch (invariant 10).** `graph_shape: terse` is one more named value
+of the existing per-workflow switch (`swarm_api.validation
+.DISPATCH_SWITCH_CHOICES`, `graphstage.SHAPES`). It is **off by default**: an
+unset switch is still `skill`, so no deployment's behaviour changes until a
+workflow sets it. With it on:
+
+- the code-graph skill is not written and the `swarm-graph` server is not
+  registered, so none of the ten tool schemas load;
+- the system prompt carries one line (`GRAPH_TERSE_SYSTEM_NOTE`) saying
+  when the command pays: before a grep for an identifier, and before opening
+  a large file;
+- the grep hint hook names the exact command, `swarm-lookup callers NAME`.
+
+The arm is recorded where `graph_shape` already is: `stage.json` and
+`result_summary.switches`. Each step's calls are counted by subcommand under
+`lookup`, beside `families` in the runner's `tool_calls` metric. The counts
+carry across runner processes like the family counts do. Nothing here creates
+infrastructure demand: the command runs inside the agent's existing
+container, against the snapshot or service the step already has.
+
+#### The answer with the grep or the read: `terse-hooks` (2026-12-06)
+
+**Why.** A command the agent must remember to run is still skipped. Steps
+that had the graph called it in 62 of 903 cases, while text searches were 53
+to 71 percent of build-step tool calls. On 20 symbols, a text search answered
+with about 13,400 tokens and 34 false caller hits; terse index lines answered
+with under 8,000 tokens and none. So the answer has to arrive at the moment of
+the grep or the read, not wait to be asked for.
+
+**What.** `graph_shape: terse-hooks` is its own value of the switch, so the
+experiment has lookups alone (`terse`) and lookups plus hooks as separate
+arms. It is off by default, and a misspelled value is refused like any other.
+With it on, everything `terse` does stays on, and the claude-code runner adds
+two PreToolUse hooks (`runners/graph_lookup_hook.py`, the logic in
+`apps/agent-worker/agent_worker/graphmcp/lookup_hooks.py`):
+
+- **The search hook.** It runs on a Grep call, or a Bash `grep` or `rg`,
+  whose pattern is one identifier-shaped name, by the same rule the grep hint
+  uses. It attaches the definition line, then callers and tests as
+  `file:line` lines. The first line says the answer comes from the code index,
+  at which commit, and whether the index is behind. Then come the command's
+  own `possibly incomplete` and `stale` marks. The last line is the exact
+  `swarm-lookup` command for the rest, with its `--offset`. A regular
+  expression, a phrase, an unknown name or an ambiguous name gets nothing.
+- **The read hook.** It runs on a whole-file read: the Read tool with no
+  offset or limit, or `cat` of exactly one file. When the file has over 400
+  lines and the index covers it, the hook attaches the outline (symbols with
+  line ranges, at most 40 lines) and one line naming `swarm-lookup section
+  FILE NAME`.
+
+Both answers are `lookup.answer` over `lookup.Graph`, the command's own
+parser, handler and formatting, through the same delivery.
+
+**Limits** (named constants in `lookup_hooks.py`, each with its reason):
+
+| Limit | Value |
+|---|---|
+| Time for one answer (`HOOK_SECONDS`); past it, nothing is attached | 2 seconds |
+| One search attachment (`SEARCH_MAX_LINES`, `SEARCH_MAX_CHARS`) | 12 lines, 1,200 characters |
+| Smallest file outlined (`READ_MIN_LINES`) | over 400 lines |
+| Outline length (`OUTLINE_MAX_LINES`) | 40 symbol lines |
+| Attachments per step (`MAX_ATTACHMENTS`); then the hooks stay silent | 20 |
+
+Each name and each file is answered once per step. The cap also counts the
+attachments of the attempt's earlier runner processes, carried in the ceiling
+state; the once-per-name memory starts afresh in a restarted runner process.
+When the step's own graph
+delivery failed, nothing is attached for the rest of the step. The hook's
+time is the search's time, so the time limit is strict. A large snapshot that
+cannot be opened and asked within 2 seconds attaches nothing, and the
+`skipped_time` count shows it.
+
+**Never blocks or alters the call.** The only output is
+`hookSpecificOutput.additionalContext`. The hooks never write `updatedInput`
+or a permission decision. They exit 0 on every path, and a failure writes
+nothing, so the call runs as asked.
+
+**Isolation (invariant 9).** The hook's one argument is its state file,
+beside the CLI's settings. The delivery it reads is the `graph-lookup.json`
+beside that file, the same one `swarm-lookup` reads. It reads no environment
+variable and runs with `-I`. Nothing in the tool call names a repository: a
+Grep's `path` is ignored, and a read is answered only for a file inside the
+delivery's own checkout.
+
+**Counts.** Each step's counts go under `lookup_hooks`, beside `lookup` in
+the `tool_calls` metric: attachments by hook (`search`, `read`), and
+`skipped_time`, `skipped_cap`, `skipped_unknown`, `skipped_ambiguous` and
+`skipped_unavailable`. A step without the hooks reports `null`. The counts
+carry across runner processes like the lookup counts do. A strict mode that
+refuses a first search or read is not built.
 
 ### 4.3 "What tests should run for this diff"
 

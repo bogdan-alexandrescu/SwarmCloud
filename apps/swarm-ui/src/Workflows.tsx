@@ -208,6 +208,9 @@ import { NeedsYou, StepRetryButton, mergeHeldBecause, type MergeNeed } from './w
 import { StageGrid, chipKindOf, chipTimeOf, parkReasonsOf, pullRequestOf, stageGridOf, tallyOf, walkStage } from './work/StageGrid'
 import { LineageStrip, lineageOf } from './work/Lineage'
 import { WorkflowNeedsCard, WorkflowQuestions, jumpToQuestions } from './WorkflowQuestions'
+import { InfoTip } from './InfoTip'
+import { LinkNotice } from './routeParam'
+import { readParam, writeParam, type LinkNoticeData } from './routeParams'
 import {
   anyRunning,
   bucketCounts,
@@ -229,6 +232,7 @@ import {
   stepsRead,
   workflowDuration,
   workflowHref,
+  workflowQueryRefused,
   workflowQueryString,
   WORKFLOW_SORTS,
   type BucketFilter,
@@ -303,7 +307,10 @@ import {
  * comments on each are the reasons they sit there; they did not change when
  * the screen split into a list and a page per workflow (Workflows V2).
  */
-function useBoardStores() {
+function useBoardStores(
+  at: { readonly workflowId: string | null; readonly stepId: string | null },
+  writePick: (workflowId: string, stepId: string | null) => void,
+) {
   // Same reason as AgentDetail's: `Screen` keeps its retry nonce to itself, so
   // a mutation inside the board (stopping a step, cancelling the workflow)
   // needs a key bump to make the board re-read. Without it the node a moment
@@ -334,10 +341,29 @@ function useBoardStores() {
   // workflow's own widest stage.
   const [zooms, setZooms] = useState<Record<string, ZoomChoice>>({})
 
-  // THE PICKED STEP, ONE FOR THE WHOLE BOARD. Board-wide because the second
-  // scrubber MOVES it between workflows; `focus` says which scrub control the
-  // inspector should take focus on when it arrives.
-  const [pick, setPick] = useState<PickedStep | null>(null)
+  // THE PICKED STEP, ONE FOR THE WHOLE BOARD, IS THE ADDRESS'S `?pick=<step_id>`
+  // on the page's workflow (issue 523): a pasted link opens the inspector on
+  // it and Back closes it. Board-wide because the second scrubber MOVES it
+  // between workflows, which is a navigation to the other workflow's page
+  // carrying the pick. Only `focus` -- which scrub control the inspector takes
+  // focus on when it arrives -- is held here: it is not where the reader is.
+  const [scrubFocus, setScrubFocus] = useState<ScrubFocus>(null)
+  const pick = useMemo<PickedStep | null>(
+    () => (at.workflowId === null || at.stepId === null ? null : { workflowId: at.workflowId, stepId: at.stepId, focus: scrubFocus }),
+    [at.workflowId, at.stepId, scrubFocus],
+  )
+  const choosePick = useCallback(
+    (next: PickedStep | null) => {
+      setScrubFocus(next?.focus ?? null)
+      if (next === null) {
+        if (at.workflowId !== null && at.stepId !== null) writePick(at.workflowId, null)
+        return
+      }
+      if (next.workflowId === at.workflowId && next.stepId === at.stepId) return
+      writePick(next.workflowId, next.stepId)
+    },
+    [at.workflowId, at.stepId, writePick],
+  )
 
   // WHAT EACH RECORDED STOP ANSWERED, keyed by workflow id (overview-agents-84),
   // up here for the stages' reason: the stop's own reload remounts `Screen`,
@@ -359,7 +385,7 @@ function useBoardStores() {
     zooms,
     chooseZoom,
     pick,
-    choosePick: setPick,
+    choosePick,
     cancels,
     recordCancel,
   }
@@ -394,37 +420,99 @@ export function WorkflowsScreen({
   onView,
 }: {
   view?: string | null
-  onView?: (view: string) => void
+  /** The app's router: `push` adds a Back step; without it the route changes in place. */
+  onView?: (view: string, opts?: { push?: boolean }) => void
 } = {}) {
   const [localView, setLocalView] = useState<string>(view ?? '')
   const current = onView !== undefined ? (view ?? '') : localView
-  const setView = useCallback((v: string) => (onView !== undefined ? onView(v) : setLocalView(v)), [onView])
-  const query = useMemo(() => parseWorkflowQuery(current), [current])
-  const choose = useCallback((next: WorkflowQuery) => setView(workflowQueryString(next)), [setView])
-  // ANOTHER WORKFLOW, OR ANOTHER VIEW OF ONE, IS A NEW HISTORY ENTRY (live QA
-  // WF-7 and WF-17, 2026-10-11). `onView` is a route change the app writes
-  // with `replaceState`, which is right for a filter or a sort, so moving to
-  // an older workflow with the same-step scrubber, or from Table to Changes,
-  // replaced the entry and Back skipped the page the reader had been on. The
-  // new address is pushed first; the app's normalising write then finds it
-  // already in the bar. Only with an app router: a screen that keeps its own
-  // address (`onView` absent) has no history to push to.
-  const go = useCallback(
-    (next: WorkflowQuery) => {
-      if (onView !== undefined && next.wf !== null && typeof window !== 'undefined') {
-        const href = workflowHref(next.wf, next, next.tab)
-        if (`${window.location.pathname}${window.location.search}` !== href) window.history.pushState(null, '', href)
-      }
-      setView(workflowQueryString(next))
+  // A TAB, ANOTHER WORKFLOW OR AN OPENED ITEM PUSHES, so Back undoes it; a
+  // filter, a sort or paging replaces (issue 520's rule, routeParams.ts).
+  // Written through the app's router alone (issue 523): the screen never
+  // touches the browser's history itself. A screen that keeps its own address
+  // (`onView` absent) has no history to push to.
+  const setView = useCallback(
+    (v: string, push = false) => {
+      if (onView === undefined) setLocalView(v)
+      else if (push) onView(v, { push: true })
+      else onView(v)
     },
-    [onView, setView],
+    [onView],
+  )
+  const query = useMemo(() => parseWorkflowQuery(current), [current])
+  // WHAT THE LINK CARRIED THAT THE SCREEN WILL NOT TAKE: one 'Ignored x=y', and the default drawn.
+  const refused = useMemo<LinkNoticeData | null>(() => {
+    const pairs = workflowQueryRefused(current)
+    return pairs.length === 0 ? null : { kind: 'ignored', pairs }
+  }, [current])
+  const notice = refused === null ? null : <LinkNotice notice={refused} />
+  // THE OPENED ITEMS AND THE PAGING BESIDE THE QUERY (issue 523): the step
+  // picked on a workflow's page (`pick`), the list row open in the inspector
+  // (`open`) and how many older pages the list read (`older`).
+  const pickId = readParam('work/workflows', current, 'pick')
+  const openId = readParam('work/workflows', current, 'open')
+  const olderRaw = readParam('work/workflows', current, 'older')
+  const olderPages = olderRaw !== null && /^\d{1,4}$/.test(olderRaw) ? Number(olderRaw) : 0
+  // The query written canonically, with the opened items that still apply:
+  // the pick on the same workflow (or the one given, for the same-step
+  // scrubber's move), the list's open row and its older pages on the list.
+  const withOpened = useCallback(
+    (next: WorkflowQuery, pick?: string | null): string => {
+      let qs = workflowQueryString(next)
+      if (next.wf !== null) {
+        const kept = next.wf === query.wf ? pickId : null
+        const p = pick === undefined ? kept : pick
+        if (p !== null) qs = writeParam(qs, 'pick', p)
+      } else {
+        if (openId !== null) qs = writeParam(qs, 'open', openId)
+        if (olderRaw !== null) qs = writeParam(qs, 'older', olderRaw)
+      }
+      return qs
+    },
+    [query.wf, pickId, openId, olderRaw],
+  )
+  const choose = useCallback((next: WorkflowQuery) => setView(withOpened(next)), [setView, withOpened])
+  // ANOTHER WORKFLOW, OR ANOTHER VIEW OF ONE, IS A NEW HISTORY ENTRY (live QA
+  // WF-7 and WF-17, 2026-10-11): moving to an older workflow with the
+  // same-step scrubber, from Table to Changes, or from a stage's tally to the
+  // Table at that stage, so Back returns to the page the reader had been on.
+  const go = useCallback(
+    (next: WorkflowQuery, pick?: string | null) => setView(withOpened(next, pick), true),
+    [setView, withOpened],
   )
   // THE CHANGES TAB'S STEP FILTER AND OPEN FILE (`?step=&file=`) ride on the
   // address beside the query, and only on that tab: any other choice is
-  // written by `workflowQueryString`, which drops them.
+  // written by `workflowQueryString`, which drops them. Opening another file
+  // is an opened item and pushes, so Back returns to the previous file; the
+  // step chip alone is a filter and replaces.
   const changesAt = useMemo(() => changesAtOf(current), [current])
-  const chooseChanges = useCallback((at: ChangesAt) => setView(withChangesAt(workflowQueryString(query), at)), [setView, query])
-  const stores = useBoardStores()
+  const chooseChanges = useCallback(
+    (at: ChangesAt) => setView(withChangesAt(withOpened(query), at), at.file !== changesAt.file),
+    [setView, withOpened, query, changesAt.file],
+  )
+  // The picked step: on this page's workflow it is `pick=`, pushed (and
+  // removed, pushed, so Back reopens it); in another, that workflow's page.
+  const writePick = useCallback(
+    (workflowId: string, stepId: string | null) => {
+      if (workflowId !== query.wf) {
+        go({ ...query, wf: workflowId, stage: null, stepState: null }, stepId)
+        return
+      }
+      const next = writeParam(current, 'pick', stepId)
+      if (next !== current) setView(next, true)
+    },
+    [query, current, go, setView],
+  )
+  const stores = useBoardStores({ workflowId: query.wf, stepId: pickId }, writePick)
+  // The list row open in the inspector (`open=`), pushed; and the number of
+  // older pages read (`older=`), replaced.
+  const openRow = useCallback(
+    (wfId: string | null) => {
+      const next = writeParam(current, 'open', wfId)
+      if (next !== current) setView(next, true)
+    },
+    [current, setView],
+  )
+  const askOlder = useCallback((n: number) => setView(writeParam(current, 'older', String(n))), [current, setView])
   const name = useRecentName(query.wf)
 
   if (query.wf !== null) {
@@ -440,6 +528,7 @@ export function WorkflowsScreen({
     // rule (V103), which that link used to.
     return (
       <div className="wfp-screen">
+        {notice}
         <Screen
           key={`wf:${id}:${stores.reloads}`}
           // THE PAGE IS TITLED BY THE WORKFLOW'S NAME (archived issue 503: the id was the
@@ -479,6 +568,8 @@ export function WorkflowsScreen({
   }
 
   return (
+    <>
+      {notice}
     <Screen
       key={`list:${stores.reloads}`}
       title="Workflows"
@@ -505,8 +596,21 @@ export function WorkflowsScreen({
         link: { href: '#work/new-workflow', label: 'Submit a workflow' },
       }}
     >
-      {(d) => <WorkflowList board={d} query={query} choose={choose} go={go} reload={stores.reload} />}
+      {(d) => (
+        <WorkflowList
+          board={d}
+          query={query}
+          choose={choose}
+          go={go}
+          reload={stores.reload}
+          openId={openId}
+          onOpen={openRow}
+          olderPages={olderPages}
+          onOlderPages={askOlder}
+        />
+      )}
     </Screen>
+    </>
   )
 }
 
@@ -634,7 +738,7 @@ export async function loadWorkflowPage(id: string): Promise<Result<WorkflowBoard
   if (one.status === 'ok' || one.status === 'stale') {
     const data: WorkflowBoard = {
       workflows: [one.data.workflow],
-      taskById: new Map(one.data.tasks.map((t) => [t.id, t])),
+      taskById: new Map((one.data.tasks ?? []).map((t) => [t.id, t])),
       statesDetail: null,
     }
     return one.status === 'ok'
@@ -5712,6 +5816,10 @@ function WorkflowList({
   choose,
   go,
   reload,
+  openId,
+  onOpen,
+  olderPages,
+  onOlderPages,
 }: {
   board: WorkflowBoard
   query: WorkflowQuery
@@ -5720,10 +5828,18 @@ function WorkflowList({
   go: (q: WorkflowQuery) => void
   /** Read the list again, after the Needs-you bar acted. */
   reload: () => void
+  /** The row open in the inspector, from the address (`open=`); null when none. */
+  openId: string | null
+  /** Open a row in the inspector, or close it (null): a pushed entry. */
+  onOpen: (id: string | null) => void
+  /** How many older pages the address says were read (`older=`). */
+  olderPages: number
+  /** Record how many older pages are read (replaced). */
+  onOlderPages: (n: number) => void
 }) {
   // THE ROWS: the board's newest 100, and every older page the reader asked
   // for (WF-2). Everything below -- counts, sorts, search -- is over these.
-  const older = useOlderWorkflows(board)
+  const older = useOlderWorkflows(board, olderPages, onOlderPages)
   const all = older.all
   // THE STEPS' STATES ARE IN THE LIST READ ITSELF (console load speed, owner's
   // pick 2026-11-01): each step carries its task's block, joined by
@@ -5741,7 +5857,10 @@ function WorkflowList({
     () => new Map(all.map((w) => [w.workflow_id, workflowName(w, taskById)] as const)),
     [all, taskById],
   )
-  const [picked, setPicked] = useState<string | null>(null)
+  // THE PICKED ROW IS THE ADDRESS'S `open=` (issue 523), so a reload keeps
+  // the inspector open on it; an id not among the rows read keeps the key
+  // and opens nothing until its row is read.
+  const picked = openId
   const needItems = useMemo(
     () =>
       listNeedItems(all, taskById, (w) => listRowName(w.workflow_id, labels.get(w.workflow_id) ?? null, stepsRead(w, taskById)).name),
@@ -5843,7 +5962,7 @@ function WorkflowList({
                   query={query}
                   now={now}
                   picked={w.workflow_id === picked}
-                  onPick={() => setPicked((p) => (p === w.workflow_id ? null : w.workflow_id))}
+                  onPick={() => onOpen(picked === w.workflow_id ? null : w.workflow_id)}
                 />
               ))}
             </tbody>
@@ -5881,7 +6000,7 @@ function WorkflowList({
           </a>
         )
       }
-      onClose={() => setPicked(null)}
+      onClose={() => onOpen(null)}
       phoneOpen={open !== null}
       backLabel="Workflows"
     >
@@ -5910,6 +6029,13 @@ export function listMatches(w: Workflow, label: string | null, query: WorkflowQu
   return w.steps.some((s) => typeof s.task_id === 'string' && s.task_id.toLowerCase().includes(needle))
 }
 
+/**
+ * AT MOST THIS MANY OLDER PAGES ARE READ AGAIN WHEN A LINK OPENS WITH
+ * `older=<n>`: ten pages of 100 is the most a pasted address may make the
+ * list read before it draws, and the button reads on past it.
+ */
+const OLDER_PAGES_ON_OPEN = 10
+
 /** Where the older-workflow read is. */
 type OlderRead = { kind: 'idle' } | { kind: 'reading' } | { kind: 'failed'; detail: string }
 
@@ -5925,12 +6051,18 @@ type OlderRead = { kind: 'idle' } | { kind: 'reading' } | { kind: 'failed'; deta
  * older pages, which start after the row the first read ended on. The board's
  * own copy wins for any workflow it still holds: it is the fresher read.
  */
-function useOlderWorkflows(board: WorkflowBoard): {
+function useOlderWorkflows(
+  board: WorkflowBoard,
+  asked: number,
+  onAsked: (n: number) => void,
+): {
   all: readonly Workflow[]
   more: (() => void) | null
   read: OlderRead
 } {
   const [kept, setKept] = useState<readonly Workflow[]>([])
+  // How many older pages this mount has read.
+  const [pagesRead, setPagesRead] = useState(0)
   // Undefined: no older page read yet, so the board's own token says what is next.
   const [token, setToken] = useState<string | null | undefined>(undefined)
   const [read, setRead] = useState<OlderRead>({ kind: 'idle' })
@@ -5943,7 +6075,7 @@ function useOlderWorkflows(board: WorkflowBoard): {
   }, [])
   const next = token === undefined ? (board.nextPageToken ?? null) : token
   const reading = read.kind === 'reading'
-  const more = useCallback(() => {
+  const readOlder = useCallback(() => {
     if (next === null || reading) return
     const held = board.workflows
     setRead({ kind: 'reading' })
@@ -5953,6 +6085,7 @@ function useOlderWorkflows(board: WorkflowBoard): {
         const page = r.status === 'empty' ? [] : r.data.workflows
         setKept((k) => [...new Map([...k, ...held, ...page].map((w) => [w.workflow_id, w] as const)).values()])
         setToken(r.status === 'empty' ? null : (r.data.next_page_token ?? null))
+        setPagesRead((n) => n + 1)
         setRead({ kind: 'idle' })
       } else if (r.status === 'error') {
         setRead({ kind: 'failed', detail: r.error.message })
@@ -5961,6 +6094,20 @@ function useOlderWorkflows(board: WorkflowBoard): {
       }
     })
   }, [next, reading, board.workflows])
+  // THE OLDER PAGES ARE IN THE ADDRESS (`older=<n>`, issue 523), so a reload
+  // reads the same pages again: on mount, n pages in turn, each following the
+  // last one's token, at most OLDER_PAGES_ON_OPEN, stopping where no token is
+  // left or a read fails (the failure is said, and the button reads on).
+  const target = Math.min(asked, OLDER_PAGES_ON_OPEN)
+  useEffect(() => {
+    if (pagesRead < target && next !== null && read.kind === 'idle') readOlder()
+  }, [pagesRead, target, next, read.kind, readOlder])
+  // A press is one more page: written (replaced, paging) and read at once.
+  const more = useCallback(() => {
+    if (next === null || reading) return
+    onAsked(Math.max(asked, pagesRead) + 1)
+    readOlder()
+  }, [next, reading, onAsked, asked, pagesRead, readOlder])
   const all = useMemo(() => {
     if (kept.length === 0) return board.workflows
     const ids = new Set(board.workflows.map((w) => w.workflow_id))
@@ -6517,7 +6664,9 @@ function WorkflowPage({
       onView: (v) => go({ ...query, tab: v, stage: null, stepState: null }),
       onOpen: (target, v) => go({ ...query, wf: target, tab: v, stage: null, stepState: null }),
       filter: query.tab === 'table' && query.stage !== null && query.stepState !== null ? { level: query.stage, word: query.stepState } : null,
-      onStageTable: (level, word) => choose({ ...query, tab: 'table', stage: level, stepState: word }),
+      // A STAGE'S TALLY OPENS THE TABLE AT THAT STAGE AS A NEW ENTRY (issue
+      // 523), as the tab strip does, so Back returns to the Graph.
+      onStageTable: (level, word) => go({ ...query, tab: 'table', stage: level, stepState: word }),
       onClearFilter: () => choose({ ...query, stage: null, stepState: null }),
     }),
     [id, query, choose, go],
@@ -6616,6 +6765,8 @@ function Board({
   // THE PICKED STEP is the board store's, so it outlives the remount a stop
   // and reload causes; a pick in another workflow is not this page's.
   const picked = pick !== null && pick.workflowId === id && workflow.steps.some((s) => s.step_id === pick.stepId) ? pick.stepId : null
+  // A `pick=` NAMING A STEP THIS WORKFLOW DOES NOT HAVE (issue 523): said once, and no inspector opened on it.
+  const pickMissing = pick !== null && pick.workflowId === id && picked === null
   const shape = useMemo(() => stageGridOf(workflow.steps), [workflow.steps])
   const lin = useMemo(() => lineageOf(workflow, taskById), [workflow, taskById])
   // AT 1280 THE INSPECTOR STARTS FOLDED (graph-notes.md, D·8b), so the grid's
@@ -6666,10 +6817,10 @@ function Board({
       const at = siblings.ids.indexOf(id)
       const target = siblings.ids[at + delta]
       if (at < 0 || target === undefined) return
-      focus.onOpen(target, focus.view)
+      // The move is one navigation: the target workflow's page, in this view, carrying the pick.
       choosePick({ workflowId: target, stepId: picked, focus: delta < 0 ? 'newer' : 'older' })
     },
-    [picked, siblings, id, focus, choosePick],
+    [picked, siblings, id, choosePick],
   )
   const onFocused = useCallback(() => {
     if (pick !== null && pick.focus !== null) choosePick({ ...pick, focus: null })
@@ -6689,6 +6840,7 @@ function Board({
   const view = focus.view
   const main = (
     <div className="wfp wfp-main">
+      {pickMissing && <LinkNotice notice={STEP_NOT_FOUND} />}
       <WorkflowHead workflow={workflow} taskById={taskById} usage={usage} now={now} />
       <WorkflowNeedsCard items={needItems} workflow={workflow} taskById={taskById} onChanged={reload} />
       <div className="wfp-viewbar">
@@ -6857,6 +7009,9 @@ function Board({
     </Inspector>
   )
 }
+
+/** What a `pick=` naming no step of the workflow says. */
+const STEP_NOT_FOUND: LinkNoticeData = { kind: 'not-found', thing: 'Step' }
 
 /** The Table's stage filter that keeps every state: what a stage's tally on the grid opens. */
 export const STAGE_ANY_STATE = 'any state'
@@ -7252,12 +7407,17 @@ function WorkflowOverview({
       </dl>
       <details className="wfp-details">
         <summary>Policy</summary>
+        {/* ONE SHORT LINE (issue 439): the policy in full is behind the (i), word for word. */}
         <p>
-          A step runs once every step it depends on is done.{' '}
-          {keepGoing
-            ? 'A failed step does not stop the others; the steps that depend on it wait on it.'
-            : 'A failed step stops the workflow: no step after it starts.'}{' '}
-          This is what the workflow was submitted with: configuration, not an outcome.
+          Configuration, not an outcome{' '}
+          <InfoTip
+            about="the policy"
+            tip={`A step runs once every step it depends on is done. ${
+              keepGoing
+                ? 'A failed step does not stop the others; the steps that depend on it wait on it.'
+                : 'A failed step stops the workflow: no step after it starts.'
+            } This is what the workflow was submitted with: configuration, not an outcome.`}
+          />
         </p>
       </details>
       <details className="wfp-details">
@@ -7440,19 +7600,22 @@ function CopyLink() {
 }
 
 /** What cancelling would do, step by step, from the states on this read. */
-function cancelConsequence(workflow: Workflow, taskById: ReadonlyMap<string, Task> | null): string {
-  let live = 0
-  let waiting = 0
-  let unstarted = 0
-  let unread = 0
+/** The steps a stop would touch, by what it does to them: never started, waiting, running, or not read. */
+function cancelCounts(workflow: Workflow, taskById: ReadonlyMap<string, Task> | null): { unstarted: number; waiting: number; live: number; unread: number } {
+  const c = { unstarted: 0, waiting: 0, live: 0, unread: 0 }
   for (const s of workflow.steps) {
     const st = stepState(s, taskById)
-    if (st.kind === 'unstarted') unstarted += 1
-    else if (st.kind === 'unknown') unread += 1
+    if (st.kind === 'unstarted') c.unstarted += 1
+    else if (st.kind === 'unknown') c.unread += 1
     else if (TERMINAL_STATES.has(st.state)) continue
-    else if (STATE_MARK[st.state].hue === 'live') live += 1
-    else waiting += 1
+    else if (STATE_MARK[st.state].hue === 'live') c.live += 1
+    else c.waiting += 1
   }
+  return c
+}
+
+function cancelConsequence(workflow: Workflow, taskById: ReadonlyMap<string, Task> | null): string {
+  const { live, waiting, unstarted, unread } = cancelCounts(workflow, taskById)
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`
   const parts: string[] = []
   if (unstarted > 0) parts.push(`${n(unstarted, 'step')} not started will never start`)
@@ -7465,6 +7628,27 @@ function cancelConsequence(workflow: Workflow, taskById: ReadonlyMap<string, Tas
   if (unread > 0) parts.push(`${n(unread, 'step')} whose state was not read ${unread === 1 ? 'is' : 'are'} asked to stop too`)
   const head = parts.length === 0 ? 'Every step has already ended; nothing is left to cancel.' : `${parts.join('; ')}.`
   return `${head} Steps that finished keep their results.`
+}
+
+/**
+ * THE STOP'S CONSEQUENCE, AS ONE SHORT LINE (issue 439: a write to a live
+ * system stays visible): what stops, what is cancelled and what is kept, as
+ * facts; `cancelConsequence`'s sentence says it in full behind the (i), word
+ * for word.
+ */
+function CancelConsequence({ workflow, taskById }: Readonly<{ workflow: Workflow; taskById: ReadonlyMap<string, Task> | null }>) {
+  const facts: string[] = []
+  const { live, waiting, unstarted, unread } = cancelCounts(workflow, taskById)
+  if (unstarted > 0) facts.push(`${unstarted} unstarted cancelled`)
+  if (waiting > 0) facts.push(`${waiting} waiting cancelled`)
+  if (live > 0) facts.push(`${live} running ${live === 1 ? 'stops' : 'stop'}`)
+  if (unread > 0) facts.push(`${unread} not read ${unread === 1 ? 'stops' : 'stop'}`)
+  facts.push(facts.length === 0 ? 'nothing left to cancel' : 'results kept')
+  return (
+    <p className="wfp-confirm-line">
+      {facts.join(' · ')} <InfoTip about="stopping" tip={cancelConsequence(workflow, taskById)} />
+    </p>
+  )
 }
 
 /**
@@ -7560,7 +7744,7 @@ export function CancelWorkflow({
             busy={phase === 'sending' ? 'Stopping…' : false}
             error={phase === 'failed' && error !== null ? `The stop was not recorded: ${error}` : undefined}
           >
-            <p>{cancelConsequence(workflow, taskById)}</p>
+            <CancelConsequence workflow={workflow} taskById={taskById} />
           </TypedConfirm>
         )}
       </>
@@ -7568,7 +7752,7 @@ export function CancelWorkflow({
   }
   return (
     <div className="wfp-confirm" role="group" aria-label="Confirm cancelling this workflow">
-      <p>{cancelConsequence(workflow, taskById)}</p>
+      <CancelConsequence workflow={workflow} taskById={taskById} />
       {phase === 'failed' && error !== null && (
         <p className="wfp-confirm-err" role="alert">
           The stop was not recorded: {error}

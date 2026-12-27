@@ -29,7 +29,7 @@
  * read and a member's refusal draw no Requests at all, since neither may
  * decide one.
  */
-import { useCallback, useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   answerQuestion,
   approveApproval,
@@ -57,6 +57,7 @@ import { guidePath } from './guidePaths'
 import { handoffOf, humanReady, needsYou, ownerQuestionsHold, type HeldQuestion } from './Handoff'
 import { LiveControl } from './LiveBrowser'
 import { WorkLists } from './HomeWorkLists'
+import { InfoTip } from './InfoTip'
 import { browserTabPath } from './LiveThumb'
 import { doneCount, SetupCard, stepRequired } from './Onboarding'
 import { agentPath } from './OverviewRegions'
@@ -65,7 +66,8 @@ import { lentToRow, waitingRequests, type WaitingRequest } from './People'
 import type { LendableAccount, PeopleDoc, Profile, ScopedPeopleDoc, Stats, Task } from './types'
 import './styles/home.css'
 
-export { HOME_JUMPS } from './homeJumps'
+import { HOME_JUMPS } from './homeJumps'
+export { HOME_JUMPS }
 
 /** How many of the person's newest tasks Home reads: one page, the size the Agents list asks for. */
 export const HOME_TASK_LIMIT = 100
@@ -203,11 +205,11 @@ function Head({ title, count, why, action }: { title: string; count?: number | n
           </em>
         )}
       </h2>
+      {/* THE NOTE BEHIND AN (i) (issue 439): a `?` fold drew it on the card as a paragraph once opened. */}
       {why !== undefined && (
-        <details className="hm-why">
-          <summary aria-label={`About ${title}`}>?</summary>
-          <p>{why}</p>
-        </details>
+        <span className="hm-why">
+          <InfoTip about={title} tip={why} />
+        </span>
       )}
       {action}
     </div>
@@ -223,14 +225,38 @@ function Refused({ error, what }: { error: ApiError; what: string }) {
   )
 }
 
+/**
+ * A jump to one of the page's sections (issue 522, row 31): a real
+ * `href="#<id>"`, so cmd-click and Copy link carry it, and a plain click that
+ * writes the fragment in place (replaceState: a scroll within the page is no
+ * history entry) and scrolls there.
+ */
 function jump(id: string): { href: string; onClick: (e: { preventDefault: () => void }) => void } {
   return {
     href: `#${id}`,
     onClick: (e) => {
       e.preventDefault()
-      document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      window.history.replaceState(window.history.state, '', `#${id}`)
+      document.getElementById(id)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
     },
   }
+}
+
+/**
+ * THE PAGE OPENS AT ITS #SECTION (issue 522, row 31): a reload, Back or a
+ * pasted `/#home-work` scrolls to that section once, after the reads it waits
+ * on have drawn it (scrolled at the first frame, the cards above it would
+ * grow and push it away). A fragment that names no section is left alone.
+ */
+function useOpenAtSection(drawn: boolean): void {
+  const done = useRef(false)
+  useEffect(() => {
+    if (done.current || !drawn) return
+    done.current = true
+    const id = window.location.hash.replace(/^#/, '')
+    if (!HOME_JUMPS.some((j) => j.id === id)) return
+    document.getElementById(id)?.scrollIntoView?.({ block: 'start' })
+  }, [drawn])
 }
 
 // ---------------------------------------------------------------- reads
@@ -284,6 +310,7 @@ export function HomeScreen({ now: fixedNow }: { now?: number } = {}) {
   const approvalsR = useLoad(readApprovals, round)
   const peopleR = useLoad(readPeople, round)
   const profileR = useLoad(readProfile, round)
+  useOpenAtSection(tasksR !== null && approvalsR !== null && peopleR !== null && profileR !== null)
 
   // WHAT WAS DECIDED HERE LEAVES AT ONCE: the next read would drop it too, a
   // poll later; until then the item is gone and its count has dropped.

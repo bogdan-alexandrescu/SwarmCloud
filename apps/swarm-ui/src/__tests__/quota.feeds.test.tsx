@@ -6,7 +6,7 @@
 // the pool it feeds (`honesty.admin.test.tsx`, CP-8). What this file adds:
 //
 //   * the Feeds pool link lands on THAT pool's row on Pools
-//     (`#capacity/pools?pool=provider:X:tenant:Y`), where `Set by` says which
+//     (`/capacity/pools?pool=provider:X:tenant:Y`), where `Set by` says which
 //     figure binds;
 //   * `setBy` has a term of its own for the 0 a quota STATE forces
 //     (EXHAUSTED, DISABLED or COOLDOWN drive `quota_derived_limit` to 0,
@@ -59,7 +59,7 @@ describe('Provider quota links each row to the pool its cap feeds (#128)', () =>
     render(<QuotaDetailScreen />)
     const [th] = await screen.findAllByRole('rowheader', { name: 'research' }, WAIT)
     const link = th!.closest('tr')!.querySelector('td[data-label="Feeds pool"] a')!
-    expect(link.getAttribute('href')).toBe(`#capacity/pools?pool=${encodeURIComponent('provider:anthropic:tenant:research')}`)
+    expect(link.getAttribute('href')).toBe(`/capacity/pools?pool=${encodeURIComponent('provider:anthropic:tenant:research')}`)
   })
 })
 

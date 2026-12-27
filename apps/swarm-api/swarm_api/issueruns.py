@@ -500,6 +500,14 @@ MAX_VERIFICATION_BYTES = 64 * 1024
 MAX_VERIFICATION_CHARS = 20_000
 #: `IssueRun.outcome` of a DONE run whose build found nothing to change.
 OUTCOME_ALREADY_ON_MAIN = "already_on_main"
+#: `IssueRun.outcome` of an `auto_merge` run whose green head a person pushed
+#: (archived issue 474): a person on the pull request, or a plain lane a
+#: person dispatched onto the run's branch. The run submitted no merge; the
+#: pull request is left open and green for that person, who took it over
+#: (`issueci._merge`). The merge step's end for the same decision; held
+#: equal to `failuredigest.SUPERSEDED_BY_PERSON_PUSH` and
+#: `agent_worker.merge.SUPERSEDED_BY_PERSON_PUSH` by a test.
+OUTCOME_SUPERSEDED_BY_PERSON_PUSH = "superseded_by_person_push"
 
 #: In every prompt this module and the CI loop compile. Only the pull
 #: request's keyword block, written by the API from the review's per-
@@ -565,7 +573,9 @@ RUN_TRANSITIONS: dict[RunState, frozenset[RunState]] = {
         {RunState.CHECKING, RunState.DONE, RunState.FAILED, RunState.CANCELLED}
     ),
     # CI at the head: green -> DONE, red -> FIXING (a round submitted) or
-    # FAILED at the cap, pending -> stays.
+    # FAILED at the cap, pending -> stays. An `auto_merge` run green at a
+    # head a person pushed is DONE too, with `outcome:
+    # superseded_by_person_push` and no merge (archived issue 474).
     RunState.CHECKING: frozenset(
         {RunState.FIXING, RunState.DONE, RunState.FAILED, RunState.CANCELLED}
     ),
@@ -1243,7 +1253,7 @@ class PlanSpec(_PlanModel):
         for index, step in enumerate(self.steps):
             for dep in step.depends_on or []:
                 where = f"step {step.step_id!r} depends_on {dep!r}"
-                if step.depends_on.count(dep) > 1:
+                if deps[step.step_id].count(dep) > 1:
                     raise ValueError(f"step {step.step_id!r} depends_on names {dep!r} twice")
                 if dep not in position:
                     raise ValueError(
@@ -4860,8 +4870,10 @@ class IssueRun:
     merge: dict[str, Any] | None = None
     # -- a run whose build changed nothing (archived issue 646). All optional, so a run
     # stored before them reads as one that opened a pull request.
-    #: How a DONE run ended, beyond its state: `OUTCOME_ALREADY_ON_MAIN`, set
-    #: by the transition to DONE; None for a run that opened a pull request.
+    #: How a DONE run ended, beyond its state: `OUTCOME_ALREADY_ON_MAIN`, or
+    #: `OUTCOME_SUPERSEDED_BY_PERSON_PUSH` (an `auto_merge` run green at a
+    #: head a person pushed, left to them), set by the transition to DONE;
+    #: None for a run that opened a pull request and ended any other way.
     outcome: str | None = None
     #: The build steps' verification tables, redacted and bounded
     #: (`verification_text`); what the verification comment quotes.
@@ -5882,7 +5894,8 @@ def served_thread_entry(document: Mapping[str, Any]) -> dict[str, Any]:
     row = {key: document.get(key) for key in _SERVED_THREAD_KEYS}
     text = row.get("text")
     row["text"] = redact_detail(text, limit=MAX_THREAD_TEXT_CHARS) if isinstance(text, str) else ""
-    anchor = row.get("anchor") if isinstance(row.get("anchor"), Mapping) else {}
+    stored = row.get("anchor")
+    anchor = stored if isinstance(stored, Mapping) else {}
     part, ref = anchor.get("part"), anchor.get("ref")
     row["anchor"] = {
         "part": redact_detail(part, limit=32) if isinstance(part, str) else part,
@@ -5942,7 +5955,8 @@ def plan_thread_events(run: IssueRun, revisions: Sequence[Mapping[str, Any]],
     for row in sorted(revisions, key=lambda r: r.get("revision") or 0):
         number = row.get("revision")
         by_digest[str(row.get("digest"))] = number
-        author = row.get("author") if isinstance(row.get("author"), Mapping) else {}
+        stored = row.get("author")
+        author = stored if isinstance(stored, Mapping) else {}
         add("planned" if number == 1 else "revised", row.get("at"), None,
             revision=number, digest=row.get("digest"), by=author.get("by"),
             made_by=row.get("made_by"))
@@ -6144,7 +6158,8 @@ def _comment_line(entry: Mapping[str, Any], fences: Sequence[str]) -> str:
     """One comment as one JSON line: its id, anchor, author's local part and
     text. JSON escapes every newline, so a comment is one line whatever it
     holds; the fences are stripped from it anyway."""
-    anchor = entry.get("anchor") if isinstance(entry.get("anchor"), Mapping) else {}
+    stored = entry.get("anchor")
+    anchor = stored if isinstance(stored, Mapping) else {}
     by = str(entry.get("by") or "")
     text = str(entry.get("text") or "")
     for marker in fences:

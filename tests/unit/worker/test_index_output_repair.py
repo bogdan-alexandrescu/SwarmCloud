@@ -171,6 +171,21 @@ CORPUS: list[tuple[str, Any]] = [
     ("several problems at once", _with("modules.0", {
         "path": "", "language": "py", "files": True, "lines": 1.0, "purpose": "x" * 301,
         "colour": "red"}) | {"zz": 1, "kind": "x"}),
+    # issue 687: repeated errors of one list field are one counted line, and
+    # a cut list ends with `and N more`, on both sides.
+    ("repeated empty commands and a truncated name with words",
+     _with("test_map", [{"source": f"src/m{n}.py", "test": f"tests/t{n}.py",
+                         "evidence": "naming", "command": ""} for n in range(300)])
+     | {"truncated": ["test_map (cut)"]}),
+    ("repeated errors two lists deep",
+     _with("graph.top_symbols", [{"id": f"a#b{n}"} for n in range(5)])),
+    ("two different messages in one list field",
+     _with("notes", [{"text": "n" * 301, "source": "a"}, {"text": "", "source": "b"},
+                     {"text": "n" * 302, "source": "c"}, {"text": "", "source": "d"}])),
+    ("more than twenty distinct problems",
+     _with("modules.0", {"path": "", "language": "py", "files": True, "lines": 1.0,
+                         "purpose": "x" * 301, "colour": "red"})
+     | {f"zz{n:02d}": 1 for n in range(25)}),
     ("not JSON", "{"),
     ("not an object", "[]"),
     ("over the byte budget", json.dumps(_with("notes.0.text", "n" * 300))

@@ -43,17 +43,34 @@ from test_cli_prompt_names_time_limit import without_limit_line
 #: tool calls, a turn boundary after every turn but the last, and a marker per
 #: turn it got to print. `pause` is slept before each boundary, `hold` instead
 #: from turn `hold_from` on. `creations`, when given, is each turn's
-#: `cache_creation_input_tokens` (0 otherwise).
+#: `cache_creation_input_tokens` (0 otherwise). `spawn`, when true, starts a
+#: sleeping command in its own session first -- what a Bash tool command is --
+#: and records its pid (`spawned`); every start records, for each pid an
+#: earlier start spawned, whether it is still alive (`alive`; a zombie is gone).
 FAKE_CLI = r"""#!{python}
-import json, os, sys, time
+import json, os, subprocess, sys, time
 home = os.environ["HOME"]
 stdin = sys.stdin.read()
 starts = os.path.join(home, "starts.jsonl")
-n = sum(1 for _ in open(starts)) if os.path.exists(starts) else 0
-with open(starts, "a") as f:
-    f.write(json.dumps({{"argv": sys.argv[1:], "stdin": stdin}}) + "\n")
+earlier = [json.loads(line) for line in open(starts)] if os.path.exists(starts) else []
+n = len(earlier)
 plan = json.load(open(os.path.join(home, "plan.json")))
 step = plan[min(n, len(plan) - 1)]
+def alive(pid):
+    try:
+        raw = open(f"/proc/{{pid}}/stat").read()
+    except OSError:
+        return False
+    return raw[raw.rindex(")") + 2:].split()[0] != "Z"
+record = {{"argv": sys.argv[1:], "stdin": stdin,
+          "alive": {{str(s["spawned"]): alive(s["spawned"]) for s in earlier if s.get("spawned")}}}}
+if step.get("spawn"):
+    record["spawned"] = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(120)", "swarm-test-left-running", home],
+        start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL).pid
+with open(starts, "a") as f:
+    f.write(json.dumps(record) + "\n")
 sid = sys.argv[sys.argv.index("--resume") + 1] if "--resume" in sys.argv else f"sess-{{n:04d}}-abcdef"
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": sid}}), flush=True)
 contexts = step["contexts"]
@@ -580,3 +597,87 @@ def test_a_ceiling_stop_remembers_the_session_it_ended(ctx, monkeypatch):
 ])
 def test_the_worker_reads_the_swap_path_off_the_channel(channel, record):
     assert ceiling.swap_path_of(channel) == record
+
+
+# WHAT A STOPPED SESSION LEFT RUNNING IS STOPPED WITH IT (issue 492). Claude
+# Code runs every Bash tool command in its own session and process group, so
+# stopping the CLI's group left a command still running at the stop alive,
+# re-parented to pid 1 and holding its memory into the next session: 7.8 GiB in
+# task_7897ae15, and the container was OOM-killed 15 s into the fresh one.
+
+
+def _spawned(ctx: RunnerContext) -> list[int]:
+    return [start["spawned"] for start in _starts(ctx) if start.get("spawned")]
+
+
+def _kill_what_the_fake_left(ctx: RunnerContext) -> None:
+    """Kill a pid a fake start spawned that is still alive -- a red run's leftover --
+    and only when its command line is that fake's command, so a pid this test
+    did not start is never signalled."""
+    import os
+    import signal
+
+    for pid in _spawned(ctx):
+        try:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"swarm-test-left-running" in argv and str(ctx.work_dir).encode() in argv:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_a_ceiling_stop_ends_the_commands_the_session_left_running(ctx):
+    _plan(ctx, {"contexts": [50_000, 210_000, 220_000, 230_000], "pause": 0.5, "spawn": True},
+          SMALL)
+    try:
+        out = run_cli_agent(ctx, _spec())
+
+        first, second = _starts(ctx)
+        assert len(out["context_ceiling"]["stops"]) == 1
+        pid = first["spawned"]
+        # MUTATION: terminate without `sweep_descendants` and the command the
+        # first session started is still alive when the second one starts.
+        assert second["alive"] == {str(pid): False}
+    finally:
+        _kill_what_the_fake_left(ctx)
+
+
+def test_an_account_swap_stop_ends_the_commands_the_session_left_running(ctx, monkeypatch):
+    from agent_worker.runners.base import RunnerFailure
+    from agent_worker.runners.cliagent import ACCOUNT_MOVE_ENV
+
+    session = _resume_from(ctx, monkeypatch, 60_000)
+    channel = _channel(ctx, monkeypatch)
+    move = ctx.work_dir.parent / "private" / "move"
+    move.write_text("{}")
+    monkeypatch.setenv(ACCOUNT_MOVE_ENV, str(move))
+    _plan(ctx, {"contexts": [1_000, 2_000, 3_000, 4_000], "pause": 0.5, "spawn": True}, SMALL)
+    try:
+        # The worker marked the hold to move: the CLI is stopped at its first
+        # turn boundary, and the runner says so.
+        with pytest.raises(RunnerFailure, match="move to another account"):
+            run_cli_agent(ctx, _spec())
+        assert json.loads(channel.read_text())["stopped_for"] == "drain"
+        # The worker moves the hold and resumes the session.
+        move.unlink()
+        run_cli_agent(ctx, _spec())
+
+        first, second = _starts(ctx)
+        assert second["argv"][second["argv"].index("--resume") + 1] == session
+        # MUTATION: terminate the swap stop without `sweep_descendants` -> red.
+        assert second["alive"] == {str(first["spawned"]): False}
+    finally:
+        _kill_what_the_fake_left(ctx)
+
+
+def test_both_handoffs_say_the_leftover_commands_were_stopped():
+    full = ceiling.handoff_prompt(stop={}, task_prompt="t", diff_stat=None, commits=None,
+                                  wip=None, note=None)
+    minimal = ceiling.minimal_handoff_prompt(task_prompt="t", note=None)
+    for prompt in (full, minimal):
+        opening = prompt.split("\n\n")[0]
+        assert ceiling.LEFTOVER_COMMANDS_STOPPED in opening
+        assert "were stopped" in opening

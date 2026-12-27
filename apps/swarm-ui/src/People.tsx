@@ -18,6 +18,8 @@ import { classifyFailure, route, TENANT_HEADER, write, type ApiError, type Error
 import { trapTab } from './focus'
 import { ApprovedWaiting, JobSteps, waitingOf } from './OnboardingWorkspace'
 import { PersonName } from './PersonName'
+import { LinkNotice, RouteParamsContext, useRouteParamOrLocal, useRouteWrite } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 import { groupWorkspaceName, useStoredRoles } from './Profile'
 import { Mark } from './primitives'
 import { UrRefresh, UrRegion, useUrRead } from './RepositoriesParts'
@@ -401,7 +403,8 @@ function Approve({ row, reload, confirm, onSaid }: { row: PersonRow; reload: () 
           }
         >
           <p>
-            Create a workspace for {row.email} with {ceiling} agents? A CI job will create its identity and namespace.
+            Create a workspace for {row.email} with {ceiling} agents?{' '}
+            <InfoTip about="what approving creates" tip="A CI job will create its identity and namespace." />
           </p>
         </Dialog>
       )}
@@ -771,15 +774,24 @@ function LoanPicker({
             </>
           }
         >
-          <p>{lend ? `Lend ${name} to ${row.email}?` : `Reclaim ${name} from ${row.email}?`}</p>
-          <p className="ur-hint">
-            {lend
-              ? `Their work may then run on an account ${lender(chosen.owner_tenant)} owns.`
-              : `${lender(chosen.owner_tenant)} stops lending it to them; their new work is no longer offered it.`}
+          <p>
+            {lend ? `Lend ${name} to ${row.email}?` : `Reclaim ${name} from ${row.email}?`}{' '}
+            <InfoTip
+              about={lend ? 'what lending does' : 'what reclaiming does'}
+              tip={
+                lend
+                  ? `Their work may then run on an account ${lender(chosen.owner_tenant)} owns.`
+                  : `${lender(chosen.owner_tenant)} stops lending it to them; their new work is no longer offered it.`
+              }
+            />
           </p>
           {lend && idle && (
             <p className="ur-hint" role="note" data-testid="pp-loan-idle">
-              This account is {accountStateWord(chosen.state ?? '')}: it starts no new agent until its owner makes it available again.
+              Starts no new agent{' '}
+              <InfoTip
+                about="an account that starts no new agent"
+                tip={`This account is ${accountStateWord(chosen.state ?? '')}: it starts no new agent until its owner makes it available again.`}
+              />
             </p>
           )}
         </Dialog>
@@ -1791,13 +1803,17 @@ function AdminSwitch({ row, doc, reload }: { row: PersonRow; doc: PeopleDoc; rel
   const holder = holderOf(doc, row.email)
   const on = holder !== undefined
   const locked = !read || holder?.role === 'owner'
-  const why = !read
-    ? `The admin roles were not read (${doc.admins_error ?? 'not served'}), so this cannot be switched here.`
+  // The switch's state is one short line; why it is so is the (i) beside it (the owner's no-prose rule, issue 439).
+  const why: { line: string; tip: string } = !read
+    ? { line: 'Not read', tip: `The admin roles were not read (${doc.admins_error ?? 'not served'}), so this cannot be switched here.` }
     : holder?.role === 'owner'
-      ? 'Platform owner: set in the deployment’s configuration, so it is not switched here.'
+      ? { line: 'Platform owner', tip: 'Platform owner: set in the deployment’s configuration, so it is not switched here.' }
       : on
-        ? `Granted by ${holder.granted_by ?? 'unknown'}${holder.granted_at !== null ? ` ${timeAgo(holder.granted_at)}` : ''}. The last admin cannot be removed; the API says so when it refuses.`
-        : 'Off. An admin through a group is an admin but has no role recorded here, so they show as off.'
+        ? {
+            line: `Granted by ${holder.granted_by ?? 'unknown'}${holder.granted_at !== null ? ` ${timeAgo(holder.granted_at)}` : ''}`,
+            tip: 'The last admin cannot be removed; the API says so when it refuses.',
+          }
+        : { line: 'Off', tip: 'An admin through a group is an admin but has no role recorded here, so they show as off.' }
   const go = async () => {
     if (busy) return
     setBusy(true)
@@ -1824,7 +1840,9 @@ function AdminSwitch({ row, doc, reload }: { row: PersonRow; doc: PeopleDoc; rel
         >
           <span className="pp-switch-knob" aria-hidden="true" />
         </button>
-        <span className="ur-hint">{why}</span>
+        <span className="ur-hint">
+          {why.line} <InfoTip about="the Admin switch" tip={why.tip} />
+        </span>
       </div>
       {asking && (
         <Dialog
@@ -1840,11 +1858,7 @@ function AdminSwitch({ row, doc, reload }: { row: PersonRow; doc: PeopleDoc; rel
           }
         >
           <p>{on ? `Remove admin from ${row.email}?` : `Make ${row.email} a platform admin?`}</p>
-          {!on && (
-            <p className="ur-hint">
-              An admin can approve workspaces, change every ceiling and pool limit, lend accounts and grant admin to others.
-            </p>
-          )}
+          {!on && <GrantGives />}
         </Dialog>
       )}
       <SaidLine said={said} />
@@ -1997,6 +2011,15 @@ function AdminList({ admins, onRemove }: { admins: AdminHolder[]; onRemove: (ema
 /** What a grant gives, in both places Grant admin asks before it grants. */
 const GRANT_GIVES = 'An admin can approve workspaces, change every ceiling and pool limit, lend accounts and grant admin to others.'
 
+/** What a grant gives, as the grant dialogs say it: one line, the powers in its (i) (the owner's no-prose rule, issue 439). */
+function GrantGives() {
+  return (
+    <p className="ur-hint">
+      Full platform admin powers <InfoTip about="what an admin can do" tip={GRANT_GIVES} />
+    </p>
+  )
+}
+
 function granted(d: { email: string; changed: boolean }): string {
   return d.changed ? `${d.email} is now an admin.` : `${d.email} was already an admin.`
 }
@@ -2066,7 +2089,7 @@ function GrantDialog({ reload, onClose, onSaid }: { reload: () => void; onClose:
       ) : (
         <>
           <p>Make {asking} a platform admin?</p>
-          <p className="ur-hint">{GRANT_GIVES}</p>
+          <GrantGives />
         </>
       )}
     </Dialog>
@@ -2172,7 +2195,7 @@ function Admins({ doc, reload }: { doc: PeopleDoc; reload: () => void }) {
           }
         >
           <p>Make {granting} a platform admin?</p>
-          <p className="ur-hint">{GRANT_GIVES}</p>
+          <GrantGives />
         </Dialog>
       )}
       {target !== null && (
@@ -2597,6 +2620,8 @@ interface GridView<R> {
   typed: string
   setTyped: (v: string) => void
   choose: (key: string) => void
+  /** 'Workspace in this link not found.', once, when the address named one this read does not serve. */
+  notice: LinkNoticeData | null
 }
 
 /**
@@ -2605,9 +2630,34 @@ interface GridView<R> {
  * what was typed. Both read the list already loaded; neither asks the API.
  */
 function useGridView<R extends GridRow>(rows: readonly R[], columns: PeopleWorkspaceColumn[] | null): GridView<R> {
-  const [chosen, setChosen] = useState(rememberedWorkspace)
-  const [typed, setTyped] = useState('')
+  // THE WORKSPACE AND THE SEARCH RIDE ON THE ADDRESS (issue 527): `?workspace=`
+  // and `?q=`, each written in place. Mounted with no route, each is this
+  // component's own state, so the controls still work.
+  const routed = useContext(RouteParamsContext) !== null
+  const [addressed, setAddressed] = useRouteParamOrLocal<string | null>('workspace', { fallback: null })
+  const [typed, setTyped] = useRouteParamOrLocal<string>('q', { fallback: '' })
+  // The device's stored choice, read once: it serves only while the address
+  // names none. A link never overwrites it; only the reader's own choice does.
+  const [stored, setStored] = useState(rememberedWorkspace)
+  const [notice, setNotice] = useState<LinkNoticeData | null>(null)
+  const chosen = addressed ?? stored
   const column = columns?.find((c) => c.tenant_id === chosen) ?? null
+  useEffect(() => {
+    // Nothing is judged until the columns are read: an unread grid serves no workspace yet.
+    if (!routed || columns === null) return
+    const served = (key: string) => columns.some((c) => c.tenant_id === key)
+    if (addressed !== null) {
+      if (served(addressed)) return
+      // THE LINK NAMED A WORKSPACE THIS READ DOES NOT SERVE: every workspace,
+      // the key removed in place, said once; the stored choice does not step in.
+      setStored(EVERY)
+      setAddressed(null)
+      setNotice({ kind: 'not-found', thing: 'Workspace' })
+      return
+    }
+    // The address names none and storage holds one this read serves: the bar names what is shown, in place.
+    if (stored !== EVERY && served(stored)) setAddressed(stored)
+  }, [routed, columns, addressed, stored, setAddressed])
   const q = typed.trim().toLowerCase()
   const matches = (r: R) => q === '' || r.email.toLowerCase().includes(q) || (r.display_name ?? '').toLowerCase().includes(q)
   const held = rows.filter((r) => column === null || HOLDS_ROLE.has(r.roles?.[column.tenant_id] ?? null))
@@ -2619,9 +2669,11 @@ function useGridView<R extends GridRow>(rows: readonly R[], columns: PeopleWorks
     typed,
     setTyped,
     choose: (key) => {
-      setChosen(key)
+      setStored(key)
+      setAddressed(key === EVERY ? null : key)
       rememberWorkspace(key)
     },
+    notice,
   }
 }
 
@@ -2709,7 +2761,8 @@ function ScopedBody({ doc, reload }: { doc: ScopedPeopleDoc & JoinFields; reload
   const rows: ScopedPersonRow[] = Array.isArray(doc.people) ? doc.people : []
   const phone = usePhoneTables()
   const names = listed(columns.map((c) => c.display_name))
-  const view = useGridView(rows, columns)
+  // An unread workspaces list serves no workspace yet: the hook judges no address against it.
+  const view = useGridView(rows, Array.isArray(doc.workspaces) ? columns : null)
   const shown = view.columns ?? columns
   // JOIN-UI-ADMIN (S5f): the requests to join these workspaces are this reader's to decide.
   const joins = openJoins(doc)
@@ -2755,6 +2808,7 @@ function ScopedBody({ doc, reload }: { doc: ScopedPeopleDoc & JoinFields; reload
           </span>
         }
       >
+        <LinkNotice notice={view.notice} />
         {rows.length > 0 && <FindPerson view={view} />}
         <MembersUnread columns={columns} reads={members} />
         {rows.length === 0 ? (
@@ -2828,9 +2882,27 @@ function PeopleBody({ doc, reload, named = [] }: { doc: PeopleDoc & JoinFields; 
   const rows = pendingFirst(Array.isArray(doc.people) ? doc.people : [])
   const phone = usePhoneTables()
   // The drawer follows the person, not a snapshot of their row: each read
-  // redraws it from the list, so a decision made in it shows there.
-  const [managing, setManaging] = useState<string | null>(null)
+  // redraws it from the list, so a decision made in it shows there. WHO IS
+  // OPEN RIDES ON THE ADDRESS (issue 527): `?person=<email>`, the one id a
+  // person has in this API; opening pushes, so Back closes it, and the drawer
+  // follows the address across Back and Forward with no copy of its own.
+  const [managing, setManaging] = useRouteParamOrLocal<string | null>('person', { fallback: null })
   const managed = managing === null ? null : (rows.find((r) => r.email === managing) ?? null)
+  const routedPerson = useContext(RouteParamsContext) !== null
+  const routeWrite = useRouteWrite().write
+  const [personNotice, setPersonNotice] = useState<LinkNoticeData | null>(null)
+  useEffect(() => {
+    // This body draws only a read list, so a person no row holds is not one still loading.
+    if (managing === null || managed !== null) return
+    if (!routedPerson) {
+      // No route, so no link: the drawer was this page's own, and its row is gone.
+      setManaging(null)
+      return
+    }
+    // Removed in place, said once; nothing that was open closes.
+    routeWrite({ person: null }, false)
+    setPersonNotice({ kind: 'not-found', thing: 'Person' })
+  }, [managing, managed, routeWrite, routedPerson, setManaging])
   const all = gridColumns(doc)
   const view = useGridView(rows, all)
   const columns = view.columns
@@ -2877,6 +2949,8 @@ function PeopleBody({ doc, reload, named = [] }: { doc: PeopleDoc & JoinFields; 
         }
       >
         <SaidLine said={said} />
+        <LinkNotice notice={view.notice} />
+        <LinkNotice notice={personNotice} />
         {rows.length > 0 && <FindPerson view={view} />}
         {all !== null && <MembersUnread columns={all} reads={members} />}
         {rows.length === 0 ? (

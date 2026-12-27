@@ -22,6 +22,7 @@ import type { Result } from '../fetch'
 import type { Account, AccountsPage } from '../types'
 import type { CascadeEnv } from './cssgate'
 import { THEMES, painted } from './marks'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -45,9 +46,14 @@ const { accountName } = await import('../accountName')
 const { deriveChecks } = await import('../checks')
 
 const WAIT = { timeout: 5000 } as const
+
+/** The route the screen is mounted at (issue 520: the harness, not the address bar). */
+let at = '/capacity/llm-providers/plans'
+
 const WIDE: CascadeEnv = { width: 1440 }
 
 afterEach(() => {
+  at = '/capacity/llm-providers/plans'
   cleanup()
   window.history.replaceState(null, '', '/')
   document.body.innerHTML = ''
@@ -91,9 +97,13 @@ function board(accounts: Account[]): AccountsBoard {
 
 /** Mount the screen with `chosen` open in the pane; the pane's region. */
 async function mount(accounts: Account[], chosen: string, shown: string): Promise<HTMLElement> {
-  window.history.replaceState(null, '', `/capacity/accounts?account=${encodeURIComponent(chosen)}`)
+  at = `/capacity/llm-providers/plans?account=${encodeURIComponent(chosen)}`
   api.loadAccountsBoard.mockResolvedValue(ok(board(accounts)))
-  render(<AccountsScreen />)
+  render(
+    <RouteHarness path={at}>
+      <AccountsScreen  />
+    </RouteHarness>,
+  )
   return screen.findByRole('region', { name: `Account ${shown}` }, WAIT)
 }
 

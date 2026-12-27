@@ -100,7 +100,8 @@ def select(pool: Iterable[Candidate], task_type: str,
     """The ranked rows in the order the budget should take them.
 
     Each kind's minimum comes first (its best rows), then everything else best
-    first, skipping a kind at its maximum. `budget_rows` stops it there; the
+    first, skipping a kind at its maximum, with the document layer's section
+    pointers after every other row. `budget_rows` stops it there; the
     renderer stops it at the byte budget instead. A row J1 demoted
     (`JEV_DEMOTED`) fills no minimum and comes after every other row.
     """
@@ -123,7 +124,13 @@ def select(pool: Iterable[Candidate], task_type: str,
     for kind, minimum in quota["min"].items():
         for cand in [c for c in rows if c.kind == kind and not c.extra.get(JEV_DEMOTED)][:minimum]:
             take(cand)
-    for cand in rows:
+    # A document-layer section pointer (a doc or rule row with a `section`) takes
+    # only the quota room no other row of its kind uses: it never pushes out a
+    # row the pack carries without the layer (`render.py`, "pointers last").
+    def is_pointer(cand: Candidate) -> bool:
+        return cand.kind in ("doc", "rule") and "section" in cand.extra
+
+    for cand in [c for c in rows if not is_pointer(c)] + [c for c in rows if is_pointer(c)]:
         if cand.key() in taken:
             continue
         if counts.get(cand.kind, 0) >= quota["max"].get(cand.kind, 1 << 30):

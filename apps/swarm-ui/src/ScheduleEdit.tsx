@@ -55,6 +55,7 @@ import { firingReaderTime, firingWallTime } from './Schedules'
 import { InApp } from './InApp'
 import type { PlanDiagrams, SchedulePlanDiagrams } from './types'
 import { SCHEDULES_ADDRESS, scheduleAddress } from './schedulePaths'
+import { LinkNotice } from './routeParam'
 import { budgetDefaultWords, gapWords, StartChoice, TemplateCard, TemplateTiles, TenantRoom, type Start } from './ScheduleTemplates'
 import { Screen } from './Shell'
 import { usd } from './measure'
@@ -1553,14 +1554,25 @@ function useRepositories(): Result<RepoRecord[]> {
 
 function NewScheduleBody({ types, go, type }: { types: ScheduleTypeRow[]; go: (to: string) => void; type: string | null }) {
   const repos = useRepositories()
+  // A TYPE THE CATALOGUE DOES NOT SERVE USABLE IS SAID (issue 524 row 7):
+  // the link named it, the form starts on the first usable type instead, and
+  // the reader is told why, once the catalogue is read.
+  const unserved = type !== null && !types.some((t) => t.available && t.name === type)
+  const notice = unserved ? <LinkNotice notice={{ kind: 'not-found', thing: 'Schedule type' }} /> : null
   if (types.length === 0) {
-    return <Absent kind="zero" heading="No type you may create" say="The catalogue was read and offers this account no schedule type." />
+    return (
+      <>
+        {notice}
+        <Absent kind="zero" heading="No type you may create" say="The catalogue was read and offers this account no schedule type." />
+      </>
+    )
   }
   // The form's first draft reads the repositories (one registration is
   // preselected), so it is drawn once that read has answered.
-  if (repos.status === 'loading') return <p className="sb-note">Reading the registered repositories…</p>
+  if (repos.status === 'loading') return <>{notice}<p className="sb-note">Reading the registered repositories…</p></>
   return (
     <>
+      {notice}
       <TenantRoom />
       <ScheduleForm
         types={types}

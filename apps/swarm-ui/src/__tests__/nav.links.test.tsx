@@ -29,6 +29,7 @@ import { HELP_ROUTE } from '../help'
 import { addressToPath, pathToAddress } from '../paths'
 import { PANEL_PAGES, SkyShell, hrefOf, voicePagesFor } from '../Spine'
 import { screenLoaded } from './screenLoaded'
+import { withWorkspace, withoutWorkspace } from '../workspaceAddress'
 
 /**
  * The props App hands the agent list, captured. The list itself is not what
@@ -279,7 +280,8 @@ describe('the links the frame draws itself', () => {
     await act(async () => {
       close!.click()
     })
-    expect(window.location.pathname + window.location.search, 'the drawer closed to a different list').toBe('/agents/recent?state=failed')
+    // The list's own keys; the bar also names the workspace in hand once it is known (issue 521).
+    expect(window.location.pathname + withoutWorkspace(window.location.search), 'the drawer closed to a different list').toBe('/agents/recent?state=failed')
   })
 })
 
@@ -435,7 +437,7 @@ describe('the Voice it section', () => {
     expect(screen.getByRole('tab', { name: label }).getAttribute('aria-selected')).toBe('true')
     await waitFor(() => expect(voiceEntries()).toEqual(['Talk', 'Projects', 'Preferences', 'Settings', 'Telemetry']))
     const lit = document.querySelector('.sk-pk[aria-current="page"]')
-    expect(lit?.getAttribute('href')).toBe(`/voice/${tab}`)
+    expect(withWorkspace(lit?.getAttribute('href') ?? '', null)).toBe(`/voice/${tab}`)
   })
 
   // MUTATION: drop `voicePagesFor`'s filter, or Telemetry's `admin` mark,

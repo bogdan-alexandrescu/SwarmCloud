@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HoldersBoard } from '../api'
 import type { Result } from '../fetch'
 import { leaseLiveliness, type LeasePage, type LeaseRow } from '../types'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({ loadHolders: vi.fn() }))
 vi.mock('../api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api')>()), ...api }))
@@ -174,9 +175,8 @@ describe('G5-06: Held for and the heartbeat age move on one clock', () => {
 
 describe('G5-14: a pool filter no lease matches says so', () => {
   it('draws one row naming the pool, the measured zero and the way back', async () => {
-    window.history.replaceState(null, '', `/capacity/holders?pool=${encodeURIComponent('resource:browser')}`)
     api.loadHolders.mockResolvedValue(ok(board([lease('tsk_a', {}), lease('tsk_b', {})])))
-    render(<HoldersScreen />)
+    render(<RouteHarness path={`/capacity/holders?pool=${encodeURIComponent('resource:browser')}`}><HoldersScreen /></RouteHarness>)
     await screen.findByText('Every holder', undefined, WAIT)
     const body = document.querySelectorAll('.hold-all tbody tr')
     expect(body.length, 'the filtered table has no body row').toBe(1)

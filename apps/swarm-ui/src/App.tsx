@@ -14,6 +14,7 @@ import {
 import { createPortal } from 'react-dom'
 import { agentList, agentListPath, agentListQuery, parseAgentList, useAgentName, type AgentList, type AgentTab } from './agentlist'
 import { AgentSplit } from './AgentSplit'
+import { AgentRouteContext, carryView, type NotFoundThing } from './agentRoute'
 import { tellEmbedderReady } from './embedHandshake'
 import { watchEmbedderEdgeColour } from './embedEdgeColour'
 import { ChunkBoundary } from './ChunkBoundary'
@@ -21,7 +22,7 @@ import { HostedAgent, hostsAgent, type HostedAgentView } from './work/hostedAgen
 import { Dock } from './Dock'
 import {
   beginScreenReads,
-  chooseTenant,
+  refusedTenantSnapshot,
   chosenTenant,
   clearTenantSwitch,
   probeSnapshot,
@@ -35,9 +36,9 @@ import {
 } from './fetch'
 import { useCardBridge, useHelpDisclosure, useEdgeSafePlacement } from './HelpCard'
 import { HELP as HELP_TOPICS, HELP_GROUPS, HELP_ROUTE, TOPIC_IDS, type TopicId } from './help'
-import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress } from './paths'
+import { CONFIG_SECRETS_ADDRESS, GITHUB_CALLBACK_ADDRESS, QA_LINK_ADDRESS, SETUP_LINK_PATH, SUBMIT_ADDRESS, addressToPath, agentListSearch, agentRouteView, bareAddressToPath, githubCallbackFrom, isLegacyHash, isSetupLinkPath, movedToConfig, movedToWorkspacePage, pathToAddress, secretsLinkRefused, secretsLinkToken, secretsLinkView, setupLinkToken, workspacePageAddress, withQuery, type GitHubCallbackParams } from './paths'
 import { GitHubCallbackScreen } from './GitHubConnect'
-import { ADMIN_PLUGINS_PATH, catalogueCards, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
+import { ADMIN_PLUGINS_PATH, adminPluginPath, catalogueCards, configPluginPath, isBuiltInPluginId, pluginLinkOf, type PluginLinkAt } from './pluginPaths'
 import { PluginSettingsForm } from './PluginSettingsForm'
 import { loadApproval, loadPluginCatalogue, loadWorkspacePlugins, PLATFORM_PLUGIN_CATALOGUE, pluginScopeOf } from './api'
 import { UrRegion, useUrRead } from './RepositoriesParts'
@@ -47,13 +48,16 @@ import { fmtLatency } from './panes'
 import { Icon, SkyShell, type SpineSection } from './Spine'
 import { NotificationBell } from './Notifications'
 import { routedClick, Segmented, ToneMark } from './components'
+import { LinkNotice, RouteParamsProvider } from './routeParam'
+import { readWorkspace, useWorkspaceAddress, writeWorkspace } from './workspaceRoute'
+import { REGISTRY, decodeSegment, readParam, readParams, routeKeys, splitQuery, type LinkNoticeData } from './routeParams'
 import { Mark } from './primitives'
 import { helpPageOf } from './helpPage'
 import { SetupCard } from './Onboarding'
-import { JOIN_PATH, joinCodeFrom, workspacePartOf, workspaceTabOf, type WorkspaceTab } from './workspacePaths'
+import { JOIN_PATH, joinCodeFrom, workspacePartOf, workspacePartRefused, workspaceTabOf, workspaceTabRefused, type WorkspaceTab } from './workspacePaths'
 import { guidePath, guideSlugFrom } from './guidePaths'
 import { tableMode, usePhoneTables } from './capacityPoll'
-import { LLM_PROVIDERS_TAB, llmProvidersAddress, llmSubPage, type LlmSubPage } from './llmPaths'
+import { LLM_PROVIDERS_TAB, isLlmSubPage, llmProvidersAddress, llmSubPage, type LlmSubPage } from './llmPaths'
 import { CountNote, FrameAge, HeadAge, PageHead, RoutedPage, SectionHelp, timeAgo, useHeadRowClaimed, usePageAgeClaimed } from './Shell'
 import { interviewPageOf } from './interviewPaths'
 import { ALL_TENANTS_SCHEDULES, NEW_SCHEDULE } from './schedulePaths'
@@ -89,10 +93,11 @@ import { backLabel, filterQueryString, parseWorkflowQuery } from './workflowlist
  * from its helper module: in an import cycle, a name re-exported through a
  * screen that is still evaluating is undefined (a test holds this).
  *
- * THE GITHUB CALLBACK STAYS EAGER. `GitHubCallbackScreen` reads the code and
- * the state from the address as it mounts, and the router takes that query
- * out of the bar (`canonical`). Loaded lazily it mounts after the rewrite and
- * finds nothing to finish (a callback test covers the router case).
+ * THE GITHUB CALLBACK STAYS EAGER. App reads the code and the state off the
+ * address as it first renders (`githubCallback`, issue 526) and hands them to
+ * `GitHubCallbackScreen`, so a page mounted after the router took that query
+ * out of the bar (`canonical`) still finishes; eager, it needs no chunk read
+ * to do so (callback tests cover the router case and a later mount).
  */
 const ActivityScreen = lazy(() => import('./Activity').then((m) => ({ default: m.ActivityScreen })))
 const TenantsScreen = lazy(() => import('./Activity').then((m) => ({ default: m.TenantsScreen })))
@@ -1085,9 +1090,18 @@ export interface Route {
   /** A path this console has no page for: drawn as not-found, kept in the bar (NotFound.tsx). */
   missing?: string | null
   /**
+   * The staged (upstream) file open in the Artifacts pane's viewer:
+   * `/agents/<tab>/<id>/artifacts/staged/<key>`, the key ONE encoded segment
+   * (issue 522). OPTIONAL like `artifact`.
+   */
+  staged?: string | null
+  /**
    * The Browser tab opens in the theater (`/agents/<tab>/<id>/browser?theater=1`,
-   * live-browser.md §6). Read on arrival only: the bar is rewritten without it,
-   * so Esc out of the theater and a reload land on the tab, not back in it.
+   * live-browser.md §6). THE ROUTE'S `view` IS ITS ONE SOURCE (issue 522): the
+   * key rides there with the theater's workflow (`wf`), so a later route
+   * write (onGroup, onList) and a reload keep it, and App hands AgentSplit the
+   * view's value. This field is that value as `fromAddress` read it, for a
+   * reader of a parsed route; nothing writes the bar from it.
    */
   theater?: boolean
   /**
@@ -1097,6 +1111,31 @@ export interface Route {
    * The bar is still written back without the segment.
    */
   detailNamed?: boolean
+  /**
+   * What the link named that this route could not honour (issue 520): an id
+   * that would not decode ('Agent in this link not found.'), a page a legacy
+   * hash named that has none, or query keys the route does not carry
+   * ('Ignored x=y'). Not part of `canonical` or `readsKey`: shown once, above
+   * the screen, and gone with the next navigation or a dismiss.
+   */
+  notice?: LinkNoticeData | null
+  /**
+   * The workspace the address names, `?workspace=<id>`, on a page whose reads
+   * the workspace scopes (issue 521; workspaceRoute.ts). Not part of
+   * `canonical` or `readsKey`: the shell already remounts a page on a tenant
+   * change, and a kept form keeps its draft across one.
+   */
+  workspace?: string | null
+}
+
+/** A link's id this console could not read: the list it would have opened says so. */
+function notFound(thing: string): LinkNoticeData {
+  return { kind: 'not-found', thing }
+}
+
+/** A route opened from a path: the path's own notice (a malformed id there) wins over the address's. */
+function withPathNotice(r: Route, notice: LinkNoticeData | undefined): Route {
+  return notice === undefined ? r : { ...r, notice }
 }
 
 /** What `SectionQuestion` reads off a section: its name and its question. */
@@ -1149,18 +1188,27 @@ export function fromLocation(): Route {
   // never an old `#...` address, whatever it happens to spell.
   if (pathname === JOIN_PATH || pathname === `${JOIN_PATH}/`) return { sectionId: JOIN, tab: '', taskId: null, taskPane: 'detail' }
   const guide = guideSlugFrom(pathname)
-  if (guide !== null) return { sectionId: GUIDE, tab: guide, taskId: null, taskPane: 'detail' }
+  if (guide !== null) return { sectionId: GUIDE, tab: guide, taskId: null, taskPane: 'detail', ...searchView(search) }
   // Before pathToAddress: `/admin/setup/...` would otherwise read as Admin ›
   // Setup, the admin's page, with the token taken for a page of it.
   if (isSetupLinkPath(pathname)) return { sectionId: SETUP_LINK, tab: '', taskId: null, taskPane: 'detail' }
   if (isLegacyHash(hash, LEGACY_HEADS, pathname)) return fromHash()
-  if (isHomePath(pathname)) return HOME_ROUTE
-  const p = pathToAddress(pathname, search, hash)
-  if (p === null) return { ...fromAddress(''), missing: pathname }
-  const r = fromAddress(p.address)
-  // The list an agent was opened from, with its state and toggles when the
-  // path's query names them (G2-22), so a reload closes to the same list.
-  return p.agentTab === null || r.taskId === null ? r : { ...r, list: p.list ?? { tab: p.agentTab, state: null } }
+  return readWorkspace<Route>(search, (query) => {
+    if (isHomePath(pathname)) return HOME_ROUTE
+    const p = pathToAddress(pathname, query, hash)
+    if (p === null) return { ...fromAddress(''), missing: pathname }
+    return withAgentList(withPathNotice(fromAddress(p.address), p.notice), p.agentTab, p.list)
+  })
+}
+
+/**
+ * The list an agent was opened from, with its state and toggles when the
+ * path's query names them (G2-22), so a reload closes to the same list. An
+ * agent whose id would not decode opens that list, with its notice.
+ */
+function withAgentList(r: Route, agentTab: AgentTab | null, list: AgentList | undefined): Route {
+  if (agentTab === null || (r.taskId === null && r.notice == null)) return r
+  return { ...r, list: list ?? { tab: agentTab, state: null } }
 }
 
 /** Admin › Setup (DAYONE-SETUP-UI-3) and its GitHub App callback page: `/admin/setup/github-app/callback`. */
@@ -1184,7 +1232,12 @@ export function fromAddress(full: string): Route {
   if (movedTo !== null) return fromAddress(movedTo)
   // People and roles and Workspace Settings: the selected workspace's page.
   const toPage = movedToWorkspacePage(full)
-  if (toPage !== null) return fromAddress(toPage)
+  if (toPage !== null) {
+    // Workspace Settings' unknown `part` opens Settings, said once (issue 526).
+    const badPart = full.startsWith('config/workspace?') ? workspacePartRefused(full.slice(full.indexOf('?') + 1)) : null
+    const r = fromAddress(toPage)
+    return badPart === null ? r : { ...r, notice: { kind: 'ignored', pairs: [badPart] } }
+  }
   if (full === HOME) return HOME_ROUTE
   const queryAt = full.indexOf('?')
   const hash = queryAt === -1 ? full : full.slice(0, queryAt)
@@ -1236,7 +1289,9 @@ export function fromAddress(full: string): Route {
   if (hash === CONFIG_SECRETS_ADDRESS) {
     // The scope, the repository, the form and the link's names, never a token (`secretsLinkView`).
     const view = secretsLinkView(query)
-    return { sectionId: CONFIG, tab: CONFIG_SECRETS_TAB, ...blank, ...(view === '' ? {} : { view }) }
+    // A refused key is said once, by name only, never its value (`secretsLinkRefused`).
+    const notice = secretsLinkRefused(query)
+    return { sectionId: CONFIG, tab: CONFIG_SECRETS_TAB, ...blank, ...(view === '' ? {} : { view }), ...(notice === undefined ? {} : { notice }) }
   }
   // Workspace Settings' parts past Settings: Workspace setup (Work › Setup
   // until CONFIG-NAV) and a platform admin's Add a new workspace
@@ -1254,7 +1309,7 @@ export function fromAddress(full: string): Route {
   // does not have: HelpScreen says which topic was asked for and lists what it
   // does carry. Silently rewriting an unknown topic to the top of the page
   // would turn a stale link into a page that looks right and answers nothing.
-  if (head === HELP) return { sectionId: HELP, tab: tail.join('/'), ...blank }
+  if (head === HELP) return { sectionId: HELP, tab: tail.join('/'), ...blank, ...searchView(query) }
 
   // THE AGENT DRAWER, in its current form and its old one. `work/task/<id>`
   // is explicit so that a task whose id happens to spell a tab name cannot be
@@ -1263,17 +1318,24 @@ export function fromAddress(full: string): Route {
   // already aliased, so `#work/task/<id>` reaches here too.
   if (head === WORK && tail[0] === 'task' && tail.length > 1) {
     let rest = tail.slice(1)
+    // ONE STAGED (UPSTREAM) FILE IN THE ARTIFACTS PANE'S VIEWER:
+    // `<id>/artifacts/staged/<key>`, the key one encoded segment (issue 522).
+    let staged: string | null = null
+    if (rest.length >= 4 && rest[rest.length - 3] === 'artifacts' && rest[rest.length - 2] === 'staged') {
+      staged = segmentAsWritten(rest[rest.length - 1]!)
+      rest = rest.slice(0, -2)
+    }
     // ONE OUTPUT OF THE ARTIFACTS PANE: `<id>/artifacts/<name>`, the name one
     // encoded segment. Read before the pane, so `artifacts` is still the pane.
     let artifact: string | null = null
-    if (rest.length >= 3 && rest[rest.length - 2] === 'artifacts') {
-      artifact = decodeSegment(rest[rest.length - 1]!)
+    if (staged === null && rest.length >= 3 && rest[rest.length - 2] === 'artifacts') {
+      artifact = segmentAsWritten(rest[rest.length - 1]!)
       rest = rest.slice(0, -1)
     }
     // ONE FILE OF THE CHANGES TAB: `<id>/changes/<path>`, the same way.
     let file: string | null = null
     if (artifact === null && rest.length >= 3 && rest[rest.length - 2] === 'changes') {
-      file = decodeSegment(rest[rest.length - 1]!)
+      file = segmentAsWritten(rest[rest.length - 1]!)
       rest = rest.slice(0, -1)
     }
     const last = rest[rest.length - 1]
@@ -1283,16 +1345,24 @@ export function fromAddress(full: string): Route {
     // way in, so the remaining segments are rejoined rather than assumed to
     // be one.
     const id = (pane !== null ? rest.slice(0, -1) : rest).join('/')
-    if (id) {
+    const taskId = id ? decodeSegment(id) : null
+    // An id that will not decode (`%E0`) opens the Agents list, saying so.
+    if (id && taskId === null) return { sectionId: WORK, tab: 'running', ...blank, notice: notFound('Agent') }
+    if (taskId) {
+      // THE AGENTS ROUTE'S VIEW (issue 522): the list's keys it was opened
+      // with and the pane's own, the theater and its workflow among them.
+      const view = agentRouteView(query)
       return {
         sectionId: WORK,
         tab: 'running',
-        taskId: decodeURIComponent(id),
+        taskId,
         taskPane: pane ?? 'detail',
-        ...(pane === 'browser' && new URLSearchParams(query).get('theater') === '1' ? { theater: true } : {}),
+        ...(view !== '' ? { view } : {}),
+        ...(pane === 'browser' && readParam('work/running', view, 'theater') ? { theater: true } : {}),
         ...(pane === 'detail' ? { detailNamed: true } : {}),
         ...(artifact !== null && artifact !== '' ? { artifact } : {}),
         ...(file !== null && file !== '' ? { file } : {}),
+        ...(staged !== null && staged !== '' ? { staged } : {}),
       }
     }
   }
@@ -1305,31 +1375,62 @@ export function fromAddress(full: string): Route {
   // is the plain list, never a drawer and never a guessed tab.
   if (head === WORK && tail[0] === 'running' && tail.length > 1) {
     // The list's toggles ride on its query (G2-22): `running/recent?group=wf`.
-    const list = parseAgentList(tail.slice(1), query)
+    // Its filters and every other key the route carries ride in `view`
+    // (issue 522). A state Recent does not have opens Recent, saying so.
+    let refused: string | null = null
+    const list = parseAgentList(tail.slice(1), query, (state) => {
+      refused = state
+    })
+    const view = agentRouteView(query)
+    const viewed = view === '' ? {} : { view }
+    const notice: { notice?: LinkNoticeData } = refused === null ? {} : ignoredNotice([['state', refused]])
     return list === null
-      ? { sectionId: WORK, tab: 'running', ...blank }
-      : { sectionId: WORK, tab: 'running', ...blank, list }
+      ? { sectionId: WORK, tab: 'running', ...blank, ...viewed }
+      : { sectionId: WORK, tab: 'running', ...blank, list, ...viewed, ...notice }
   }
 
   // ONE WORKSPACE'S PAGE (admin routes lane): `admin/workspaces/<tenant>`,
   // its tab on the query; `admin/workspaces?tab=<tab>` is the workspace in
   // hand's, not yet named. Both ride in `view`; the bare address is the list.
+  // A tab the page does not have opens People saying so, once, and the bar
+  // is written without it (issue 527); on the list it opens the list so.
+  // The list keeps its `?order=` as written: the screen reads it through
+  // the registry and says a refused one itself; canonical keeps only `name`.
   if (head === ADMIN_SECTION && tail[0] === WORKSPACES_TAB) {
     const tab = workspaceTabOf(query)
+    const refusedTab = workspaceTabRefused(query)
+    const notice = ignoredNotice(refusedTab === null ? [] : [refusedTab])
     if (tail.length >= 2 && tail.slice(1).join('/') !== '') {
-      return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(decodeSegment(tail.slice(1).join('/')), tab) }
+      return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(segmentAsWritten(tail.slice(1).join('/')), tab), ...notice }
     }
-    if (tail.length === 1 && new URLSearchParams(query).get('tab') === tab) {
+    if (tail.length === 1 && readParam('admin/workspaces', query, 'tab') === tab) {
       return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, view: workspacePageView(null, tab) }
+    }
+    if (tail.length === 1) {
+      const order = new URLSearchParams(query).get('order')
+      const view = order === null || order === '' ? {} : { view: new URLSearchParams({ order }).toString() }
+      return { sectionId: ADMIN_SECTION, tab: WORKSPACES_TAB, ...blank, ...view, ...notice }
     }
   }
 
   // A PLUGIN CATALOGUE'S PAGES (paths.ts `pluginPageSegments`):
-  // `admin/plugins/add`, `admin/plugins/<install_id>` and
-  // `config/plugins/<install_id>`, each riding in `view` on its tab.
+  // `<section>/plugins/add` and `<section>/plugins/<install_id>`, each riding
+  // in `view` on its tab; a plugin's page keeps its `?tab=` (issue 526).
   if ((head === ADMIN_SECTION || head === CONFIG) && tail[0] === PLUGINS_TAB && tail.length === 2 && tail[1] !== '') {
-    const add = head === ADMIN_SECTION && tail[1] === PLUGIN_ADD
-    return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: add ? `part=${PLUGIN_ADD}` : new URLSearchParams({ plugin: decodeSegment(tail[1]!) }).toString() }
+    if (tail[1] === PLUGIN_ADD) return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: `part=${PLUGIN_ADD}` }
+    const page = new URLSearchParams({ plugin: segmentAsWritten(tail[1]!) })
+    const pageTab = new URLSearchParams(query).get('tab')
+    if (pageTab !== null && pageTab !== '') page.set('tab', pageTab)
+    return { sectionId: head, tab: PLUGINS_TAB, ...blank, view: page.toString() }
+  }
+  // Config › Plugins' catalogue keeps its `?filter=` (issue 526), Admin's its `?scope=` (issue 527).
+  if (head === CONFIG && tail.length === 1 && tail[0] === PLUGINS_TAB && query !== '') {
+    const filter = new URLSearchParams(query).get('filter')
+    if (filter !== null && filter !== '') return { sectionId: CONFIG, tab: PLUGINS_TAB, ...blank, view: new URLSearchParams({ filter }).toString() }
+  }
+  if (head === ADMIN_SECTION && tail.length === 1 && tail[0] === PLUGINS_TAB && query !== '') {
+    const scope = new URLSearchParams(query).get('scope')
+    if (scope !== null && scope !== '') return { sectionId: ADMIN_SECTION, tab: PLUGINS_TAB, ...blank, view: new URLSearchParams({ scope }).toString() }
   }
 
   const section = sectionOf(head)
@@ -1337,14 +1438,21 @@ export function fromAddress(full: string): Route {
     const wanted = tail.join('/')
     const tab = section.tabs.find((t) => t.id === wanted)
     // CAPACITY › LLM PROVIDERS (LP-U1): `capacity/llm-providers/<sub>`, the
-    // sub-page in `page`; Plans keeps the board's chosen account and view.
-    // ACCOUNTS LANDS ON PLANS, its `?account=` and `?view=` kept (§6.1), so
-    // a saved `#capacity/accounts?account=` link still opens the account it
-    // named. The console's own links name Plans directly.
+    // sub-page in `page`; Plans keeps the chosen plan (`?account=`).
+    // ACCOUNTS LANDS ON PLANS, its `?account=` kept (§6.1), so a saved
+    // `#capacity/accounts?account=` link still opens the plan it named; its
+    // old `?view=` is dropped with a notice, as Plans draws no such view.
+    // The console's own links name Plans directly. A segment that is not a
+    // sub-page (`llm-providers/nonsense`, `plans/extra`) opens Plans saying
+    // the page the link named is not one: that one notice, over any ignored key.
     if (section.id === CAPACITY && (tail[0] === LLM_PROVIDERS_TAB || wanted === 'accounts')) {
-      const page = tail[0] === LLM_PROVIDERS_TAB ? llmSubPage(tail[1]) : 'plans'
-      const kept = page === 'plans' ? keptQuery(keptKeys(CAPACITY, LLM_PROVIDERS_TAB), query) : ''
-      return { sectionId: CAPACITY, tab: LLM_PROVIDERS_TAB, ...blank, page, ...(kept !== '' ? { view: kept } : {}) }
+      const sub = tail[0] === LLM_PROVIDERS_TAB ? tail.slice(1) : []
+      const unknown = (sub.length > 0 && sub[0] !== '' && !isLlmSubPage(sub[0])) || sub.length > 1
+      const page = unknown ? 'plans' : llmSubPage(sub[0])
+      // A key Plans does not carry is dropped with a notice, never silently (issue 520).
+      const { kept, ignored } = page === 'plans' ? splitQuery(`${CAPACITY}/${LLM_PROVIDERS_TAB}`, query) : { kept: '', ignored: [] }
+      const notice = unknown ? { notice: notFound('Page') } : ignoredNotice(ignored)
+      return { sectionId: CAPACITY, tab: LLM_PROVIDERS_TAB, ...blank, page, ...(kept !== '' ? { view: kept } : {}), ...notice }
     }
     if (section.id === WORK && wanted === 'timeline/outcomes') {
       return { sectionId: WORK, tab: 'timeline', ...blank, page: 'outcomes', ...(query !== '' ? { view: query } : {}) }
@@ -1357,6 +1465,11 @@ export function fromAddress(full: string): Route {
     if (tab && ((section.id === WORK && (tab.id === 'workflows' || tab.id === 'runs')) || (section.id === CONFIG && tab.id === 'repositories')) && query !== '') {
       return { sectionId: section.id, tab: tab.id, ...blank, view: query }
     }
+    // The Agents list that names no tab keeps its view too (issue 522).
+    if (tab && section.id === WORK && tab.id === 'running' && query !== '') {
+      const view = agentRouteView(query)
+      return view === '' ? { sectionId: WORK, tab: 'running', ...blank } : { sectionId: WORK, tab: 'running', ...blank, view }
+    }
     // THE ROW A LINK NAMED rides on Pool limits' address (archived issue 134): the Tenants
     // roster links each Enforced figure to `#admin/limits?pool=tenant:<id>`.
     // Dropped here, the normalise effect rewrote the address to
@@ -1366,18 +1479,27 @@ export function fromAddress(full: string): Route {
     // Holders filtered by its pool, and Provider quota to the pool's row.
     // Holders' tenant chip and Accounts' chosen account ride the same way
     // (QA G5-23): `?tenant=` and `?account=`, so either can be linked to.
-    if (tab && keptKeys(section.id, tab.id).length > 0) {
-      const kept = keptQuery(keptKeys(section.id, tab.id), query)
-      if (kept !== '') return { sectionId: section.id, tab: tab.id, ...blank, view: kept }
+    // The keys are the registry's (routeParams.ts); a key the route does not
+    // carry is dropped from the bar WITH a notice, 'Ignored x=y' (issue 520).
+    // That holds for EVERY closed tab, one that registers no key too: a
+    // `/capacity/runtimes?bogus=1` says 'Ignored bogus=1' as well.
+    if (tab && query !== '' && !REGISTRY.isOpen(`${section.id}/${tab.id}`)) {
+      const { kept, ignored } = splitQuery(`${section.id}/${tab.id}`, query)
+      const notice = ignoredNotice(ignored)
+      if (kept !== '' || notice.notice !== undefined) return { sectionId: section.id, tab: tab.id, ...blank, ...(kept !== '' ? { view: kept } : {}), ...notice }
     }
     if (tab) return { sectionId: section.id, tab: tab.id, ...blank }
-    // A Work tail that matches no tab is a task id from the old nav.
+    // A Work tail that matches no tab is a task id from the old nav; one that
+    // will not decode opens the Agents list, saying so.
     if (section.id === WORK && wanted) {
-      return { sectionId: WORK, tab: 'running', taskId: decodeURIComponent(wanted), taskPane: 'detail' }
+      const taskId = decodeSegment(wanted)
+      if (taskId === null) return { sectionId: WORK, tab: 'running', ...blank, notice: notFound('Agent') }
+      return { sectionId: WORK, tab: 'running', taskId, taskPane: 'detail' }
     }
     // An unrecognised tail falls back to the section's first pane rather than
-    // rendering nothing: a mistyped hash must not produce a blank screen.
-    return { sectionId: section.id, tab: firstTab(section), ...blank }
+    // rendering nothing: a mistyped hash must not produce a blank screen. It
+    // says the page the link named is not one (issue 520).
+    return { sectionId: section.id, tab: firstTab(section), ...blank, ...(wanted !== '' ? { notice: notFound('Page') } : {}) }
   }
 
   const legacy = LEGACY[head]
@@ -1388,7 +1510,6 @@ export function fromAddress(full: string): Route {
 }
 
 const ADMIN_SECTION = 'admin'
-const LIMITS_TAB = 'limits'
 /** Admin › Workspaces: the list, and each workspace's own page under it. */
 const WORKSPACES_TAB = 'workspaces'
 const WORKSPACES_TAB_ADDRESS = `${ADMIN_SECTION}/${WORKSPACES_TAB}`
@@ -1401,9 +1522,10 @@ function workspacePageView(tenantId: string | null, tab: WorkspaceTab): string {
 /** A workspace page's tenant and tab off its route's `view`; null for the list. */
 export function workspacePageOf(r: Pick<Route, 'sectionId' | 'tab' | 'view'>): { tenant: string | null; tab: WorkspaceTab } | null {
   if (r.sectionId !== ADMIN_SECTION || r.tab !== WORKSPACES_TAB || !r.view) return null
-  const v = new URLSearchParams(r.view)
-  const tenant = v.get('workspace')
-  return { tenant: tenant === null || tenant === '' ? null : tenant, tab: workspaceTabOf(r.view) }
+  // The list's own view (`order=name`, issue 527) is the list, not a page.
+  const tenant = readParam('admin/workspaces', r.view, 'workspace')
+  if (tenant === null && readParam('admin/workspaces', r.view, 'tab') === null) return null
+  return { tenant, tab: workspaceTabOf(r.view) }
 }
 /** Admin › Plugins and Config › Plugins: the catalogues, Add plugin and each plugin's page under them. */
 const PLUGINS_TAB = 'plugins'
@@ -1412,67 +1534,53 @@ const PLUGIN_ADD = 'add'
 /** A plugin catalogue's page off its route's `view`: Add plugin (Admin's), one plugin, or null for the catalogue. */
 export function pluginPageOf(r: Pick<Route, 'sectionId' | 'tab' | 'view'>): { kind: 'add' } | { kind: 'plugin'; installId: string } | null {
   if ((r.sectionId !== ADMIN_SECTION && r.sectionId !== CONFIG) || r.tab !== PLUGINS_TAB || !r.view) return null
-  const v = new URLSearchParams(r.view)
-  if (r.sectionId === ADMIN_SECTION && v.get('part') === PLUGIN_ADD) return { kind: 'add' }
-  const id = v.get('plugin')
-  return id === null || id === '' ? null : { kind: 'plugin', installId: id }
+  const routeKey = r.sectionId === ADMIN_SECTION ? 'admin/plugins' : 'config/plugins'
+  if (readParam(routeKey, r.view, 'part') === PLUGIN_ADD) return { kind: 'add' }
+  const id = readParam(routeKey, r.view, 'plugin')
+  return id === null ? null : { kind: 'plugin', installId: id }
 }
 const AUTOMATE = 'automate'
 const VOICE = 'voice'
 
 /**
- * The query keys a pane's address carries, and no other: the `?pool=` a link
- * named on Pool limits, Pools and Holders (archived issue 125, archived issue 128, archived issue 134), Holders' tenant
- * chip and Accounts' chosen account (QA G5-23).
+ * The query keys a pane's address carries, and no other, from the one
+ * registry (routeParams.ts `ROUTE_PARAMS`): the `?pool=` a link named on Pool
+ * limits, Pools and Holders (archived issue 125, archived issue 128, archived
+ * issue 134), Holders' tenant chip, LLM providers' account, one
+ * schedule or inbox item, and the rest. [] for a route whose whole query rides
+ * in `view` (an OPEN route, read by its own branch of `fromAddress`) and for a
+ * route that carries none.
  */
 function keptKeys(sectionId: string, tab: string): readonly string[] {
-  if (sectionId === ADMIN_SECTION && tab === LIMITS_TAB) return ['pool']
-  // One schedule rides on the list's address (`/automate/schedules/<id>`,
-  // paths.ts), with its tab and its editor (AUT-11).
-  // `scope=all` is the admin's All tenants view (SCHED-ONE-PAGE), linkable.
-  // `proposes` narrows the list to the sources that propose (`?proposes=1`).
-  // `type` is New schedule's preselected type (a starter card's Use opens
-  // `/automate/schedules/new?type=<name>`); without it the form opens bare.
-  if (sectionId === AUTOMATE && tab === 'schedules') return ['schedule', 'tab', 'edit', 'scope', 'type', 'proposes']
-  // One inbox item rides on the page's address (`/automate/approvals/<id>`, paths.ts),
-  // and the inbox's kind filter beside it (AUT-15).
-  // And the Pipeline board it was opened from, with the board's filters
-  // (`from=pipeline&source=&state=&waits=`, plans-pipeline §2.1).
-  if (sectionId === AUTOMATE && tab === 'approvals') return ['approval', 'kind', 'from', 'source', 'state', 'waits']
-  // The Pipeline board's filters ride on its address (plans-pipeline §2.1).
-  if (sectionId === AUTOMATE && tab === 'pipeline') return ['source', 'state', 'waits']
-  // GitHub access' Choose repositories tab (GA-MOVE-VIEWS): the page reads
-  // `view` off the bar. People and roles' Members' GitHub was the other; it is
-  // a fold of the workspace page's People tab now.
-  if (sectionId === CONFIG && tab === 'github') return ['view']
-  if (sectionId !== CAPACITY) return []
-  if (tab === 'pools') return ['pool']
-  if (tab === 'holders') return ['pool', 'tenant']
-  // And its Table / Timeline view (archived issue 2222, ACCOUNTS-TIMELINE): linkable.
-  if (tab === LLM_PROVIDERS_TAB) return ['account', 'view']
-  // And API reads' failures-only filter (QA1 capacity-10): `?failed=1`.
-  if (tab === API_READS_TAB) return [API_FAILED_KEY]
-  return []
+  const key = `${sectionId}/${tab}`
+  return REGISTRY.isOpen(key) ? [] : routeKeys(key)
 }
 
-/** `query` cut to `keys`, in that order: `pool=tenant%3Aeng&tenant=eng`. */
-function keptQuery(keys: readonly string[], query: string): string {
-  const from = new URLSearchParams(query)
-  const out = new URLSearchParams()
-  for (const k of keys) {
-    const v = from.get(k)
-    if (v) out.set(k, v)
-  }
-  return out.toString()
+/**
+ * HELP'S AND THE GUIDE'S SEARCH (issue 526): the one key either page carries,
+ * `q`, as the route's view; written in place as it is typed. A page change
+ * in the guide is a new path with no query, so the search clears with it.
+ */
+function searchView(query: string): { view?: string } {
+  const q = new URLSearchParams(query.replace(/^\?/, '')).get('q')
+  return q === null || q === '' ? {} : { view: new URLSearchParams({ q }).toString() }
+}
+
+/** The pairs a link carried that its route does not, as the route's notice (none: nothing). */
+function ignoredNotice(ignored: Array<[string, string]>): { notice?: LinkNoticeData } {
+  return ignored.length === 0 ? {} : { notice: { kind: 'ignored', pairs: ignored } }
 }
 
 /** The one spelling of a route. What the address bar is rewritten to. */
 export function canonical(r: Route): string {
   if (r.taskId !== null) {
+    // The Agents route's view rides after the agent's address (issue 522).
+    const q = r.view ? `?${r.view}` : ''
     const base = `${WORK}/task/${encodeURIComponent(r.taskId)}`
-    if (r.taskPane === 'artifacts' && r.artifact) return `${base}/artifacts/${encodeURIComponent(r.artifact)}`
-    if (r.taskPane === 'changes' && r.file) return `${base}/changes/${encodeURIComponent(r.file)}`
-    return r.taskPane === 'detail' ? base : `${base}/${r.taskPane}`
+    if (r.taskPane === 'artifacts' && r.staged) return `${base}/artifacts/staged/${encodeURIComponent(r.staged)}${q}`
+    if (r.taskPane === 'artifacts' && r.artifact) return `${base}/artifacts/${encodeURIComponent(r.artifact)}${q}`
+    if (r.taskPane === 'changes' && r.file) return `${base}/changes/${encodeURIComponent(r.file)}${q}`
+    return (r.taskPane === 'detail' ? base : `${base}/${r.taskPane}`) + q
   }
   if (r.sectionId === SUBMIT) return SUBMIT
   if (r.sectionId === GITHUB_CALLBACK) return GITHUB_CALLBACK
@@ -1483,13 +1591,15 @@ export function canonical(r: Route): string {
   if (r.sectionId === SETUP_LINK) return SETUP_LINK
   if (r.sectionId === HOME) return HOME
   if (r.sectionId === SETTINGS) return r.view ? `${SETTINGS}/${r.tab}?${r.view}` : `${SETTINGS}/${r.tab}`
-  if (r.sectionId === HELP) return r.tab === '' ? HELP : `${HELP}/${r.tab}`
+  if (r.sectionId === HELP) return (r.tab === '' ? HELP : `${HELP}/${r.tab}`) + (r.view ? `?${r.view}` : '')
   // A list address is written only while no drawer is open: the drawer's own
   // address wins above, and the list it was opened from is kept by App.
   if (r.sectionId === WORK && r.tab === 'running' && r.list) {
-    const flags = agentListQuery(r.list)
+    // The toggles, then the route's view (issue 522).
+    const flags = [agentListQuery(r.list), r.view ?? ''].filter((p) => p !== '').join('&')
     return `${WORK}/running/${agentListPath(r.list)}${flags === '' ? '' : `?${flags}`}`
   }
+  if (r.sectionId === WORK && r.tab === 'running' && r.view) return `${WORK}/running?${r.view}`
   // The Timeline's view rides on its address, so a copied link reproduces the
   // page (archived issue 185). Written only for that route: no other screen reads a query.
   if (r.sectionId === WORK && r.tab === 'timeline' && (r.view || r.page === 'outcomes')) {
@@ -1509,12 +1619,47 @@ export function canonical(r: Route): string {
     const at = llmProvidersAddress(llmSubPage(r.page))
     return r.view ? `${at}?${r.view}` : at
   }
-  // A plugin catalogue's page: `admin/plugins/add`, `<section>/plugins/<install_id>`.
+  // A plugin catalogue's page: `<section>/plugins/add`, `<section>/plugins/<install_id>`,
+  // the plugin page's tab after it (issue 526; a refused one, said by the
+  // page, is left off the bar).
   const plugin = pluginPageOf(r)
-  if (plugin !== null) return `${r.sectionId}/${PLUGINS_TAB}/${plugin.kind === 'add' ? PLUGIN_ADD : encodeURIComponent(plugin.installId)}`
+  if (plugin !== null) {
+    if (plugin.kind === 'add') return `${r.sectionId}/${PLUGINS_TAB}/${PLUGIN_ADD}`
+    const pageTab = readParam(r.sectionId === ADMIN_SECTION ? 'admin/plugins' : 'config/plugins', r.view, 'tab')
+    const at = `${r.sectionId}/${PLUGINS_TAB}/${encodeURIComponent(plugin.installId)}`
+    return pageTab === null ? at : `${at}?tab=${pageTab}`
+  }
+  // Config › Plugins' catalogue filter (issue 526); All, or a refused one, is the bare address.
+  if (r.sectionId === CONFIG && r.tab === PLUGINS_TAB && r.view) {
+    const filter = readParam('config/plugins', r.view, 'filter')
+    if (filter !== 'all') return `${CONFIG}/${PLUGINS_TAB}?filter=${filter}`
+  }
+  // Admin › Plugins' catalogue scope (issue 527), the same way.
+  if (r.sectionId === ADMIN_SECTION && r.tab === PLUGINS_TAB && r.view) {
+    const scope = readParam('admin/plugins', r.view, 'scope')
+    if (scope !== 'all') return `${ADMIN_SECTION}/${PLUGINS_TAB}?scope=${scope}`
+  }
+  // GitHub access' tab, owner and chooser (issue 526): each through its
+  // reading, so a refused value (said by the page) and a default leave the bar.
+  if (r.sectionId === CONFIG && r.tab === 'github' && r.view) {
+    const v = readParams('config/github', r.view)
+    const q = new URLSearchParams()
+    if (v.view !== null) q.set('view', v.view)
+    if (v.owner !== null) q.set('owner', v.owner)
+    if (v.q !== null) q.set('q', v.q)
+    if (v.page !== 1) q.set('page', String(v.page))
+    if (v.only !== 'all') q.set('only', v.only)
+    const s = q.toString()
+    return s === '' ? `${CONFIG}/github` : `${CONFIG}/github?${s}`
+  }
   // One workspace's page: `admin/workspaces/<tenant>?tab=<tab>` (paths.ts).
   const wsPage = workspacePageOf(r)
   if (wsPage !== null) return workspacePageAddress(wsPage.tenant, wsPage.tab)
+  // The Workspaces list's order (issue 527): A to Z is `?order=name`;
+  // Furthest behind, or a refused one (said by the page), is the bare address.
+  if (r.sectionId === ADMIN_SECTION && r.tab === WORKSPACES_TAB) {
+    return readParam('admin/workspaces', r.view, 'order') === 'name' ? `${WORKSPACES_TAB_ADDRESS}?order=name` : WORKSPACES_TAB_ADDRESS
+  }
   // And Pool limits' linked row, for the same reason (archived issue 134) -- and Pools' and
   // Holders' (archived issue 125, archived issue 128).
   if (keptKeys(r.sectionId, r.tab).length > 0 && r.view) {
@@ -1537,23 +1682,39 @@ export function canonical(r: Route): string {
  * with nothing in flight until the next poll. The address bar still carries
  * the list (`canonical`); only the reads scope ignores it.
  */
-function readsKey(r: Route): string {
+export function readsKey(r: Route): string {
   // The Timeline's view is a view of one screen too: a filter change re-reads
   // inside the same scope, with the last drawing dimmed, rather than
   // beginning an empty one (archived issue 185).
   // Opening an output in the Artifacts pane is not a new screen either: the
   // pane's reads carry on under the viewer. So is opening a file of the
   // Changes tab.
-  return canonical({ ...r, list: null, view: null, artifact: null, file: null })
+  // Nor is a staged file's viewer, or any key of the Agents route's view
+  // (issue 522): a filter, a sort or a pane's own key re-reads nothing.
+  return canonical({ ...r, list: null, view: null, artifact: null, file: null, staged: null })
 }
 
-/** One address segment, decoded; a malformed escape is kept as written rather than thrown. */
-function decodeSegment(seg: string): string {
-  try {
-    return decodeURIComponent(seg)
-  } catch {
-    return seg
-  }
+/** One address segment, decoded; a malformed escape is kept as written rather than thrown (an artifact, a file, a workspace, a plugin). */
+function segmentAsWritten(seg: string): string {
+  return decodeSegment(seg) ?? seg
+}
+
+/**
+ * A route's path with no workspace named, an open agent sitting under `list`'s
+ * tab. AN OPEN AGENT KEEPS ITS LIST'S STATE AND TOGGLES in its query (G2-22),
+ * so a reload or a shared link closes to the same filtered list; the Agents
+ * route's view follows them (issue 522): `/agents/recent/<id>/logs?state=failed&q=x`.
+ * Exported for the route tests: App's `pathFor` is this plus the workspace.
+ */
+export function routePathWith(r: Route, list: AgentList | null): string {
+  const path = bareAddressToPath(canonical(r.taskId === null ? r : { ...r, view: null }), list?.tab ?? 'live')
+  if (r.taskId === null) return path
+  return withQuery(withQuery(path, list !== null ? agentListSearch(list) : ''), r.view ?? '')
+}
+
+/** Whether a route is Work › Agents: the list, or an agent open on it. */
+function onAgentsRoute(r: Route): boolean {
+  return r.sectionId === WORK && r.tab === 'running' && r.missing == null
 }
 
 export function App() {
@@ -1579,23 +1740,48 @@ export function App() {
   // read here (`secretsLinkToken`), handed to the page, and sent once with
   // the write its link was minted for. Never written into a route or storage.
   const secretsLink = useRef(typeof window === 'undefined' ? null : secretsLinkToken(window.location.pathname, window.location.search))
-  // Dropped once that page has mounted with it, as the QA link is below, so a
-  // later visit is never handed a token already sent.
+  // Held while that page stays open and dropped when it is left, as the
+  // plugin link is below, so a later visit is never handed a token already
+  // sent. Not on the first render there: the page re-renders in place (its
+  // address names its workspace once known, issue 521) and must still hold it.
   const onSecretsPage = at.missing == null && at.taskId === null && at.sectionId === CONFIG && at.tab === CONFIG_SECRETS_TAB
+  const secretsLinkShown = useRef(false)
   useEffect(() => {
-    if (onSecretsPage) secretsLink.current = null
+    if (onSecretsPage) secretsLinkShown.current = true
+    else if (secretsLinkShown.current) secretsLink.current = null
   }, [onSecretsPage])
+  // THE GITHUB CALLBACK'S CODE, STATE AND ERROR
+  // (paths.ts `githubCallbackFrom`; issue 526), read here for the secrets link's
+  // reason: the normalise effect rewrites the bar to the bare callback path,
+  // and the page may mount later than this render. Held in this ref alone --
+  // never logged, never written into a route, a URL or storage -- and handed
+  // over once: `takeGithubCallback` returns it and forgets it, and leaving the
+  // page drops it unused.
+  const githubCallback = useRef<GitHubCallbackParams | null>(
+    typeof window === 'undefined' ? null : githubCallbackFrom(window.location.pathname, window.location.search))
+  const takeGithubCallback = useCallback((): GitHubCallbackParams | null => {
+    const held = githubCallback.current
+    githubCallback.current = null
+    return held
+  }, [])
+  const onGithubCallback = at.missing == null && at.taskId === null && at.sectionId === GITHUB_CALLBACK
+  useEffect(() => {
+    if (!onGithubCallback) githubCallback.current = null
+  }, [onGithubCallback])
   // THE QA CREDENTIAL LINK'S TARGET AND TOKEN (lane VQ6-ROUTE; paths.ts
   // `QA_LINK_ADDRESS`), read here for the key link's reason, before the
   // normalise effect rewrites the bar to `/config/repositories?page=qa-targets`.
-  // Handed to the QA targets page as `qaLink` and dropped once that page has
-  // mounted with it (the effect below), so a later visit is never handed a
+  // Handed to the QA targets page as `qaLink` and dropped once that page is
+  // left (the effect below), so a later visit is never handed a
   // used token. Held in this ref alone: never logged, never written into a
   // route, a URL or storage.
   const qaLink = useRef<QaLink | null>(typeof window === 'undefined' ? null : qaCredentialLinkFrom(window.location.pathname, window.location.search))
   const onQaPage = at.missing == null && at.taskId === null && canonical(at) === QA_LINK_ADDRESS
+  // Held while the page stays open, as the secrets link is above (issue 521).
+  const qaLinkShown = useRef(false)
   useEffect(() => {
-    if (onQaPage) qaLink.current = null
+    if (onQaPage) qaLinkShown.current = true
+    else if (qaLinkShown.current) qaLink.current = null
   }, [onQaPage])
   // CONFIG › PLUGINS' ONE-TIME SETTINGS LINK (ConfigPlugins.tsx `pluginLinkOf`;
   // paths.ts drops its field and token from the route), read here for the key
@@ -1626,43 +1812,71 @@ export function App() {
   if (at.taskId === null) lastList.current = at.list ?? null
 
   /** The path a route is written as: an open agent sits under its list's tab. */
-  const pathFor = useCallback(
+  const barePathFor = useCallback(
     (r: Route) => {
       if (r.missing != null) return r.missing
       if (r.sectionId === JOIN) return JOIN_PATH
       // The fragment is a heading on the page, kept while the page is the one in the bar.
       if (r.sectionId === GUIDE) {
         const path = guidePath(r.tab)
-        return window.location.pathname === path ? path + window.location.hash : path
+        // The title search (`?q=`, issue 526) before the heading's fragment.
+        const q = r.view ? `?${r.view}` : ''
+        return window.location.pathname === path ? path + q + window.location.hash : path + q
       }
       if (r.sectionId === SETUP_LINK) return SETUP_LINK_PATH
-      if (r.sectionId === HOME) return HOME_PATH
-      const list = r.list ?? lastList.current
-      const path = addressToPath(canonical(r), list?.tab ?? 'live')
-      // AN OPEN AGENT KEEPS ITS LIST'S STATE AND TOGGLES in its query (G2-22),
-      // so a reload or a shared link closes to the same filtered list.
-      const search = r.taskId !== null && list !== null ? agentListSearch(list) : ''
-      return search === '' ? path : `${path}?${search}`
+      // HOME KEEPS ITS #SECTION (issue 522, row 31), as the guide keeps its
+      // heading: while the bar is on `/`, a fragment that is not an old hash
+      // address (`#work/...`, resolved above as one) names a section of the
+      // page, which Home scrolls to and its jump links write in place.
+      if (r.sectionId === HOME) {
+        const hash = window.location.hash
+        return isHomePath(window.location.pathname) && hash !== '' && hash !== '#' && !isLegacyHash(hash, LEGACY_HEADS, window.location.pathname)
+          ? HOME_PATH + hash
+          : HOME_PATH
+      }
+      // Bare: `pathFor` names the route's workspace once, after the list's query.
+      return routePathWith(r, r.list ?? lastList.current)
     },
     [],
   )
+  // A scoped page names its workspace last, after everything above (issue 521).
+  const pathFor = useCallback((r: Route) => writeWorkspace(r, barePathFor(r)), [barePathFor])
 
   // REAL ROUTES (rebrand 2026-10-01). Back and forward are `popstate`; an
   // old `#...` address -- typed, pasted, or an in-app `href="#..."` -- is
   // resolved by the hash router's grammar and then rewritten to its path.
+  // The route in force, which a push updates before its render.
+  const atNow = useRef(at)
+  atNow.current = at
+  // `replace` writes the address in place (issue 524 row 16): a decision
+  // replaces the decided item's entry, and a filter chip adds no Back step.
   const go = useCallback(
-    (to: string) => {
+    (to: string, opts?: { replace?: boolean }) => {
       let r: Route
       if (to.startsWith('/')) {
         const u = new URL(to, window.location.origin)
-        const p = pathToAddress(u.pathname, u.search, u.hash)
-        r = isHomePath(u.pathname) ? HOME_ROUTE : p === null ? { ...fromAddress(''), missing: u.pathname } : fromAddress(p.address)
-        if (p !== null && p.agentTab !== null) r = { ...r, list: p.list ?? { tab: p.agentTab, state: null } }
+        r = readWorkspace<Route>(u.search, (query) => {
+          const p = pathToAddress(u.pathname, query, u.hash)
+          const q: Route = isHomePath(u.pathname) ? HOME_ROUTE : p === null ? { ...fromAddress(''), missing: u.pathname } : withPathNotice(fromAddress(p.address), p.notice)
+          return p !== null && p.agentTab !== null ? { ...q, list: p.list ?? { tab: p.agentTab, state: null } } : q
+        })
       } else {
         r = fromAddress(to.replace(/^#/, ''))
       }
+      // WITHIN WORK › AGENTS THE LIST'S KEYS RIDE ALONG (issue 522): a link
+      // that names none carries the current filters into an opened agent and
+      // back to the list; the pane's own keys go when the agent, pane,
+      // artifact, file or staged file changes. The link's own query wins.
+      const was = atNow.current
+      if (onAgentsRoute(r) && onAgentsRoute(was)) {
+        const view = carryView(was, r)
+        r = { ...r, view, ...(r.taskId !== null && r.taskPane === 'browser' ? { theater: readParam('work/running', view, 'theater') } : {}) }
+      }
       const path = pathFor(r)
-      if (here() !== path) window.history.pushState(null, '', path)
+      if (here() !== path) {
+        if (opts?.replace === true) window.history.replaceState(null, '', path)
+        else window.history.pushState(null, '', path)
+      }
       setAt(r)
     },
     [pathFor],
@@ -1756,12 +1970,28 @@ export function App() {
     beginScreenReads(screenKey, pageKey)
   }, [screenKey, pageKey])
 
-  // A TAB OR SEGMENT CLICK IS A ROUTE CHANGE, written by the normalise effect
-  // with `replaceState`, so list clicks add no history entries.
-  const onList = useCallback((list: AgentList) => {
+  // A SEGMENT OR TOGGLE CLICK IS A ROUTE CHANGE IN PLACE, written by the
+  // normalise effect with `replaceState`, so it adds no history entry.
+  const replaceList = useCallback((list: AgentList) => {
     lastList.current = list
     setAt((r) => ({ ...r, list }))
   }, [])
+  // A TAB CLICK IS A NAVIGATION (issue 522): Live, Waiting and Recent are tabs,
+  // so a new tab's path is pushed as `go` pushes, and Back returns to the tab
+  // it left. The Recent state and the toggles still replace.
+  const onList = useCallback((list: AgentList) => {
+    const was = lastList.current ?? atNow.current.list ?? null
+    if (was === null || was.tab === list.tab) {
+      replaceList(list)
+      return
+    }
+    lastList.current = list
+    const next: Route = { ...atNow.current, list, notice: null }
+    const path = pathFor(next)
+    if (here() !== path) window.history.pushState(null, '', path)
+    atNow.current = next
+    setAt(next)
+  }, [replaceList, pathFor])
 
   // THE LIST FOLLOWS THE OPEN AGENT'S GROUP (QA12-26, live-browser QA p12):
   // a task opened under Live that parks belongs to Waiting, and the back link
@@ -1772,13 +2002,48 @@ export function App() {
   const onGroup = useCallback((tab: AgentTab) => {
     const was = lastList.current
     if (was?.tab === tab) return
-    onList(agentList(tab, null, { grouped: was?.grouped === true, failedFirst: was?.failedFirst === true }))
-  }, [onList])
+    replaceList(agentList(tab, null, { grouped: was?.grouped === true, failedFirst: was?.failedFirst === true }))
+  }, [replaceList])
 
   // THE TIMELINE'S AND THE WORKFLOWS LIST'S FILTERS ARE A ROUTE CHANGE TOO
   // (archived issue 185), written the same way.
-  const onView = useCallback((view: string) => {
-    setAt((r) => ({ ...r, view: view === '' ? null : view }))
+  // WITH `push` (a tab, a sub-tab or an opened item: routeParam.tsx), the
+  // view is a navigation: its path is pushed exactly as `go` pushes, so Back
+  // returns to the previous view through the popstate handler. Without it the
+  // route changes in place and the normalise effect replaces the bar.
+  const onView = useCallback((view: string, opts?: { push?: boolean }) => {
+    if (opts?.push !== true) {
+      setAt((r) => ({ ...r, view: view === '' ? null : view }))
+      return
+    }
+    const next: Route = { ...atNow.current, view: view === '' ? null : view, notice: null }
+    const path = pathFor(next)
+    if (here() !== path) window.history.pushState(null, '', path)
+    atNow.current = next
+    setAt(next)
+  }, [pathFor])
+  const onRouteView = useCallback((view: string, opts: { push: boolean }) => onView(view, opts), [onView])
+
+  // THE ADDRESS'S WORKSPACE IS THE ONE IN HAND (issue 521): the address wins,
+  // an unnamed one is named in place, a switch pushes, a refusal is said once.
+  const workspacesList = useCallback(() => fromAddress(WORKSPACES_TAB_ADDRESS), [])
+  useWorkspaceAddress({ at, setAt, atNow, pathFor, pageTenant: workspacePageOf(at)?.tenant ?? null, workspacesList })
+
+  // THE LINK'S NOTICE IS DISMISSED IN PLACE (issue 520): no navigation, no history.
+  const dismissNotice = useCallback(() => {
+    setAt((r) => (r.notice == null ? r : { ...r, notice: null }))
+  }, [])
+
+  // A NAME IN AN AGENT PANE'S LINK THAT IS NOT THERE (issue 522): the same
+  // pane without the artifact, file or staged file, written in place by the
+  // normalise effect (so one Back leaves the page), with one notice. The
+  // pane's own keys go with the thing they described; the list's stay.
+  const paneNotFound = useCallback((thing: NotFoundThing) => {
+    setAt((r) => {
+      if (r.taskId === null) return r
+      const next: Route = { ...r, artifact: null, file: null, staged: null }
+      return { ...next, view: carryView(r, next), notice: notFound(thing) }
+    })
   }, [])
 
   // API READS' FILTER RIDES ON ITS ADDRESS (QA1 capacity-10, archived issue 2596):
@@ -1786,7 +2051,7 @@ export function App() {
   // survives a reload. One value, read by the panel's pair and the page's own
   // toggle alike, and written by either -- in place, like a list filter.
   const apiFailuresOnly = at.sectionId === CAPACITY && at.tab === API_READS_TAB && at.taskId === null
-    && new URLSearchParams(at.view ?? '').get(API_FAILED_KEY) === '1'
+    && readParam('capacity/api-reads', at.view, API_FAILED_KEY)
   const setApiFailuresOnly = useCallback((failuresOnly: boolean) => {
     setAt((r) => (r.sectionId === CAPACITY && r.tab === API_READS_TAB && r.taskId === null
       ? { ...r, view: failuresOnly ? `${API_FAILED_KEY}=1` : null }
@@ -1818,21 +2083,31 @@ export function App() {
     taskPane: 'detail',
     list: lastList.current,
   })
+  // THE INSPECTOR READS AND WRITES THE AGENTS ROUTE (issue 522): its own
+  // provider keyed `work/running`, with the page's view, writer and notice,
+  // wherever it is drawn (hosted in the page, or the column beside another),
+  // and the staged file and the one not-found the pane's links can name.
   const split =
     at.taskId !== null ? (
-      <AgentSplit
-        taskId={at.taskId}
-        pane={at.taskPane}
-        artifact={at.artifact ?? null}
-        file={at.file ?? null}
-        theater={at.theater === true}
-        detailNamed={at.detailNamed === true}
-        closeTo={listAddress}
-        go={go}
-        onGroup={onGroup}
-        base={`${WORK}/task/${encodeURIComponent(at.taskId)}`}
-        hosted={hosted}
-      />
+      <RouteParamsProvider
+        value={{ routeKey: `${WORK}/running`, view: at.view ?? '', onView: onRouteView, notice: at.notice ?? null, onDismissNotice: dismissNotice }}
+      >
+        <AgentRouteContext.Provider value={{ staged: at.staged ?? null, notFound: paneNotFound }}>
+          <AgentSplit
+            taskId={at.taskId}
+            pane={at.taskPane}
+            artifact={at.artifact ?? null}
+            file={at.file ?? null}
+            theater={at.taskPane === 'browser' && readParam('work/running', at.view, 'theater')}
+            detailNamed={at.detailNamed === true}
+            closeTo={listAddress}
+            go={go}
+            onGroup={onGroup}
+            base={`${WORK}/task/${encodeURIComponent(at.taskId)}`}
+            hosted={hosted}
+          />
+        </AgentRouteContext.Provider>
+      </RouteParamsProvider>
     ) : null
   const hostedView: HostedAgentView | null =
     hosted && at.taskId !== null ? { taskId: at.taskId, view: split } : null
@@ -1870,11 +2145,11 @@ export function App() {
   // Schedules" named the open sheet by its id though the list under it had
   // read its name.
   const scheduleNamed = useScheduleName(
-    !at.missing && at.sectionId === AUTOMATE && at.tab === 'schedules' ? new URLSearchParams(at.view ?? '').get('schedule') : null,
+    !at.missing && at.sectionId === AUTOMATE && at.tab === 'schedules' ? readParam('automate/schedules', at.view, 'schedule') : null,
   )
   // An approval by its summary, as its sheet heads it: "apr_1 · Approvals" named it by its id.
   const approvalNamed = useApprovalName(
-    !at.missing && at.sectionId === AUTOMATE && at.tab === 'approvals' ? new URLSearchParams(at.view ?? '').get('approval') : null,
+    !at.missing && at.sectionId === AUTOMATE && at.tab === 'approvals' ? readParam('automate/approvals', at.view, 'approval') : null,
   )
   const titled = agentNamed ?? workflowNamed ?? scheduleNamed ?? approvalNamed ?? object
   useEffect(() => {
@@ -1913,7 +2188,8 @@ export function App() {
           // The setup link's page too: it selects the link's workspace itself
           // (SetupLink.tsx), mid sign-in, and a remount would drop the sign-in.
           keepOnSwitch={(at.sectionId === WORK && (at.tab === 'new' || at.tab === 'new-workflow')) || at.sectionId === SETUP_LINK}
-          place={pathFor(at)}
+          // Without `workspace=` (issue 521): naming the workspace in place is not a new place to focus or announce.
+          place={barePathFor(at)}
           // ADMIN IS AN ADMIN'S (CONFIG-NAV; owner 2026-10-23): someone who
           // administers nothing, on an Admin address, lands on Overview, and
           // a workspace admin on a platform page lands on Workspaces you
@@ -1980,13 +2256,17 @@ export function App() {
               <Suspense fallback={<ScreenLoading />}>
               {section === null ? (
                 at.sectionId === HELP ? (
-                  <HelpScreen topic={at.tab} />
+                  <RouteParamsProvider value={{ routeKey: HELP, view: at.view ?? '', onView: onRouteView, notice: null }}>
+                    <HelpScreen topic={at.tab} />
+                  </RouteParamsProvider>
                 ) : at.sectionId === SUBMIT ? (
                   <SubmitChooser go={go} />
                 ) : at.sectionId === GITHUB_CALLBACK ? (
-                  <GitHubCallbackScreen go={go} />
+                  <GitHubCallbackScreen go={go} take={takeGithubCallback} />
                 ) : at.sectionId === GUIDE ? (
-                  <GuideScreen slug={at.tab} />
+                  <RouteParamsProvider value={{ routeKey: GUIDE, view: at.view ?? '', onView: onRouteView, notice: null }}>
+                    <GuideScreen slug={at.tab} />
+                  </RouteParamsProvider>
                 ) : at.sectionId === JOIN ? (
                   // Keyed by the code, so a second link pasted into the tab asks afresh.
                   <JoinWorkspaceScreen key={joinCode ?? ''} code={joinCode} />
@@ -2010,7 +2290,14 @@ export function App() {
                 <RoutedPage.Provider value={true}>
                   <FrameAge.Provider value={at.taskId === null}>
                   {at.missing ? <NotFound path={at.missing} go={go} /> : (() => {
+                    // THE ROUTE'S QUERY, ITS WRITER AND ITS LINK NOTICE, for any
+                    // screen's `useRouteParam` (issue 520). The one LinkNotice
+                    // sits above the screen, inside the shell.
                     const body = (
+                      <RouteParamsProvider
+                        value={{ routeKey: `${section.id}/${at.tab}`, view: at.view ?? '', onView: onRouteView, notice: at.notice ?? null, onDismissNotice: dismissNotice }}
+                      >
+                      <LinkNotice />
                       <ChunkBoundary resetKey={pathFor(at)}>
                       <Suspense fallback={<ScreenLoading />}>
                       <SectionBody
@@ -2031,6 +2318,7 @@ export function App() {
                       />
                       </Suspense>
                       </ChunkBoundary>
+                      </RouteParamsProvider>
                     )
                     return section.id === CONFIG ? <ConfigPage go={go}>{body}</ConfigPage> : body
                   })()}
@@ -2353,7 +2641,7 @@ export function documentTitleOf(title: string, object: string | null): string {
 export function openObjectOf(at: Route): string | null {
   if (at.taskId !== null) return at.taskId
   if (at.sectionId === WORK && (at.tab === 'workflows' || at.tab === 'runs') && at.view) {
-    const id = new URLSearchParams(at.view).get(at.tab === 'workflows' ? 'wf' : 'run')
+    const id = at.tab === 'workflows' ? readParam('work/workflows', at.view, 'wf') : readParam('work/runs', at.view, 'run')
     if (id !== null && id !== '') return id
   }
   return null
@@ -2395,13 +2683,12 @@ export function documentObjectOf(at: Route): string | null {
     return HELP_GROUPS.find((g) => g.id === at.tab)?.title ?? null
   }
   if (!at.view) return null
-  const q = new URLSearchParams(at.view)
-  if (at.sectionId === CONFIG && at.tab === 'repositories') return q.get('repo') || null
+  if (at.sectionId === CONFIG && at.tab === 'repositories') return readParam('config/repositories', at.view, 'repo')
   if (at.sectionId === AUTOMATE && at.tab === 'schedules') {
-    const id = q.get('schedule')
-    return id === NEW_SCHEDULE ? 'New schedule' : id || null
+    const id = readParam('automate/schedules', at.view, 'schedule')
+    return id === NEW_SCHEDULE ? 'New schedule' : id
   }
-  if (at.sectionId === AUTOMATE && at.tab === 'approvals') return q.get('approval') || null
+  if (at.sectionId === AUTOMATE && at.tab === 'approvals') return readParam('automate/approvals', at.view, 'approval')
   return null
 }
 
@@ -2577,8 +2864,11 @@ function SectionQuestion({ section, topic = null, title = `${section.label} answ
       ref={cardRef}
     >
       <strong id={`${cardId}-title`} className="ctl-q-title">{title}</strong>
-      <span className="ctl-q-body">{section.question}</span>
-      {topic !== null && <span className="ctl-q-body" data-topic={topic}>{HELP_TOPICS[topic].short}</span>}
+      {/* THE CARD IS THE `?`'S HELP COPY (issue 439), as an (i)'s tip is:
+          `data-help-description` says so to the prose guard, which counts
+          the surface, not what a mark opens. */}
+      <span className="ctl-q-body" data-help-description="">{section.question}</span>
+      {topic !== null && <span className="ctl-q-body" data-topic={topic} data-help-description="">{HELP_TOPICS[topic].short}</span>}
       {/* Inline, from tokens, like the topic cards' own link: styles.css is
           another lane's this pass, and an inline style reaches no other
           element. */}
@@ -2593,7 +2883,7 @@ function SectionQuestion({ section, topic = null, title = `${section.label} answ
         }}
         {...bridge.stop}
       >
-        Help &rarr;
+        Help
       </a>
     </span>
   )
@@ -2657,7 +2947,8 @@ function SectionBody({
   page: 'outcomes' | typeof SETUP_CALLBACK_PAGE | LlmSubPage | null
   /** Where the Timeline writes a new view; App turns it into the route. */
   onView: (view: string) => void
-  go: (to: string) => void
+  /** App's navigation; `replace` writes the address in place instead of adding a Back step. */
+  go: (to: string, opts?: { replace?: boolean }) => void
   /** API reads' filter, set by the panel's "Failures only" row. */
   apiFailuresOnly?: boolean
   /** Where the page's own "failures only" toggle writes, so the panel's row
@@ -2718,8 +3009,9 @@ function SectionBody({
   if (`${sectionId}/${tab}` === 'work/timeline' && page === 'outcomes') return <ActivityScreen view={view} onView={onView} />
   // One QA dispatch's run page (`/qa-runs/<group_id>`, QAENV-UI-RUNPAGE), under
   // Config › Repositories › QA targets: its address is that tab's `qarun=<id>`.
-  const qarun = `${sectionId}/${tab}` === 'config/repositories' && view !== null ? new URLSearchParams(view).get('qarun') : null
-  if (qarun !== null && qarun !== '') return <QaRunGroupScreen groupId={qarun} go={go} />
+  const qarun = `${sectionId}/${tab}` === 'config/repositories' && view !== null ? readParam('config/repositories', view, 'qarun') : null
+  // Keyed on the group, so Back or Forward between two groups never shows the other's legs (issue 523).
+  if (qarun !== null && qarun !== '') return <QaRunGroupScreen key={qarun} groupId={qarun} go={go} />
   // A plugin step's interview (`/runs?interview=<task>`) and a planner run's
   // proposal (`/runs?proposal=<run>`), full pages on the Runs tab's query.
   const interview = `${sectionId}/${tab}` === 'work/runs' ? interviewPageOf(view) : null
@@ -2730,8 +3022,10 @@ function SectionBody({
   // A plugin catalogue's pages: Admin's Add plugin, and one plugin's page from either catalogue.
   const pluginPage = pluginPageOf({ sectionId, tab, view })
   if (pluginPage !== null) {
-    if (pluginPage.kind === 'add') return <AdminPluginInstallScreen />
+    if (pluginPage.kind === 'add') return sectionId === ADMIN_SECTION ? <AdminPluginInstallScreen /> : <ConfigPluginsScreen page={{ kind: 'add' }} />
     if (sectionId === ADMIN_SECTION) return <AdminPluginRoute key={pluginPage.installId} installId={pluginPage.installId} />
+    // A built-in has no install to read: its page is the catalogue's own (issue 526).
+    if (isBuiltInPluginId(pluginPage.installId)) return <ConfigPluginsScreen key={pluginPage.installId} page={{ kind: 'plugin', id: pluginPage.installId }} />
     return <WorkspacePluginRoute key={pluginPage.installId} installId={pluginPage.installId} />
   }
   switch (`${sectionId}/${tab}`) {
@@ -2870,7 +3164,7 @@ export function AdminPluginRoute({ installId }: { installId: string }) {
     <ChunkBoundary resetKey={installId}>
     <Suspense fallback={<ScreenLoading />}>
       {pluginScopeOf(installId) === 'platform'
-        ? <PluginDetailScreen installId={installId} tenantId={null} backHref={ADMIN_PLUGINS_PATH} />
+        ? <PluginDetailScreen installId={installId} tenantId={null} backHref={ADMIN_PLUGINS_PATH} pageHref={adminPluginPath(installId)} />
         : <AdminWorkspacePluginRoute installId={installId} />}
     </Suspense>
     </ChunkBoundary>
@@ -2881,7 +3175,7 @@ function AdminWorkspacePluginRoute({ installId }: { installId: string }) {
   const read = useUrRead(() => loadPluginCatalogue(PLATFORM_PLUGIN_CATALOGUE), 'admin-plugins')
   return (
     <UrRegion state={read.state} route="GET /v1/admin/plugin-catalogue" what="The plugin catalogue" onRetry={read.reload}>
-      {(d) => <PluginDetailScreen installId={installId} tenantId={catalogueCards(d).find((e) => e.install_id === installId)?.tenant_id ?? null} backHref={ADMIN_PLUGINS_PATH} />}
+      {(d) => <PluginDetailScreen installId={installId} tenantId={catalogueCards(d).find((e) => e.install_id === installId)?.tenant_id ?? null} backHref={ADMIN_PLUGINS_PATH} pageHref={adminPluginPath(installId)} />}
     </UrRegion>
   )
 }
@@ -2900,7 +3194,7 @@ export function WorkspacePluginRoute({ installId }: { installId: string }) {
       {(d) => (
         <ChunkBoundary resetKey={installId}>
         <Suspense fallback={<ScreenLoading />}>
-          <PluginDetailScreen installId={installId} tenantId={d.tenant_id} backHref={addressToPath(`${CONFIG}/${PLUGINS_TAB}`)}
+          <PluginDetailScreen installId={installId} tenantId={d.tenant_id} backHref={addressToPath(`${CONFIG}/${PLUGINS_TAB}`)} pageHref={configPluginPath(installId)}
             settings={(name) => <PluginSettingsForm tenantId={d.tenant_id} installId={installId} name={name} />} />
         </Suspense>
         </ChunkBoundary>
@@ -2911,27 +3205,39 @@ export function WorkspacePluginRoute({ installId }: { installId: string }) {
 
 /**
  * ONE WORKSPACE'S PAGE, MOUNTED (admin routes lane; part of archived issue 2688). The page
- * (WorkspacePage.tsx) reads the workspace in hand, so the route makes the
- * address's workspace the one in hand first, and the two then stay one:
+ * (WorkspacePage.tsx) reads the workspace in hand, so the address's workspace
+ * is made the one in hand first, and the two then stay one:
  *
  * THE SWITCHER FOLLOWS THE PAGE (the 'place' mock-up's notes: its member
  * persona's menu showed their own workspace while the page showed another).
- * Opening `/admin/workspaces/<tenant>` selects that workspace, as the
- * switcher does (`chooseTenant`), so the menu, Config and every read after it
- * name the workspace the page is about. The page is drawn only once they
- * agree, never another workspace's answers under this one's address.
+ * While `/admin/workspaces/<tenant>` is open, App VIEWS that workspace
+ * (fetch.ts `viewTenant`, set in workspaceRoute.ts's layout effect), so the
+ * menu, Config and every read name the workspace the page is about. It no
+ * longer PICKS it (issue 521, owner 2026-11-29): a pick was a side effect that
+ * outlived the page, so Back showed the previous page in this workspace
+ * instead of the one it was viewed in. The view is memory only and ends when
+ * the route does; the tab's stored choice is never touched. The page is drawn
+ * only once they agree, never another workspace's answers under this one's
+ * address.
  *
  * THE PAGE FOLLOWS THE SWITCHER. A switch made while the page is open -- the
- * switcher, its toast's "Back to", or "Back to default" -- moves the address to
- * the workspace switched to, on the same tab, written in place. The shell
- * remounts a page on a switch, so the switch is read off the note the
- * switcher leaves (`tenantSwitchSnapshot`) as well as off this mount's own.
+ * switcher, its toast's "Back to" -- moves the address to the workspace
+ * switched to, on the same tab, with a PUSH, so Back returns to the previous
+ * workspace's page (owner's decision 4); "Back to default" leaves for the
+ * list. The shell remounts a page on a switch, so the switch is read off the
+ * note the switcher leaves (`tenantSwitchSnapshot`) as well as off this
+ * mount's own.
+ *
+ * A REFUSED WORKSPACE (the reader is not a member) is not a switch: App sets
+ * the route to the Workspaces list with one notice, in place, so one Back
+ * leaves (workspaceRoute.ts). This route stands aside for it.
  *
  * An old Config address opens the page with no workspace named: the one in
- * hand, named in the address as soon as a choice names it. A tab click is
- * written in place, as a list's tab is.
+ * hand, named in the address as soon as a choice names it. Each tab is a
+ * link to its address (issue 527): a click pushes, so Back returns to the tab
+ * before it, and cmd-click or copy-link opens that tab.
  */
-function WorkspacePageRoute({ tenant, tab, onView, go }: { tenant: string | null; tab: WorkspaceTab; onView: (view: string) => void; go: (to: string) => void }) {
+function WorkspacePageRoute({ tenant, tab, onView, go }: { tenant: string | null; tab: WorkspaceTab; onView: (view: string, opts?: { push?: boolean }) => void; go: (to: string) => void }) {
   const chosen = useSyncExternalStore(subscribeTenant, chosenTenant, chosenTenant)
   const seen = useRef(chosen)
   useEffect(() => {
@@ -2941,20 +3247,18 @@ function WorkspacePageRoute({ tenant, tab, onView, go }: { tenant: string | null
       if (chosen !== null) onView(workspacePageView(chosen, tab))
       return
     }
-    if (chosen === tenant) return
+    if (chosen === tenant || refusedTenantSnapshot() === tenant) return
     const switched = tenantSwitchSnapshot()
     const followSwitch = was !== chosen || (switched !== null && switched.from.id === tenant && switched.to.id === chosen)
     if (followSwitch && chosen !== null) {
       clearTenantSwitch()
-      onView(workspacePageView(chosen, tab))
+      onView(workspacePageView(chosen, tab), { push: true })
       return
     }
     // "Back to default" names none: the page leaves for the list, which needs no workspace.
     if (followSwitch) {
       go(WORKSPACES_TAB_ADDRESS)
-      return
     }
-    chooseTenant(tenant)
   }, [tenant, chosen, tab, onView, go])
   if (tenant !== null && chosen !== tenant) {
     return (
@@ -2967,7 +3271,8 @@ function WorkspacePageRoute({ tenant, tab, onView, go }: { tenant: string | null
     <WorkspacePage
       key={tenant ?? ''}
       tab={tab}
-      onTab={(t) => onView(workspacePageView(tenant, t))}
+      onTab={(t) => onView(workspacePageView(tenant, t), { push: true })}
+      tabHref={(t) => addressToPath(workspacePageAddress(tenant, t))}
       go={go}
       back={{ label: 'Workspaces', href: addressToPath(WORKSPACES_TAB_ADDRESS) }}
     />

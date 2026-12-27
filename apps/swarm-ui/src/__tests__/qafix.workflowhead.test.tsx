@@ -158,7 +158,7 @@ beforeEach(() => {
 })
 
 async function page(): Promise<void> {
-  render(<WorkflowsScreen view="wf=wf_fail" onView={() => {}} />)
+  render(<WorkflowsScreen view="wf=wf_fail" />)
   await waitFor(() => expect(document.querySelector('.wfp:not(.is-loading) .wfp-head')).toBeTruthy())
 }
 
@@ -185,7 +185,7 @@ describe('QA-119: the workflow page head names its stages and its steps', () => 
   })
 
   it('keeps the short forms in the list’s narrow cells', async () => {
-    render(<WorkflowsScreen view="" onView={() => {}} />)
+    render(<WorkflowsScreen view="" />)
     const row = await waitFor(() => {
       const r = document.querySelector<HTMLElement>('.wfg-table tbody tr[data-workflow="wf_fail"]')
       expect(r).toBeTruthy()

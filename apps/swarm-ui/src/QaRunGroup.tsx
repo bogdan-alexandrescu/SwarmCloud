@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Banner, Button, Card, Dash, EmptyState, LoadingState, Segmented, StatePill, Table, type Column } from './components'
+import { Banner, Button, Card, Dash, EmptyState, LoadingState, Segmented, StatePill, Table, buttonClass, type Column } from './components'
 import { usePhoneTables } from './capacityPoll'
+import { InApp } from './InApp'
 import { STATE_MARK } from './marks'
 import { QA_LINK_ADDRESS } from './paths'
 import {
@@ -22,6 +23,8 @@ import {
 } from './qaRunGroupApi'
 import { promoteQaScreen, type QaScreen, type QaTarget } from './qaTargetsApi'
 import { useRoleGate } from './roleGate'
+import { LinkNotice, useRouteParam } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 import { UrCrumb, UrLink, UrRefresh, useUrRead, writeFailure } from './RepositoriesParts'
 import { PageHead } from './Shell'
 import type { TaskState } from './types'
@@ -412,12 +415,21 @@ function NewRoutesCard({ routes, dismissed, admin, gate, canPromote, canRemove, 
   )
 }
 
+/**
+ * THE LEAD'S CONTROLS OPEN PAGES, SO THEY ARE LINKS (issue 523): an href to
+ * cmd-click or copy, drawn as the primary button they were.
+ */
+const LEAD_LINK = buttonClass({ kind: 'primary', size: 'sm' })
+
+/** An `?env=` naming no leg of this group: one notice, then the first environment. */
+const ENV_NOT_FOUND: LinkNoticeData = { kind: 'not-found', thing: 'Environment' }
+
 function Lead({ group, details, go }: { group: QaRunGroup; details: Record<string, LegDetail>; go: (to: string) => void }) {
   const idle = group.legs.find((l) => l.workflow_id === null)
   if (idle !== undefined) {
     return (
       <Banner tone="warn" title={`${idle.environment} did not start`}
-        actions={<Button kind="primary" size="sm" onClick={() => go(QA_LINK_ADDRESS)}>Open QA targets</Button>}>
+        actions={<InApp go={go} to={QA_LINK_ADDRESS} className={LEAD_LINK}>Open QA targets</InApp>}>
         Nothing of it ran, so it cost nothing; its column says why. Run it again from the target&rsquo;s card.
       </Banner>
     )
@@ -428,14 +440,14 @@ function Lead({ group, details, go }: { group: QaRunGroup; details: Record<strin
     const at = steps?.kind === 'value' ? `: ${steps.value.filter((s) => ended(s.state)).length} of ${steps.value.length} steps ended` : ''
     return (
       <Banner tone="info" title={`${running.environment} is still running${at}`}
-        actions={<Button kind="primary" size="sm" onClick={() => go(workflowAddress(running.workflow_id!))}>Open its workflow</Button>}>
+        actions={<InApp go={go} to={workflowAddress(running.workflow_id)} className={LEAD_LINK}>Open its workflow</InApp>}>
         Its figures fill in as its steps end; this page reads again every {QA_RUN_POLL_MS / 1000} s.
       </Banner>
     )
   }
   return (
     <Banner tone="info" title={group.legs.length === 1 ? 'The run ended' : `All ${group.legs.length} environments ended`}
-      actions={<Button kind="primary" size="sm" onClick={() => go(QA_LINK_ADDRESS)}>Open QA targets</Button>}>
+      actions={<InApp go={go} to={QA_LINK_ADDRESS} className={LEAD_LINK}>Open QA targets</InApp>}>
       Each column links its workflow, where every step&rsquo;s files are.
     </Banner>
   )
@@ -446,7 +458,9 @@ export function QaRunGroupScreen({ groupId, go }: { groupId: string; go: (to: st
   const group = read.state.status === 'ok' || read.state.status === 'stale' ? read.state.data : null
   const [details, setDetails] = useState<Record<string, LegDetail>>({})
   const [facts, setFacts] = useState<Figure<TargetFacts> | null>(null)
-  const [shown, setShown] = useState<string | null>(null)
+  // THE ENVIRONMENT SHOWN IS THE ROUTE'S `?env=` (issue 523): a switch pushes
+  // it, so Back returns to the one before and a link opens on it.
+  const [shown, setShown] = useRouteParam<string>('env', { fallback: '' })
   // Promote and Remove: the routes stored or removed from this page, the one
   // being changed (a path, or a dismissed route's id), and why the last one was not.
   const [promoted, setPromoted] = useState<QaScreen[]>([])
@@ -550,7 +564,8 @@ export function QaRunGroupScreen({ groupId, go }: { groupId: string; go: (to: st
   const hosts = facts?.kind === 'value' ? facts.value.hosts : {}
   const at = group !== null ? when(group.at) : null
   const legs = group?.legs ?? []
-  const current = shown !== null && legs.some((l) => l.environment === shown) ? shown : legs[0]?.environment ?? null
+  const envKnown = legs.some((l) => l.environment === shown)
+  const current = envKnown ? shown : legs[0]?.environment ?? null
 
   return (
     <div className="ur-page qr-page">
@@ -585,6 +600,7 @@ export function QaRunGroupScreen({ groupId, go }: { groupId: string; go: (to: st
       )}
       {group !== null && (
         <>
+          {shown !== '' && !envKnown && <LinkNotice notice={ENV_NOT_FOUND} />}
           <NewRoutesLead count={newRoutes.length} />
           <Lead group={group} details={details} go={go} />
           <OneLegOnlyCard facts={facts} legs={legs} />

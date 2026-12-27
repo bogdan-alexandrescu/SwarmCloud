@@ -14,7 +14,10 @@
 //   * loading, a measured empty board, a failed read and a 404 are four
 //     different screens;
 //   * at 390px one stage is shown at a time, chosen from a row of stage
-//     buttons, and nothing is laid out wider than the screen.
+//     buttons, and nothing is laid out wider than the screen;
+//   * a chip and a stage write the route in place, under a RouteHarness
+//     (issue 524; the rest of the route's behaviour is
+//     urlstate.pipeline.test.tsx's).
 //
 // The bodies are `pipeline.py`'s shapes. Placeholders only; nothing is
 // token-shaped.
@@ -24,6 +27,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { serve, visible } from './repofixture'
 import type { CascadeEnv } from './cssgate'
 import { painted } from './marks'
+import { useContext } from 'react'
 
 const WAIT = { timeout: 4000 }
 const PHONE: CascadeEnv = { width: 390 }
@@ -123,6 +127,29 @@ async function mount(view: string, handler: Handler) {
   return { ...utils, calls, go }
 }
 
+/** The screen under a RouteHarness, its view the route's, as App draws it: the chips and the stage write there. */
+async function mountRouted(view: string, handler: Handler) {
+  const calls = serve(handler)
+  const { PipelineScreen } = await load()
+  // After load()'s module reset, so the harness's context is the one the screen reads.
+  const { RouteParamsContext } = await import('../routeParam')
+  const { fakeHistory, RouteHarness } = await import('./routeharness')
+  const go = vi.fn()
+  const path = view === '' ? '/automate/pipeline' : `/automate/pipeline?${view}`
+  const history = fakeHistory(path)
+  function Routed() {
+    const v = useContext(RouteParamsContext)?.view ?? ''
+    return <PipelineScreen view={v === '' ? null : v} go={go} />
+  }
+  const utils = render(
+    <RouteHarness path={path} history={history}>
+      <Routed />
+    </RouteHarness>,
+  )
+  await screen.findByRole('heading', { name: 'Pipeline', level: 1 }, WAIT)
+  return { ...utils, calls, go, history }
+}
+
 const column = (stage: string) => document.querySelector<HTMLElement>(`.pl-col[data-stage="${stage}"]`)!
 const cardIds = (stage: string) => [...column(stage).querySelectorAll<HTMLElement>('.pl-card')].map((c) => c.dataset.card)
 
@@ -171,7 +198,7 @@ describe('the Pipeline board (U1)', () => {
   it('reads the source filter off the address, keeps every column and says what each hides', async () => {
     const only = CARDS.filter((c) => (c.source as Json).kind === 'failure_review')
     const body = board(only, { by_stage: stages(only, { found: 2, planned: 2, running: 1, pr_ci: 1, ended: 1 }), waits_on_person: 4 })
-    const { calls, go } = await mount('source=failure_review', routes(body))
+    const { calls, go, history } = await mountRouted('source=failure_review', routes(body))
     await screen.findByTestId('pl-board', undefined, WAIT)
     // MUTATION: drop the filter from the read.
     const read = calls.find((c) => c.url.startsWith('/v1/pipeline'))!
@@ -179,13 +206,16 @@ describe('the Pipeline board (U1)', () => {
     expect(document.querySelectorAll('.pl-col')).toHaveLength(5)
     expect(visible(screen.getByTestId('pl-hidden-found'))).toBe('+2 hidden')
     expect(visible(screen.getByTestId('pl-hidden-ended'))).toBe('+1 hidden')
-    const chips = within(screen.getByRole('group', { name: 'Source' }))
-    expect(chips.getByRole('button', { name: 'Failure review' }).getAttribute('aria-pressed')).toBe('true')
-    // A filter change is an address, so the board can be linked to as filtered.
+    const chips = () => within(screen.getByRole('group', { name: 'Source' }))
+    expect(chips().getByRole('button', { name: 'Failure review' }).getAttribute('aria-pressed')).toBe('true')
+    // A filter change is an address, so the board can be linked to as filtered;
+    // it is written in place (issue 524 row 10), not a Back step per chip.
     fireEvent.click(within(screen.getByRole('group', { name: 'State' })).getByRole('button', { name: 'Waiting' }))
-    expect(go).toHaveBeenCalledWith('automate/pipeline?source=failure_review&state=waiting')
-    fireEvent.click(chips.getByRole('button', { name: 'Every source' }))
-    expect(go).toHaveBeenLastCalledWith('automate/pipeline')
+    expect(history.entries).toEqual(['/automate/pipeline?source=failure_review&state=waiting'])
+    await screen.findByTestId('pl-board', undefined, WAIT)
+    fireEvent.click(chips().getByRole('button', { name: 'Every source' }))
+    expect(history.entries).toEqual(['/automate/pipeline?state=waiting'])
+    expect(go).not.toHaveBeenCalled()
   })
 
   it('turns a state filter that leaves one column into that column alone', async () => {
@@ -255,7 +285,10 @@ describe('the Pipeline board (U1)', () => {
     const empty = await screen.findByTestId('pl-empty', undefined, WAIT)
     expect(visible(empty)).toMatch(/^Nothing on the board\s*Schedules$/)
     expect(document.querySelector('.pl-col')).toBeNull()
-    fireEvent.click(within(empty).getByRole('button', { name: 'Schedules' }))
+    // A link (issue 524 row 13), so a modified click opens a new tab.
+    const link = within(empty).getByRole('link', { name: 'Schedules' })
+    expect(link.getAttribute('href')).toBe('/automate/schedules')
+    fireEvent.click(link)
     expect(go).toHaveBeenCalledWith('automate/schedules')
   })
 
@@ -263,7 +296,9 @@ describe('the Pipeline board (U1)', () => {
     const { go } = await mount('', routes(null))
     const ns = await screen.findByTestId('pl-not-served', undefined, WAIT)
     expect(document.querySelector('.pl-col')).toBeNull()
-    fireEvent.click(within(ns).getByRole('button', { name: 'Approvals' }))
+    const link = within(ns).getByRole('link', { name: 'Approvals' })
+    expect(link.getAttribute('href')).toBe('/automate/approvals')
+    fireEvent.click(link)
     expect(go).toHaveBeenCalledWith('automate/approvals')
   })
 
@@ -287,7 +322,7 @@ describe('the Pipeline board (U1)', () => {
 
   it('shows one stage at a time at 390px, the waiting stage first, and nothing wider than the screen', async () => {
     const noFound = CARDS.filter((c) => c.stage !== 'found')
-    await mount('', routes(board(noFound)))
+    const { history } = await mountRouted('', routes(board(noFound)))
     await screen.findByTestId('pl-board', undefined, WAIT)
     // Hidden on a wide screen, so read off the DOM rather than the accessibility tree.
     const stagesRow = document.querySelector<HTMLElement>('.pl-stages[aria-label="Stage"]')!
@@ -300,6 +335,8 @@ describe('the Pipeline board (U1)', () => {
     expect(painted(column('found'), 'display', WIDE)).toBe('grid')
     expect(painted(document.querySelector<HTMLElement>('.pl-cols')!, 'grid-template-columns', PHONE)).toBe('minmax(0, 1fr)')
     fireEvent.click([...stagesRow.querySelectorAll('button')].find((b) => /^Merged or ended/.test(b.textContent ?? ''))!)
+    // The stage is the route's (issue 524 row 12), written in place.
+    expect(history.entries).toEqual(['/automate/pipeline?stage=ended'])
     expect(column('ended').classList.contains('is-shown')).toBe(true)
     expect(column('planned').classList.contains('is-shown')).toBe(false)
   })

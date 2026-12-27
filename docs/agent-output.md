@@ -377,6 +377,12 @@ repository does not get it, and neither does a resumed session, which already
 holds it. In a claude-code prompt the context-ceiling note (below) sits
 between the questions sentence and the time-limit line. It goes to every step with a repository, a review included: the
 worker's strategy, not the agent, decides whether anything is pushed.
+A step that publishes onto an existing pull request's branch
+(`SWARM_PUBLISH_ONTO_PR=1`, set by the worker from the signed
+`publish_to_pr`) is told right after it, in `cliagent.ONTO_PR_WORKFLOW_PARAGRAPH`,
+to leave .github/workflows and .github/actions exactly as they are at the
+commit it started on (issue 472; see the pre-publish gate's
+`onto-pr-workflow-files` check below).
 
 **The no-change sentence** names the file the worker reads as
 "nothing to change, and here is why": an agent that finds its work already
@@ -620,6 +626,14 @@ context, so a long session costs roughly the square of its length, and
   ceiling record and to `swap_path` on the account channel. The worker copies
   `swap_path` to the run the swap started (`result_summary.runs[].swap_path`,
   next to `after_swap` and `reread`), so the scorecard can count each path.
+* **The CLI is told the account switch is intended.** Every claude-code
+  start carries `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (`claude_code.ACCOUNT_SWITCH_ENV`),
+  because from 2.1.341 `claude -p` stops before a `--resume` under another
+  account or key, and the swap and every other resume here may run on a pool
+  account other than the session's first -- the platform's own rotation within
+  the accounts the tenant may use; it is the variable and not
+  `--allow-account-switch` because an older CLI ignores an unknown variable but
+  refuses an unknown flag.
 * **The record.** `result_summary.runner.output.context_ceiling` holds the
   limits, the fresh sessions started, and one entry per stop: where it
   happened (`turn_boundary` or `resume`), why (`context_tokens` or
@@ -667,6 +681,7 @@ the repair turns, while the session can still be continued
 
    | the diff touches | check |
    |---|---|
+   | anything, on a step that publishes onto an existing pull request (`SWARM_PUBLISH_ONTO_PR=1`), first | `onto-pr-workflow-files`: does the one commit the publish folds the step into differ from every parent under .github/workflows or .github/actions? (below) |
    | anything | `scripts/changed-guards.sh --base <base>` |
    | `terraform/**/*.tf` | `checkov --framework terraform -f <files>`; `tflint` as CI runs it, failing only on an issue in a changed file |
    | `kubernetes/` | the manifests rendered as `make security` renders them, then `checkov --framework kubernetes` |
@@ -716,6 +731,30 @@ the repair turns, while the session can still be continued
    file invalid; `error`, advisory only and never sent to the agent, when the
    base branch's file is invalid or a declared service did not start, and
    the tests then run as if nothing were declared.
+   **The workflow paths of an onto-PR step** (issue 472, task_3162ecbd,
+   2026-11-25). A step that publishes onto an existing pull request's branch
+   is refused at publish, WHOLE, when its change touches `.github/workflows`
+   or .github/actions (`publish_to_pr_workflow_files`): the tenant token
+   has no `workflow` scope, and that refusal stays. Measured: task_3162ecbd
+   worked 40 minutes on pull request 356, deleted one line of
+   `.github/workflows/terraform.yml`, and lost the whole branch after its turn
+   was over, because nothing had told it. The prompt now says so
+   (above), and `onto-pr-workflow-files` asks the publish's own question while
+   a fix turn can still put the paths back: the worker folds such a step's
+   commits into one when any touches a workflow path, so the check builds that
+   one commit with `git commit-tree` -- the tree the publish would commit
+   (HEAD plus uncommitted and untracked files), parented on the clone base
+   and, after a merge of the default branch, on that merge's base -- and lists
+   the workflow paths it changes with `git log --diff-merges=combined`; HEAD,
+   the index and the branch never move. It reads that folded result, NOT the
+   round's changed files: after a merge of main the gate diffs from the merge
+   base, where the pull request's OWN earlier workflow change (pull request
+   356 added a line to terraform.yml) shows as changed and would fail every
+   such step falsely. A path listed fails the check, and the fix turn is
+   given, per path (up to 20), `git checkout <clone base> -- <path>` or, for
+   a path the clone base lacks, `git rm -f --ignore-unmatch <path>`; a touch
+   the agent restored in a later commit passes, as the fold makes it no
+   change. git unable to answer is `error`, never `passed`.
 4. **One fix turn**, with each failing check's output, then the set runs
    again.
 5. **What still fails is published anyway.** No work is dropped. The runner
@@ -855,7 +894,7 @@ Two differences were choices.
 | `$SWARM_ARTIFACTS_DIR` | `/workspace/<attempt>/artifacts`, named in the prompt line | the same |
 | staged `input_from` files | in `work/`, so a relative name finds them | in `work/`, named in the prompt by absolute path |
 | `./artifacts` | `work/artifacts`, a link to `$SWARM_ARTIFACTS_DIR` | `work/repo/artifacts`, the same link, hidden from git; `work/artifacts` stays too |
-| `--model` (claude-code) | the execution's `MODEL`: the pin of the step's model class, `claude-opus-5-5` unless the step names another | the same |
+| `--model` (claude-code) | the execution's `MODEL`: the pin of the step's model class, `claude-opus-5-6` unless the step names another | the same |
 
 **The agent starts in the checkout.** Locally, Claude Code starts in the
 repository and loads its `CLAUDE.md` by itself. Here it started in `work/` with
@@ -906,9 +945,9 @@ also name a **model class**, one of four classes from the frozen
 
 | class | pinned ID | meant for |
 |---|---|---|
-| `opus` | `claude-opus-5-5` | the default: coding and implementation |
+| `opus` | `claude-opus-5-6` (from `claude-opus-5-5`, owner 2026-12-23, made 2026-12-26) | the default: coding and implementation |
 | `fable` | `claude-fable-5-2` (from `claude-fable-5-1`, owner 2026-11-23) | planning |
-| `sonnet` | `claude-sonnet-5-5` | summarising, reformatting |
+| `sonnet` | `claude-sonnet-5-6` (from `claude-sonnet-5-5`, owner 2026-12-25, made 2026-12-26) | summarising, reformatting |
 | `haiku` | `claude-haiku-5-5` | classifying, extracting |
 
 How a step gets its model, and what refuses it:

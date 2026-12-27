@@ -317,6 +317,43 @@ def _mcp_tools(env: dict[str, str]) -> set[str]:
     return set()
 
 
+#: The one consumer of cross-spawn in jev-browser's tree, made to spawn a child
+#: that answers one JSON-RPC line: argv[1] is the install's package.json.
+JEV_STDIO_PROBE = (
+    "import { createRequire } from 'node:module';"
+    "const req = createRequire(process.argv[1]);"
+    "const { StdioClientTransport } = await import(req.resolve('@modelcontextprotocol/sdk/client/stdio.js'));"
+    "const t = new StdioClientTransport({ command: process.execPath, stderr: 'ignore', args: ['-e',"
+    " 'process.stdout.write(JSON.stringify({ jsonrpc: \"2.0\", id: 7, result: {} }) + \"\\\\n\")'] });"
+    "const got = new Promise((ok, no) => { t.onmessage = ok; t.onerror = no;"
+    " setTimeout(() => no(new Error('no message from the child')), 20000).unref(); });"
+    "await t.start(); const m = await got; await t.close();"
+    "console.log(m.id === 7 ? 'STDIO_OK' : JSON.stringify(m));"
+)
+
+
+def _jev_cross_spawn() -> None:
+    """cross-spawn is the override's version, once, and its consumer still spawns.
+
+    7.0.6 carried CVE-2026-137199/-137197/-137198 (trivy refused the image on
+    2026-12-06); the override in jev-browser/package.json holds it to 7.1.1.
+    """
+    with open(f"{JEV_ROOT}/package.json", encoding="utf-8") as fh:
+        want = json.load(fh)["overrides"]["cross-spawn"]
+    found = {}
+    for root, dirs, files in os.walk(f"{JEV_ROOT}/node_modules"):
+        if os.path.basename(root) == "cross-spawn" and "package.json" in files:
+            with open(os.path.join(root, "package.json"), encoding="utf-8") as fh:
+                found[root] = json.load(fh)["version"]
+    check(found == {f"{JEV_ROOT}/node_modules/cross-spawn": want},
+          f"jev-browser carries one cross-spawn, the override's {want}: {found}")
+    done = subprocess.run(["node", "--input-type=module", "-e", JEV_STDIO_PROBE, f"{JEV_ROOT}/package.json"],
+                          capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    check(done.returncode == 0 and done.stdout.strip() == "STDIO_OK",
+          "@modelcontextprotocol/sdk's StdioClientTransport spawns a child through cross-spawn and reads it: "
+          f"{done.stdout[-300:]!r} {done.stderr[-300:]!r}")
+
+
 def jev_browser(version: str) -> None:
     check(bool(version), "JEV_BROWSER_VERSION names the pinned version")
     from importlib.metadata import version as dist_version
@@ -330,6 +367,7 @@ def jev_browser(version: str) -> None:
     check(core == pw_version, f"jev-browser's Playwright is the image's {pw_version}: {core}")
     check(not os.path.exists(f"{JEV_ROOT}/node_modules/jev-browser/node_modules/playwright-core"),
           "no second Playwright under jev-browser")
+    _jev_cross_spawn()
     check(os.access(JEV_WRAPPER, os.X_OK) and shutil.which("jev-browser-mcp") is None,
           f"the wrapper is {JEV_WRAPPER}, off PATH")
 

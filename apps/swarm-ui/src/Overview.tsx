@@ -16,7 +16,7 @@ import {
   type OverviewTaskPage,
   type StateRead,
 } from './OverviewRegions'
-import { addressToPath } from './paths'
+import { addressToPath, linkPath } from './paths'
 import { OverviewCounts, type PanelCount } from './Spine'
 import { accountName } from './accountName'
 import { HUMAN_PARK_MAX_MS, HandoffBanner, handoffOf, needsYou } from './Handoff'
@@ -352,7 +352,7 @@ export function OverviewScreen({ setup, waitingOnYou }: { setup?: ReactNode; wai
             <CardHead
               title="Waiting, and why"
               note={waiting === null ? undefined : `${waiting.reduce((n, g) => n + g.n, 0)} · none cost anything`}
-              href="/agents/waiting"
+              href={linkPath('/agents/waiting')}
               cta="All waiting"
             />
             <WaitingWhy tasks={tasks} />
@@ -367,14 +367,14 @@ export function OverviewScreen({ setup, waitingOnYou }: { setup?: ReactNode; wai
             <CardHead
               title="Recent token cost"
               note={spent === null ? undefined : `last ${countOf(spent.attempts, 'attempt')}`}
-              href="/timeline"
+              href={linkPath('/timeline')}
               cta="Timeline"
               explain="token-cost"
             />
             <SpendBody state={spend} tasks={tasks} />
           </section>
           <section className="ctl-card ov-card ov-headroom" id="ov-headroom">
-            <CardHead title="Headroom" href="/capacity/pools" cta="Pools" explain="pools-all-at-once" />
+            <CardHead title="Headroom" href={linkPath('/capacity/pools')} cta="Pools" explain="pools-all-at-once" />
             <HeadroomBody capacity={capacity} accounts={accounts} />
           </section>
         </div>
@@ -392,7 +392,7 @@ export function OverviewScreen({ setup, waitingOnYou }: { setup?: ReactNode; wai
             // THE WHOLE RECENT TAB (QA G1-10, 2026-10-07): the card lists
             // failed, dead-lettered and cancelled rows, and `?state=` takes
             // one state, so the failed filter dropped half of what it listed.
-            href="/agents/recent"
+            href={linkPath('/agents/recent')}
             cta="All recent"
           />
           <RecentFailures tasks={tasks} now={checkedAt} />
@@ -402,7 +402,7 @@ export function OverviewScreen({ setup, waitingOnYou }: { setup?: ReactNode; wai
             under Headroom, a long pool list made that card ~1100px taller than
             Waiting beside it, and the left column was blank for all of it. */}
         <section className="ctl-card ov-card ov-pools" id="ov-pools">
-          <CardHead title="Pools" note={poolsNote(dataOf(capacity))} href="/capacity/pools" cta="Pools" />
+          <CardHead title="Pools" note={poolsNote(dataOf(capacity))} href={linkPath('/capacity/pools')} cta="Pools" />
           <PoolsBody state={capacity} />
         </section>
       </div>
@@ -1235,7 +1235,7 @@ function HandoffCardList({
         )
       })}
       {more > 0 && (
-        <a className="ov-handoffs-more" href="/agents/waiting">
+        <a className="ov-handoffs-more" href={linkPath('/agents/waiting')}>
           +{more} more waiting
         </a>
       )}
@@ -1950,7 +1950,7 @@ function AccountLine({ state }: { state: Result<AccountsPage> }) {
       {signIn > 0 && <WarnMark label={`${signIn} needs sign-in`} />}
       {/* Accounts became Capacity › LLM Providers (llm-providers.md §6.1): the
           word names the tab it opens, and the path is Plans' own. */}
-      <ButtonLink size="sm" className="ov-link" href="/capacity/llm-providers/plans">
+      <ButtonLink size="sm" className="ov-link" href={linkPath('/capacity/llm-providers/plans')}>
         LLM Providers
       </ButtonLink>
     </div>
@@ -2067,7 +2067,7 @@ function RunningCard({
     <CardHead
       title="Running now"
       note={page === null ? undefined : `${running.length} listed`}
-      href="/agents/live"
+      href={linkPath('/agents/live')}
       cta="All live"
     />
   )
@@ -2271,7 +2271,7 @@ function PhoneRunRow({ task: t, title, leasedAt }: { task: Task; title: string |
           {t.workflow_id && (
             <>
               {' · '}
-              <a className="ctl-link ov-wf" href={`/workflows/${encodeURIComponent(t.workflow_id)}`} title={t.step_id ? `step ${t.step_id} of ${t.workflow_id}` : t.workflow_id}>
+              <a className="ctl-link ov-wf" href={linkPath(`/workflows/${encodeURIComponent(t.workflow_id)}`)} title={t.step_id ? `step ${t.step_id} of ${t.workflow_id}` : t.workflow_id}>
                 {shortWorkflowId(t.workflow_id)}
               </a>
             </>
@@ -2329,7 +2329,7 @@ export function RunningRow({
               {' · '}
               <a
                 className="ctl-link ov-wf"
-                href={`/workflows/${encodeURIComponent(task.workflow_id)}`}
+                href={linkPath(`/workflows/${encodeURIComponent(task.workflow_id)}`)}
                 title={task.step_id ? `step ${task.step_id} of ${task.workflow_id}` : task.workflow_id}
               >
                 {task.workflow_id}

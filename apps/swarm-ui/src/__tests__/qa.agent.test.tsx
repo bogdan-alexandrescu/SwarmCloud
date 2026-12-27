@@ -106,6 +106,6 @@ describe('Q4: the detail header and tabs fit the split', () => {
     const tabs = s.querySelector('.c-tabs[role="tablist"]')!
     expect(painted(tabs, 'flex-wrap', WIDE)).toBe('nowrap')
     expect(painted(tabs, ['overflow-x', 'overflow'], WIDE)).toBe('auto')
-    expect(painted(tabs.querySelector('button')!, ['flex', 'flex-shrink'], WIDE)).toMatch(/^(none|0)\b/)
+    expect(painted(tabs.querySelector('[role="tab"]')!, ['flex', 'flex-shrink'], WIDE)).toMatch(/^(none|0)\b/)
   })
 })

@@ -22,6 +22,7 @@ import type { AccountsBoard } from '../api'
 import type { Result } from '../fetch'
 import type { AccountsPage, Task } from '../types'
 import type { PoolAccount } from '../accountsPool'
+import { RouteHarness } from './routeharness'
 
 const api = vi.hoisted(() => ({
   loadAccountsBoard: vi.fn(),
@@ -38,6 +39,10 @@ vi.mock('../api', () => api)
 const { AccountsScreen, givenAt } = await import('../Accounts')
 
 const WAIT = { timeout: 5000 } as const
+
+/** The route the screen is mounted at (issue 520: the harness, not the address bar). */
+let at = '/capacity/llm-providers/plans'
+
 const H = 3_600_000
 const D = 24 * H
 const iso = (t: number) => new Date(t).toISOString()
@@ -132,12 +137,13 @@ const AT = Date.parse('2026-10-24T14:04:00Z')
 
 beforeEach(() => {
   window.localStorage.clear()
-  window.history.replaceState(null, '', '/#capacity/accounts?view=timeline')
+  at = '/capacity/llm-providers/plans?view=timeline'
   // Midday UTC, so the clocks below fall on the day `now` is.
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-10-25T12:00:00Z'))
 })
 afterEach(() => {
+  at = '/capacity/llm-providers/plans'
   vi.useRealTimers()
   vi.clearAllMocks()
   window.history.replaceState(null, '', '/')
@@ -146,7 +152,11 @@ afterEach(() => {
 async function mount(accounts: PoolAccount[], waiting = 0) {
   api.loadAccountsBoard.mockResolvedValue(board(accounts))
   api.loadTasksInState.mockResolvedValue(waiting === 0 ? { status: 'empty', fetchedAt: Date.now() } : parked(waiting))
-  const r = render(<AccountsScreen />)
+  const r = render(
+    <RouteHarness path={at}>
+      <AccountsScreen  />
+    </RouteHarness>,
+  )
   await screen.findByRole('region', { name: 'Can the pool take a new agent' }, WAIT)
   return r
 }

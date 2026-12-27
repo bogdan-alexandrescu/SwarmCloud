@@ -8,9 +8,14 @@ export const LLM_PROVIDERS_TAB = 'llm-providers'
 export const LLM_SUB_PAGES = ['plans', 'api-keys'] as const
 export type LlmSubPage = (typeof LLM_SUB_PAGES)[number]
 
+/** Whether an address segment names one of the tab's sub-pages. */
+export function isLlmSubPage(seg: string | null | undefined): seg is LlmSubPage {
+  return (LLM_SUB_PAGES as readonly (string | null | undefined)[]).includes(seg)
+}
+
 /** A sub-page off an address segment: anything else is Plans, the tab's first. */
 export function llmSubPage(seg: string | null | undefined): LlmSubPage {
-  return seg === 'api-keys' ? 'api-keys' : 'plans'
+  return isLlmSubPage(seg) ? seg : 'plans'
 }
 
 /** A sub-page's router address (`capacity/llm-providers/<sub>`). */

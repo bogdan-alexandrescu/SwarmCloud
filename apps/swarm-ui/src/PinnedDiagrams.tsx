@@ -35,6 +35,7 @@ import { route, write, type Result } from './fetch'
 import { InfoTip } from './InfoTip'
 import type { Conversation } from './PlanThread'
 import { useRoleGate } from './roleGate'
+import { linkPath } from './paths'
 import './styles/pinned-diagrams.css'
 
 type Json = Record<string, unknown>
@@ -152,7 +153,7 @@ export function DiagramLink({ d, c }: Readonly<{ d: PlanDiagram; c: Conversation
 const LEVEL: Record<string, string> = { schedule: 'this schedule', workspace: 'this workspace', platform: 'the platform' }
 
 /** The setting's page: the workspace's and a schedule's are on Automate › Settings, the platform's on Admin › Settings. */
-const settingHref = (from: string) => (from === 'platform' ? '/admin/limits' : '/automate/settings')
+const settingHref = (from: string) => (from === 'platform' ? '/admin/limits' : linkPath('/automate/settings'))
 
 function OffLine({ from }: Readonly<{ from: string }>) {
   // Who may change it: a workspace admin for the workspace's and a schedule's; the platform's is an operator's.

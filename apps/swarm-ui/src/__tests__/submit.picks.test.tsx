@@ -29,9 +29,17 @@ import SUBMIT_CSS from '../styles/submit.css?raw'
 import COMPONENTS_CSS from '../styles/components.css?raw'
 import STYLES from '../styles.css?raw'
 import { flatRules, gate } from './cssgate'
+import { withWorkspace } from '../workspaceAddress'
 
 const WAIT = { timeout: 4000 }
-const visible = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim()
+// What is drawn on the surface: an (i)'s hidden sentence is not (issue 439).
+const visible = (el: Element | null) => {
+  if (el === null) return ''
+  const shown = el.cloneNode(true) as Element
+  for (const tip of shown.querySelectorAll('[data-help-description]')) tip.remove()
+  return (shown.textContent ?? '').replace(/\s+/g, ' ').trim()
+}
+const tipOf = (el: Element | null) => el?.querySelector('[data-help-description]')?.textContent ?? ''
 const rules = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '')
 /** The retired chooser's classes, joined at runtime: `sk-` and a long tail
  *  reads as a key to the worker's credential scan. */
@@ -70,7 +78,8 @@ describe('/submit is a page of its own in the frame', () => {
       // 2026-10-02: no breadcrumb on a section page). It is on every form.
       expect(document.querySelector('.ctl-crumb'), `${path} draws a breadcrumb row`).toBeNull()
       const back = document.querySelector<HTMLAnchorElement>('.sk-spine a.sk-cta')
-      expect(back?.getAttribute('href'), `${path} has no way back to the chooser`).toBe('/submit')
+      // It names the workspace in hand (issue 521): the chooser's path, without it.
+      expect(withWorkspace(back?.getAttribute('href') ?? '', null), `${path} has no way back to the chooser`).toBe('/submit')
       fireEvent.click(back!)
       await waitFor(() => expect(window.location.pathname).toBe('/submit'))
       unmount()
@@ -93,6 +102,8 @@ describe('the chooser draws the three picked cards', () => {
     for (const c of cards) expect(c.querySelector('h2 svg'), 'a chooser card has no icon').not.toBeNull()
     expect(visible(task.querySelector('h2'))).toBe('Start an agent')
     expect(visible(wf.querySelector('h2'))).toBe('Submit a workflow')
+    // Each card's sentence is in its heading's (i).
+    expect(tipOf(task.querySelector('h2'))).toBe('One agent, one runner. It lands ready or parked and costs nothing until the scheduler admits it.')
     expect(visible(task.querySelector('kbd'))).toBe('T')
     expect(visible(wf.querySelector('kbd'))).toBe('W')
     expect(visible(issue.querySelector('h2'))).toBe('From a GitHub issue')
@@ -100,11 +111,11 @@ describe('the chooser draws the three picked cards', () => {
     // No route printed as monospace text.
     expect(visible(container)).not.toMatch(/\/submit\/(task|workflow|issue)/)
 
-    fireEvent.click(within(task).getByRole('button', { name: 'Start an agent' }))
+    fireEvent.click(within(task).getByRole('link', { name: 'Start an agent' }))
     expect(go).toHaveBeenLastCalledWith('work/new')
-    fireEvent.click(within(wf).getByRole('button', { name: 'Start a workflow' }))
+    fireEvent.click(within(wf).getByRole('link', { name: 'Start a workflow' }))
     expect(go).toHaveBeenLastCalledWith('work/new-workflow')
-    fireEvent.click(within(issue).getByRole('button', { name: 'Start from an issue' }))
+    fireEvent.click(within(issue).getByRole('link', { name: 'Start from an issue' }))
     expect(go).toHaveBeenLastCalledWith('work/new-issue')
   })
 

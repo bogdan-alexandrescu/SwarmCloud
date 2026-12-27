@@ -624,3 +624,6 @@ def test_the_image_ships_the_history_module_beside_the_writer():
     text = DOCKERFILE.read_text()
     assert "repo-index/repo_index_history.py" in text
     assert "/opt/repo-index/repo_index_history.py" in text
+    # the history module loads the markdown extractor at import time
+    assert "repo-index/repo_index_markdown.py" in text
+    assert "/opt/repo-index/repo_index_markdown.py" in text

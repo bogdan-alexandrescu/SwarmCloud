@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { editPlan, loadRun, loadRuns, loadSchedules, rejectPlan } from './api'
 import type { AdvisedIssueRun, PlanAdvisory } from './api'
 import type { ApiError, Result } from './fetch'
@@ -17,13 +17,16 @@ import type { IssueRun, IssueRunState, IssueRunSummary, IssueRunSummaryPage, Ope
 import { useNow } from './useNow'
 import { proseWords, stateWord } from './words'
 import { RunContextCard, SelectedTestsGate, useRunIndex, type RunIndexRead } from './RunIndex'
-import { addressToPath } from './paths'
+import { addressToPath, linkPath } from './paths'
 import { interviewAddress, proposalAddress } from './interviewPaths'
 import { Absent } from './primitives'
 import { RunChangesTab, changesAtOf, withChangesAt } from './WorkflowChanges'
 import { Markdown } from './ArtifactViewer'
+import { InfoTip } from './InfoTip'
 import { EMPTY_PLAN, PlanEditor } from './PlanEditor'
 import { approvalAddress } from './approvalPaths'
+import { readParam, refusedPairs, writeRouteParam } from './routeParams'
+import { LinkNotice, RouteParamsContext } from './routeParam'
 import './styles/intake.css'
 import './styles/runs.css'
 
@@ -284,8 +287,7 @@ export function shortDigest(digest: string): string {
 /** The run a Runs address names (`run=<id>`), or null for the list. */
 function runOf(view: string | null): string | null {
   if (view === null || view === '') return null
-  const id = new URLSearchParams(view).get('run')
-  return id === null || id === '' ? null : id
+  return readParam('work/runs', view, 'run')
 }
 
 /** One run's tabs: its page, and its Changes (`/runs/<id>/changes`, paths.ts `RUN_PANES`). */
@@ -293,7 +295,7 @@ type RunTab = 'run' | 'changes'
 
 /** The tab a Runs address names (`tab=changes`); anything else is the run's page. */
 function runTabOf(view: string | null): RunTab {
-  return new URLSearchParams(view ?? '').get('tab') === 'changes' ? 'changes' : 'run'
+  return readParam('work/runs', view, 'tab') === 'changes' ? 'changes' : 'run'
 }
 
 /**
@@ -395,11 +397,15 @@ function InApp({ to, href, go, children, cut = false, words = false }: {
 }
 
 export function RunsScreen({ view, go }: { view: string | null; go: (to: string) => void }) {
+  const route = useContext(RouteParamsContext)
   const runId = runOf(view)
   const tab = runTabOf(view)
   const [reloads, setReloads] = useState(0)
-  /** Why the run was re-read, when a refusal made this page do it. */
-  const [notice, setNotice] = useState<string | null>(null)
+  /**
+   * Why the run was re-read, when a refusal made this page do it: one short
+   * line on the surface, the sentence behind its (i), word for word (issue 439).
+   */
+  const [notice, setNotice] = useState<{ line: string; tip: string } | null>(null)
   useEffect(() => setNotice(null), [runId])
   /** The issue's title, once the run is read: the page's title (item 4). */
   const [heading, setHeading] = useState<{ run: string; title: string } | null>(null)
@@ -413,15 +419,15 @@ export function RunsScreen({ view, go }: { view: string | null; go: (to: string)
     // literal below as the tab's heading and skips a per-run title. Until the
     // run is read, the id is all this page knows to call it.
     const pageTitle = heading !== null && heading.run === runId ? heading.title : runId
-    const reread = (why: string) => {
-      setNotice(why)
+    const reread = (line: string, tip: string) => {
+      setNotice({ line, tip })
       setReloads((n) => n + 1)
     }
     // A heading with no space is a reference or an id: one line, cut, never
     // broken at the owner's hyphen (browser QA D11). A title wraps as prose.
     return (
       <div className={/\s/.test(pageTitle) ? 'rn-run' : 'rn-run is-ref'}>
-        <a className="rn-back" href="/runs" onClick={(e) => {
+        <a className="rn-back" href={linkPath('/runs')} onClick={(e) => {
           if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
           e.preventDefault()
           go('work/runs')
@@ -429,7 +435,9 @@ export function RunsScreen({ view, go }: { view: string | null; go: (to: string)
         {notice !== null && (
           <div className="rn-notice" role="status">
             <WarnMark />
-            <span>{notice}</span>
+            <span>
+              {notice.line} <InfoTip about="why the run was read again" tip={notice.tip} />
+            </span>
           </div>
         )}
         <Screen
@@ -461,7 +469,14 @@ export function RunsScreen({ view, go }: { view: string | null; go: (to: string)
                     ) : <RunChangesTab
                       run={d.run}
                       at={changesAtOf(view)}
-                      onAt={(at) => go(`${runAddress(runId)}&${withChangesAt('tab=changes', at)}`)}
+                      onAt={(at) => {
+                        // A step chip replaces, opening a file pushes (issue 523
+                        // row 9), as on the workflow's Changes tab; run= and
+                        // tab=changes stay.
+                        const next = withChangesAt(view ?? '', at)
+                        if (route === null) go(`work/runs?${next}`)
+                        else route.onView(next, { push: at.file !== changesAtOf(view).file })
+                      }}
                     />}
                   </>
                 ) : (
@@ -602,10 +617,23 @@ export function runMatches(r: IssueRunSummary, text: string): boolean {
  * restore them, as the Workflows list's `?state=` does.
  */
 export function runListQuery(view: string | null): { which: RunFilter; text: string } {
-  const p = new URLSearchParams(view ?? '')
-  const state = (p.get('state') ?? '').replace(/[-_]/g, ' ').toLowerCase()
-  const which = (RUN_FILTERS as readonly string[]).includes(state) ? (state as RunFilter) : 'all'
-  return { which, text: p.get('q') ?? '' }
+  const which = runFilterOf(readParam('work/runs', view, 'state') ?? '') ?? 'all'
+  return { which, text: readParam('work/runs', view, 'q') ?? '' }
+}
+
+/** A `state=` value as the chip it names (`not-ready`, any case), or null for one it does not. */
+function runFilterOf(raw: string): RunFilter | null {
+  const state = raw.replace(/[-_]/g, ' ').toLowerCase()
+  return (RUN_FILTERS as readonly string[]).includes(state) ? (state as RunFilter) : null
+}
+
+/** At most this many older pages are read for a link's `?older=` (issue 523 row 12). */
+export const OLDER_PAGES_CAP = 10
+
+/** `?older=<n>`: how many older pages the list shows; 0 for absent or not a whole number. */
+function olderPagesOf(view: string | null): number {
+  const raw = readParam('work/runs', view, 'older') ?? ''
+  return /^\d{1,3}$/.test(raw) ? Number(raw) : 0
 }
 
 export function runListQueryString(which: RunFilter, text: string): string {
@@ -615,6 +643,28 @@ export function runListQueryString(which: RunFilter, text: string): string {
   return p.toString()
 }
 
+/** The older pages the list has read past its first: their runs, the way on, and how many. */
+interface OlderRuns {
+  runs: IssueRunSummary[]
+  next: string | null
+  error: ApiError | null
+  reading: boolean
+  pages: number
+}
+
+/** Read the older page `token` names onto the list's older runs. */
+async function readOlder(token: string, setOlder: (f: (o: OlderRuns) => OlderRuns) => void): Promise<void> {
+  setOlder((o) => ({ ...o, reading: true, error: null }))
+  const r = await loadRuns(token)
+  if (r.status === 'ok' || r.status === 'stale') {
+    setOlder((o) => ({ runs: [...o.runs, ...r.data.runs], next: r.data.next_page_token, error: null, reading: false, pages: o.pages + 1 }))
+  } else if (r.status === 'empty') {
+    setOlder((o) => ({ ...o, next: null, reading: false, pages: o.pages + 1 }))
+  } else if (r.status === 'error') {
+    setOlder((o) => ({ ...o, error: r.error, reading: false }))
+  }
+}
+
 function RunList({ first, go, view = null, names = null, want }: {
   first: IssueRunSummaryPage; go: (to: string) => void; view?: string | null
   names?: ScheduleNames; want?: () => void
@@ -622,39 +672,52 @@ function RunList({ first, go, view = null, names = null, want }: {
   const now = useNow()
   const scheduled = first.runs.some((r) => scheduleOf(r.created_by) !== null)
   useEffect(() => { if (scheduled) want?.() }, [scheduled])
-  const [which, setWhich] = useState<RunFilter>(() => runListQuery(view).which)
-  const [text, setText] = useState(() => runListQuery(view).text)
-  // Written in place, never pushed: a chip or a keystroke is not a page.
-  useEffect(() => {
-    if (window.location.pathname !== '/runs') return
-    const q = runListQueryString(which, text)
-    const want = `/runs${q === '' ? '' : `?${q}`}`
-    if (window.location.pathname + window.location.search !== want) window.history.replaceState(window.history.state, '', want)
-  }, [which, text])
-  const [older, setOlder] = useState<{ runs: IssueRunSummary[]; next: string | null; error: ApiError | null; reading: boolean }>(
-    { runs: [], next: first.next_page_token, error: null, reading: false },
+  // THE FILTER AND SEARCH ARE THE ROUTE'S (issue 523 row 10): derived from the
+  // view on every render and written through the router in place (a chip or a
+  // keystroke is not a page), so a nav click to /runs is the unfiltered list
+  // and Back and a reload restore them. The router is App's, through the
+  // context; the screen never writes the browser's history itself.
+  const route = useContext(RouteParamsContext)
+  const here = route === null ? view : route.view
+  const { which, text } = runListQuery(here)
+  const write = (name: 'state' | 'q' | 'older', value: string | null) => {
+    if (route === null) return
+    const next = writeRouteParam('work/runs', here, name, value)
+    if (next !== (here ?? '').replace(/^\?/, '')) route.onView(next, { push: false })
+  }
+  const setWhich = (f: RunFilter) => write('state', f === 'all' ? null : f.replace(/ /g, '-'))
+  const setText = (t: string) => write('q', t)
+  // An unknown `state=` is said once, and the list shows all (row 11).
+  const refused = refusedPairs(here, { state: (raw) => runFilterOf(raw) !== null }, 'work/runs')
+  // HOW MANY OLDER PAGES ARE SHOWN IS THE ROUTE'S (`?older=<n>`, row 12): a
+  // reload reads the same pages again, in turn, up to OLDER_PAGES_CAP.
+  const wantPages = Math.min(OLDER_PAGES_CAP, olderPagesOf(here))
+  const [older, setOlder] = useState<OlderRuns>(
+    { runs: [], next: first.next_page_token, error: null, reading: false, pages: 0 },
   )
   // A poll or refresh replaced the first page. With nothing appended, the
   // new page's token is the way on; with older runs shown, they stay (the
   // minute's poll must not take back what "Show older runs" read, RT-11),
   // less any the new first page now holds.
   useEffect(() => setOlder((o) => {
-    if (o.runs.length === 0) return { runs: [], next: first.next_page_token, error: null, reading: false }
+    if (o.pages === 0 && !o.reading) return { runs: [], next: first.next_page_token, error: null, reading: false, pages: 0 }
     const onFirst = new Set(first.runs.map((r) => r.id))
     return { ...o, runs: o.runs.filter((r) => !onFirst.has(r.id)) }
   }), [first])
 
-  async function more() {
-    if (older.next === null) return
-    setOlder((o) => ({ ...o, reading: true, error: null }))
-    const r = await loadRuns(older.next)
-    if (r.status === 'ok' || r.status === 'stale') {
-      setOlder((o) => ({ runs: [...o.runs, ...r.data.runs], next: r.data.next_page_token, error: null, reading: false }))
-    } else if (r.status === 'empty') {
-      setOlder((o) => ({ ...o, next: null, reading: false }))
-    } else if (r.status === 'error') {
-      setOlder((o) => ({ ...o, error: r.error, reading: false }))
-    }
+  const more = () => {
+    if (older.next !== null) void readOlder(older.next, setOlder)
+  }
+  // The pages a link or a reload names, read in turn: one at a time, each
+  // from the token the last one served, until there are as many as named or
+  // no page is left. A failed read stops here; its panel's Retry goes on.
+  useEffect(() => {
+    if (older.pages < wantPages && older.next !== null && !older.reading && older.error === null) void readOlder(older.next, setOlder)
+  }, [wantPages, older.pages, older.next, older.reading, older.error])
+  // 'Show older runs' writes one page more than shown, in place, and reads it.
+  const showOlder = () => {
+    write('older', String(older.pages + 1))
+    more()
   }
 
   // In the order served: the API orders newest first, and this does not re-sort.
@@ -665,6 +728,7 @@ function RunList({ first, go, view = null, names = null, want }: {
   const filtering = which !== 'all' || text.trim() !== ''
   return (
     <div className="rn-list">
+      {refused.length > 0 && <LinkNotice notice={{ kind: 'ignored', pairs: refused }} />}
       {rows.length === 0 ? (
         // AN EMPTY STATE, NOT "NO RUN OF THE 0 READ MATCHES" (visual QA V040):
         // a first page that holds no run but says older ones exist reaches the
@@ -736,7 +800,7 @@ function RunList({ first, go, view = null, names = null, want }: {
                         is `display: block`, and on the `<td>` it took the Run cell
                         out of the table's row, ~16px off the others on a tall row. */}
                     <td data-label="Run">
-                      <span className="rn-cut" title={r.id}><InApp go={go} to={runAddress(r.id)} href={`/runs/${encodeURIComponent(r.id)}`}>{r.id}</InApp></span>
+                      <span className="rn-cut" title={r.id}><InApp go={go} to={runAddress(r.id)} href={linkPath(`/runs/${encodeURIComponent(r.id)}`)}>{r.id}</InApp></span>
                       {attempts.get(r.id) !== undefined && (
                         <span className="sb-note rn-cut rn-attempt" title={`${r.issue.ref}: run ${attempts.get(r.id)!.n} of ${attempts.get(r.id)!.of} read here, oldest first`}>
                           {attempts.get(r.id)!.n}/{attempts.get(r.id)!.of}
@@ -773,7 +837,7 @@ function RunList({ first, go, view = null, names = null, want }: {
                       <td data-label="Workflow">
                         <span className="mono rn-cut" title={r.workflow_id}>
                           <InApp go={go} to={`work/workflows?${new URLSearchParams({ wf: r.workflow_id }).toString()}`}
-                            href={`/workflows/${encodeURIComponent(r.workflow_id)}`}>{r.workflow_id}</InApp>
+                            href={linkPath(`/workflows/${encodeURIComponent(r.workflow_id)}`)}>{r.workflow_id}</InApp>
                         </span>
                       </td>
                     )}
@@ -786,10 +850,10 @@ function RunList({ first, go, view = null, names = null, want }: {
           </div>}
         </>
       )}
-      {older.error !== null && <FailedPanel error={older.error} onRetry={() => void more()} />}
+      {older.error !== null && <FailedPanel error={older.error} onRetry={more} />}
       {older.next !== null && (
         <p className="rn-more">
-          <Button disabled={older.reading} onClick={() => void more()}>
+          <Button disabled={older.reading} onClick={showOlder}>
             {older.reading ? 'Reading older runs…' : 'Show older runs'}
           </Button>
         </p>
@@ -950,7 +1014,8 @@ export function planMovedUnder(shown: IssueRun, served: IssueRun): boolean {
 
 function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
   run: IssueRun
-  reread: (why: string) => void
+  /** Re-read the run, saying why: `line` on the surface, `tip` behind its (i). */
+  reread: (line: string, tip: string) => void
   go: (to: string) => void
   /** Told the page's title: the issue's, or its reference when the run kept none. */
   onHeading: (title: string) => void
@@ -1043,7 +1108,7 @@ function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
       setHeld(null)
       if (what !== 'edit') setDecided({ what, digest: on, at })
       if (next !== undefined && next !== null && typeof next.id === 'string') setRun(next)
-      else reread('The API accepted this and did not echo the run, so it was read again.')
+      else reread('Done; the run was read again', 'The API accepted this and did not echo the run, so it was read again.')
       return
     }
     if (r.status !== 'error') return
@@ -1051,6 +1116,7 @@ function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
       setActing({ kind: 'idle' })
       close()
       reread(
+        'The plan changed; nothing was done',
         'The plan changed since you opened it, so nothing was done. This is the plan now: read it, then act on it again.',
       )
       return
@@ -1058,7 +1124,7 @@ function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
     if (r.error.code === 'invalid_run_transition' || r.error.kind === 'conflict') {
       setActing({ kind: 'idle' })
       close()
-      reread(`The run moved on since you opened it, so nothing was done: ${r.error.message}`)
+      reread('The run moved on; nothing was done', `The run moved on since you opened it, so nothing was done: ${r.error.message}`)
       return
     }
     setActing({ kind: 'failed', error: r.error })
@@ -1109,9 +1175,10 @@ function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
     if (decided === null || decided.at !== at || run.state === 'PLANNED') return null
     return (
       <p className="rn-decided sb-note" role="status">
+        {/* THE ANSWER IS ONE WORD (issue 439): what it did to the run is behind the (i), word for word. */}
         {decided.what === 'approve'
-          ? <><b>Approved.</b> The run is {runStateWord(run.state)} now{run.workflow_id === null ? '.' : ', with its workflow created.'}</>
-          : <><b>Rejected.</b> The run is {runStateWord(run.state)} now; nothing ran.</>}
+          ? <><b>Approved.</b> <InfoTip about="the approval" tip={`The run is ${runStateWord(run.state)} now${run.workflow_id === null ? '.' : ', with its workflow created.'}`} /></>
+          : <><b>Rejected.</b> <InfoTip about="the rejection" tip={`The run is ${runStateWord(run.state)} now; nothing ran.`} /></>}
       </p>
     )
   }
@@ -1182,11 +1249,13 @@ function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
         {held !== null && (
           <div className="rn-notice rn-held" role="status">
             <WarnMark />
+            {/* ONE SHORT LINE (issue 439): who edited it beside it, why the
+                actions are refused behind the (i), word for word. */}
             <span>
-              The plan changed since this page drew it
-              {held.plan_edited_by !== null && <> (edited by {held.plan_edited_by})</>}. The summary below is the plan
-              this page drew; the decision page reads the newest.
+              The plan changed since this page drew it{' '}
+              <InfoTip about="the changed plan" tip="The summary below is the plan this page drew; the decision page reads the newest." />
             </span>
+            {held.plan_edited_by !== null && <span className="ctl-sub">edited by {held.plan_edited_by}</span>}
             <Button disabled={busy} onClick={showHeld}>Show the plan now</Button>
           </div>
         )}
@@ -1317,7 +1386,7 @@ function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
               {run.planner_task_id === ''
                 ? <i className="ctl-em" title="The run records no planner agent.">&mdash; not recorded</i>
                 : <InApp go={go} words to={`work/task/${encodeURIComponent(run.planner_task_id)}`}
-                  href={`/agents/recent/${encodeURIComponent(run.planner_task_id)}`}>planner agent</InApp>}
+                  href={linkPath(`/agents/recent/${encodeURIComponent(run.planner_task_id)}`)}>planner agent</InApp>}
               {/* THE LINK NAMES THE PLANNER (QA1 runs-submit-27): its raw id was the
                   link's text. The link is words now, so it wraps; the id follows
                   on its own row as a note, cut to the card as the link was
@@ -1339,7 +1408,7 @@ function RunPage({ run: served, reread, go, onHeading, names = null, want }: {
               {run.workflow_id === null
                 ? <i className="ctl-em" title={run.terminal ? 'None: the run ended before its plan was approved, so no workflow was created.' : 'None yet: the workflow is created when the plan is approved.'}>{run.terminal ? noWorkflowWord(run) : 'none yet · created on approval'}</i>
                 : <InApp go={go} cut to={`work/workflows?${new URLSearchParams({ wf: run.workflow_id }).toString()}`}
-                  href={`/workflows/${encodeURIComponent(run.workflow_id)}`}>{run.workflow_id}</InApp>}
+                  href={linkPath(`/workflows/${encodeURIComponent(run.workflow_id)}`)}>{run.workflow_id}</InApp>}
             </li>
             <PullRequestFact run={run} wfPr={wfPr} />
           </ul>
@@ -1906,15 +1975,23 @@ function Overlaps({ plan, openWork, folded, ended }: { plan: RunPlan; openWork: 
     <>
       {overlaps === undefined || overlaps === null ? (
         <p className="sb-note">
-          This plan does not say: it was written without the planner&rsquo;s read of the repository&rsquo;s open issues
-          and pull requests, so nothing here rules overlaps out.
+          Not checked{' '}
+          <InfoTip
+            about="overlaps"
+            tip="This plan does not say: it was written without the planner’s read of the repository’s open issues and pull requests, so nothing here rules overlaps out."
+          />
         </p>
       ) : overlaps.length === 0 ? (
         <p className="sb-note">
+          {/* What was read is facts, the sentence that says it behind the (i) (issue 439). */}
           None found{openWork === null ? '.' : <>
-            {' '}in {pluralise(openWork.issues.length, 'open issue')} and{' '}
-            {pluralise(openWork.pull_requests.length, 'open pull request')} read when the run was created
-            {openWork.issues_truncated || openWork.pull_requests_truncated ? ' (the list was cut, so not every one was read)' : ''}.
+            {' · '}{pluralise(openWork.issues.length, 'open issue')} · {pluralise(openWork.pull_requests.length, 'pull request')} read{' '}
+            {openWork.issues_truncated || openWork.pull_requests_truncated ? '· list cut ' : ''}
+            <InfoTip
+              about="the overlaps read"
+              tip={`None found in ${pluralise(openWork.issues.length, 'open issue')} and ${pluralise(openWork.pull_requests.length, 'open pull request')} read when the run was created${
+                openWork.issues_truncated || openWork.pull_requests_truncated ? ' (the list was cut, so not every one was read)' : ''}.`}
+            />
           </>}
         </p>
       ) : (
@@ -2366,7 +2443,7 @@ function CiCard({ run, go, wfPr: read, index, merge }: {
               <span key={wf}>
                 {' · '}
                 <InApp go={go} to={`work/workflows?${new URLSearchParams({ wf }).toString()}`}
-                  href={`/workflows/${encodeURIComponent(wf)}`}>{wf}</InApp>
+                  href={linkPath(`/workflows/${encodeURIComponent(wf)}`)}>{wf}</InApp>
               </span>
             ))}
           </span>

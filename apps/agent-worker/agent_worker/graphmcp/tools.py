@@ -36,6 +36,20 @@ shard's rows in stored order -- which is the whole index, page by page, and
 "the index for X" is `index(layer, path=X)`. `document` is repo-index.md
 §2.1's document, one shard per section (`snapshot.DOCUMENT_LAYER`).
 
+THE DOCUMENT LAYER THROUGH `index` (docs/design/document-layer.md, "Through
+the graph tools by layer"): `sections`, `doc_edges`, `doc_out` and `overview`
+(`snapshot.MARKDOWN_LAYERS`) are paged like any layer, and no tool is added.
+Their strings are repository text -- a heading, a lead, a path a doc author
+chose -- so every one is shown escaped and bounded (`_markdown_row`): each
+control, format or line-separator character is written as a visible escape,
+so no string can end a line, move a terminal's cursor or reorder text, and
+every free-text string is clipped to `SHOWN_TEXT` (an overview line to
+`SHOWN_LINE`). Pointers (`id`, `path`, `from`, `to`, `renamed_from`) are
+escaped but never clipped, because a clipped pointer points nowhere; the 4 KiB
+page bounds them. An absent or unreadable markdown layer, and a key with no
+rows, answer with a note and zero rows, never an error: zero is UNKNOWN,
+never "undocumented".
+
 COMPUTE, THEN PAGE (graph-service.md §2.4, seam 2). Each handler (`tool_*`)
 computes a `Computed` -- head and rows -- from the snapshot and the
 arguments alone, with no observation, so the service can cache it and serve
@@ -69,6 +83,7 @@ import functools
 import json
 import posixpath
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -76,6 +91,7 @@ from agent_worker.graphmcp.freshness import Observation
 from agent_worker.graphmcp.snapshot import (
     ALL_LAYERS,
     DOCUMENT_LAYER,
+    MARKDOWN_LAYERS,
     Snapshot,
     SnapshotError,
     module_of,
@@ -86,7 +102,14 @@ from agent_worker.graphmcp.snapshot import (
 #: The version of every handler's output (graph-service.md §5.2): part of the
 #: shared service's result-cache key. Bump it in the same change as any edit
 #: that changes an answer; a test holds the two together.
-TOOLS_VERSION = "2"
+#: "3": the terse `lookup` command's handler (graph_shape `terse`).
+#: "4" (the document layer's reader fix): `rules_for`, `similar_changes` and
+#: `index` read the context and document layers where the indexer writes them
+#: (`context_shards`, `document_shards`), so the same manifest answers differently.
+#: "5" (the document layer's "Reader" lane): `index` pages `sections`,
+#: `doc_edges`, `doc_out` and `overview`, escaped and bounded, and its schema's
+#: layer list names them.
+TOOLS_VERSION = "5"
 #: §7.7: an answer is capped at 4 KiB, paged beyond.
 ANSWER_CAP = 4096
 #: `search`'s default and largest result count.
@@ -116,6 +139,16 @@ SHOWN_FILES = 8
 SHOWN_TEXT = 200
 #: `rules_for`'s order: what the lane must not do, then what will police it.
 RULE_ORDER = {"cannot_push": 0, "guard": 1, "doc": 2}
+#: Characters of one overview line shown: the overview's map is at most 6,000
+#: bytes (document-layer.md, "The overview"), and its lines are longer than a
+#: heading; a line over this is clipped, never the page.
+SHOWN_LINE = 1024
+#: A markdown row's pointer fields: escaped, never clipped.
+POINTER_FIELDS = frozenset({"id", "path", "from", "to", "renamed_from"})
+#: Unicode categories written as a visible escape in repository text: controls
+#: (newline, ESC, DEL, C1), format characters (bidirectional overrides) and the
+#: line and paragraph separators.
+ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 UNKNOWN_CALLERS = ("zero resolved callers is UNKNOWN, never safe: a call through a "
                    "dynamic dispatch, a string or a module object can be invisible")
@@ -126,6 +159,11 @@ NO_RULES = ("zero matching rules is UNKNOWN, never 'unconstrained': CLAUDE.md an
 NO_HISTORY_LAYER = "this snapshot has no history layer (indexed before layer H)"
 NO_RULES_LAYER = "this snapshot has no rules layer (indexed before layer R)"
 NO_LAYER = "this snapshot has no {layer} layer (indexed before it was written)"
+LAYER_UNREADABLE = ("the {layer} layer could not be read and is UNKNOWN in this snapshot "
+                    "({why}); the other layers are unaffected")
+NO_MARKDOWN_ROWS = ("UNKNOWN: the {layer} layer has no rows keyed {key!r} at this commit; "
+                    "a doc may describe it in words this index does not match, never "
+                    "'undocumented'")
 IN_FLIGHT = "not in a snapshot: in-flight steps and lanes come from swarm-api (phase 3)"
 
 _CURSOR = {"type": "string", "description": "next_cursor of the previous page"}
@@ -189,8 +227,10 @@ TOOLS: list[dict[str, Any]] = [
          "depth": {"type": "integer", "minimum": 1, "maximum": IMPACT_MAX_DEPTH},
          "cursor": _CURSOR}}},
     {"name": "index",
-     "description": "Page a graph layer: its keys with row counts, or one key's rows "
-                    "(path: the module holding it).",
+     # Shortened when the document layer's four names joined the layer list:
+     # graph-service.md §2.3 keeps these two tools under 1,000 bytes.
+     "description": "Page a layer: its keys with row counts, or one key's rows "
+                    "(path: its module).",
      "inputSchema": {"type": "object", "required": ["layer"], "properties": {
          "layer": {"type": "string", "enum": list(ALL_LAYERS)}, "key": {"type": "string"},
          "path": {"type": "string"}, "cursor": _CURSOR}}},
@@ -825,6 +865,53 @@ def _text(value: Any) -> str | None:
     return None if value is None else str(value)[:SHOWN_TEXT]
 
 
+@functools.lru_cache(maxsize=1024)
+def _escape_char(char: str) -> str:
+    if unicodedata.category(char) not in ESCAPED_CATEGORIES:
+        return char
+    code = ord(char)
+    return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
+
+
+def _escaped(text: str, limit: int | None) -> str:
+    """`text` with every `ESCAPED_CATEGORIES` character written as a visible
+    escape, clipped to `limit` characters (None: not clipped) without cutting
+    an escape in two."""
+    out: list[str] = []
+    size = 0
+    for char in text:
+        piece = _escape_char(char)
+        if limit is not None and size + len(piece) > limit:
+            break
+        out.append(piece)
+        size += len(piece)
+    return "".join(out)
+
+
+def _bounded(value: Any, limit: int | None) -> Any:
+    """`value` with every string in it escaped and clipped (`_escaped`); a
+    pointer field (`POINTER_FIELDS`) is escaped but never clipped."""
+    if isinstance(value, str):
+        return _escaped(value, limit)
+    if isinstance(value, list):
+        return [_bounded(item, limit) for item in value]
+    if isinstance(value, dict):
+        return {_escaped(str(key), SHOWN_TEXT):
+                _bounded(item, None if key in POINTER_FIELDS else limit)
+                for key, item in value.items()}
+    return value
+
+
+def _markdown_row(row: Any) -> dict:
+    """One stored row of a section or edge layer as `index` shows it."""
+    return _bounded(row, SHOWN_TEXT) if isinstance(row, dict) else {}
+
+
+def _overview_row(row: Any) -> dict:
+    """One stored row of the overview as `index` shows it: its lines are longer."""
+    return _bounded(row, SHOWN_LINE) if isinstance(row, dict) else {}
+
+
 def tool_similar_changes(snap: Snapshot, args: dict) -> Computed:
     args = _args(args, {"files", "symbols", "cursor"}, set())
     files = [_file_arg(f) for f in _strings(args, "files")]
@@ -1064,16 +1151,21 @@ def tool_call_graph(snap: Snapshot, args: dict) -> Computed:
 
 
 def tool_index(snap: Snapshot, args: dict) -> Computed:
-    args = _args(args, {"layer", "key", "path", "cursor"}, {"layer"})
+    args = _args(args, {"layer", "key", "path", "cursor", "row", "field", "fields"}, {"layer"})
     layer = args.get("layer")
     if layer not in ALL_LAYERS:
         raise ToolInputError(f"layer must be one of {', '.join(ALL_LAYERS)}")
     if "key" in args and "path" in args:
         raise ToolInputError("give key or path, not both")
+    if "row" in args or "field" in args:
+        return _row_in_parts(snap, layer, args)
     head: dict[str, Any] = {"layer": layer}
     if "path" in args:
         if layer == DOCUMENT_LAYER:
             raise ToolInputError("the document layer is keyed by section: pass key")
+        if layer == "overview":
+            raise ToolInputError("the overview is keyed by community ('*' for the map): "
+                                 "pass key")
         path = _file_arg(_string(args, "path"))
         key = module_of(path)
         head.update(path=path, key=key)
@@ -1082,7 +1174,7 @@ def tool_index(snap: Snapshot, args: dict) -> Computed:
         head["key"] = key
     else:
         if not snap.has_layer(layer):
-            head.update(keys=0, note=NO_LAYER.format(layer=layer))
+            head.update(keys=0, note=_absent_note(snap, layer))
             return Computed(head, [])
         keys = snap.keys(layer)
         head["keys"] = len(keys)
@@ -1092,12 +1184,88 @@ def tool_index(snap: Snapshot, args: dict) -> Computed:
             return {"key": key, "rows": records if isinstance(records, int) else "UNKNOWN"}
 
         return Computed(head, keys, count)
+    if layer in MARKDOWN_LAYERS:
+        computed = _markdown_index(snap, layer, key, head)
+        if "fields" not in args or computed.expand is None:
+            return computed
+        # Only these fields of each row (not in the schema: `swarm-lookup`'s
+        # doc-search reads a section's heading, lead, path and lines, and
+        # pages the whole layer, so the rest would only add pages).
+        keep = _strings(args, "fields")
+        if not keep:
+            raise ToolInputError("fields must name at least one field")
+        whole = computed.expand
+        return Computed(computed.head, computed.rows,
+                        lambda row: {k: v for k, v in whole(row).items() if k in keep})
+    if "fields" in args:
+        raise ToolInputError("fields is taken for a document layer's rows only")
     if not snap.has_layer(layer):
         raise ToolInputError(NO_LAYER.format(layer=layer))
     if snap.entry(layer, key) is None:
         raise ToolInputError(f"the {layer} layer has no shard {key!r}; call index with "
                              "the layer alone for its keys")
     return Computed(head, snap.shard(layer, key).rows)
+
+
+#: What `index` shows of a row it pages in parts (`_row_in_parts`) besides
+#: the list it pages: the row's scalar fields.
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def _row_in_parts(snap: Snapshot, layer: str, args: dict) -> Computed:
+    """One stored row too large for one answer, paged inside: `row` is its
+    position in the shard of `key` (as a cursor counts it; `path` names its
+    module's shard), `field` the list of it to page. The head carries the
+    row's scalar fields; each answer row is one item of the list as
+    `{"value": item}`, shown as the layer's rows are. Not in the tool's
+    schema: `swarm-lookup` asks it when a page answered ONE_ROW_OVER, so a
+    row larger than the cap is read whole without raising the cap."""
+    if "key" not in args and "path" not in args:
+        raise ToolInputError("row takes key or path: the shard the row is in")
+    position = _int(args, "row", 0, 0, 10 ** 9)
+    name = _string(args, "field")
+    key = module_of(_file_arg(_string(args, "path"))) if "path" in args \
+        else _string(args, "key")
+    if not snap.has_layer(layer) or snap.entry(layer, key) is None:
+        raise ToolInputError(f"the {layer} layer has no shard {_escaped(key, SHOWN_TEXT)!r}")
+    rows = snap.shard(layer, key).rows
+    if position >= len(rows) or not isinstance(rows[position], dict):
+        raise ToolInputError(f"row must be an integer below {len(rows)}")
+    row = rows[position]
+    items = row.get(name)
+    if not isinstance(items, list):
+        raise ToolInputError(f"row {position} has no list {_escaped(name, SHOWN_TEXT)!r}")
+    shown: Callable[[Any], Any] = (
+        (lambda value: _bounded(value, SHOWN_LINE if layer == "overview" else SHOWN_TEXT))
+        if layer in MARKDOWN_LAYERS else (lambda value: value))
+    scalars = {k: v for k, v in row.items() if k != name and isinstance(v, _SCALARS)}
+    head = {"layer": layer, "key": _escaped(key, SHOWN_TEXT), "row": position,
+            "field": _escaped(name, SHOWN_TEXT), "fields": shown(scalars)}
+    return Computed(head, items, lambda item: {"value": shown(item)})
+
+
+def _absent_note(snap: Snapshot, layer: str) -> str:
+    why = getattr(snap, "unreadable", {}).get(layer)
+    if why:
+        return LAYER_UNREADABLE.format(layer=layer, why=_escaped(why, SHOWN_TEXT))
+    return NO_LAYER.format(layer=layer)
+
+
+def _markdown_index(snap: Snapshot, layer: str, key: str, head: dict) -> Computed:
+    """One shard of a markdown layer, escaped and bounded. Absent, unreadable or
+    without that key, it answers zero rows with a note, never an error: the
+    layer is advisory and its zero is UNKNOWN."""
+    head["key"] = _escaped(key, SHOWN_TEXT)
+    if "path" in head:
+        head["path"] = _escaped(str(head["path"]), None)
+    rows = snap.shard(layer, key).rows if snap.has_layer(layer) else []
+    if not snap.has_layer(layer):
+        head["note"] = _absent_note(snap, layer)
+        return Computed(head, [])
+    if snap.entry(layer, key) is None:
+        head["note"] = NO_MARKDOWN_ROWS.format(layer=layer, key=_escaped(key, SHOWN_TEXT))
+        return Computed(head, [])
+    return Computed(head, rows, _overview_row if layer == "overview" else _markdown_row)
 
 
 def tool_slice(snap: Snapshot, args: dict) -> Computed:
@@ -1202,6 +1370,289 @@ def tool_slice(snap: Snapshot, args: dict) -> Computed:
     return Computed(head, rows)
 
 
+# --- the terse lookup command's one handler -----------------------------------
+
+#: TERSE LOOKUP (graph_shape `terse`; `lookup.py` is the command). Measured on
+#: this platform: steps that had the code graph called it in 62 of 903 cases,
+#: while text searches were 53 to 71 percent of build-step tool calls. The
+#: graph reached the agent as a JSON tool behind a skill; agents work in the
+#: shell with grep and file reads. So `swarm-lookup` gives the same graph as
+#: plain lines, and this handler computes its rows: in HANDLERS like `slice`,
+#: so the shared service answers it with the step's ticket and the staged
+#: server from its snapshot, but in no shape's tool list.
+#:
+#: Every row is `{path, line, kind, name, ...}`, sorted by path, then line,
+#: then name, so one snapshot gives one answer and a cursor is an offset into
+#: it. `evidence` is on an edge row only when the edge is not a language-server
+#: edge (`lsp`); the head counts `edges` and `heuristic` over the whole answer.
+#: A name that matches several symbols answers `ambiguous` with the candidates
+#: as rows, never a guess; zero rows is the command's `unknown`.
+LOOKUP_OPS = ("def", "callers", "callees", "tests", "importers", "outline", "section",
+              "affected")
+LOOKUP_LSP = "lsp"
+LOOKUP_DEFAULT_DEPTH = 1
+#: The source files a dotted module may name, tried in this order.
+MODULE_SUFFIXES = (".py", "/__init__.py", ".ts", ".tsx", ".js", "/index.ts", "/index.js",
+                   ".go", ".sh", ".tf")
+
+
+def _lookup_key(row: dict) -> tuple:
+    return (str(row.get("path")), row.get("line") or 0, str(row.get("name")),
+            str(row.get("kind")))
+
+
+def _symbol_row(snap: Snapshot, symbol_id: str) -> dict:
+    """A definition row: where `symbol_id` is, its range and its kind."""
+    found = snap.symbol(symbol_id) or {}
+    row: dict[str, Any] = {"path": path_of(symbol_id), "line": found.get("start_line") or 1,
+                           "kind": found.get("kind") or "symbol",
+                           "name": name_of(symbol_id) or symbol_id}
+    if found.get("end_line"):
+        row["end"] = found["end_line"]
+    return row
+
+
+def _heuristic(evidence: Any) -> str | None:
+    """None for a language-server edge, else the edge's evidence."""
+    return None if evidence == LOOKUP_LSP else str(evidence or "unknown")
+
+
+def _lookup_symbol(snap: Snapshot, text: str) -> tuple[str | None, list[str]]:
+    """(the one symbol `text` names, []), (None, the candidates) when several
+    match exactly, or (None, []) when none does. Never a best guess: the
+    command prints the candidates and lets the agent pick."""
+    if "#" in text:
+        return (text, []) if snap.symbol(text) is not None else (None, [])
+    exact = [c for c in _candidates(snap, text, text) if _matches(c, text)]
+    if len(exact) == 1:
+        return exact[0], []
+    return None, exact
+
+
+def _ambiguous(snap: Snapshot, head: dict, candidates: list[str]) -> Computed:
+    rows = sorted((_symbol_row(snap, c) for c in candidates), key=_lookup_key)
+    return Computed({**head, "ambiguous": len(candidates)}, rows)
+
+
+def _edge_counts(head: dict, rows: list[dict]) -> dict:
+    head["edges"] = len(rows)
+    head["heuristic"] = sum(1 for r in rows if r.get("evidence"))
+    return head
+
+
+def _module_files(snap: Snapshot, target: str) -> list[str]:
+    """The indexed files a dotted module (`pkg.mod`) or a path names."""
+    clean = _file_arg(target)
+    if snap.file(clean) is not None:
+        return [clean]
+    if "/" in clean:
+        return []
+    suffix = clean.replace(".", "/")
+    stem_dir = posixpath.dirname(suffix)
+    found: list[str] = []
+    # The files layer is keyed by directory: only directories ending in the
+    # module's own are read.
+    dirs = [k for k in snap.keys("files")
+            if k == (stem_dir or ".") or (stem_dir and k.endswith("/" + stem_dir))]
+    for directory in sorted(dirs):
+        base = suffix if directory == "." else f"{directory}/{posixpath.basename(suffix)}"
+        for ending in MODULE_SUFFIXES:
+            path = f"{base}{ending}"
+            if snap.file(path) is not None:
+                found.append(path)
+                break
+    return found
+
+
+def _callers_rows(snap: Snapshot, roots: list[str], depth: int) -> tuple[list[dict], bool]:
+    """Every non-import edge into `roots`, `depth` hops up, one row per call
+    site, bounded as `impact` is."""
+    seen = set(roots)
+    rows: list[dict] = []
+    frontier = list(roots)
+    truncated = False
+    for level in range(1, depth + 1):
+        following: list[str] = []
+        for node in frontier:
+            for edge in snap.callers(node):
+                if edge.get("kind") == "import":
+                    continue
+                caller = str(edge.get("from"))
+                row: dict[str, Any] = {"path": str(edge.get("path") or path_of(caller)),
+                                       "line": edge.get("line") or 0,
+                                       "kind": str(edge.get("kind") or "call"),
+                                       "name": name_of(caller) or caller}
+                if level > 1:
+                    row.update(depth=level, via=name_of(node) or node)
+                why = _heuristic(edge.get("evidence"))
+                if why:
+                    row["evidence"] = why
+                rows.append(row)
+                if caller not in seen:
+                    if len(seen) - len(roots) >= IMPACT_MAX_NODES:
+                        truncated = True
+                        continue
+                    seen.add(caller)
+                    following.append(caller)
+        frontier = following
+    return rows, truncated
+
+
+def _test_rows(snap: Snapshot, found: list[dict]) -> list[dict]:
+    tests: dict[str, dict] = {}
+    for item in found:
+        test = str(item.get("test"))
+        confidence = item.get("confidence") or 0
+        have = tests.get(test)
+        if have is not None and confidence <= have["confidence"]:
+            continue
+        if "#" in test:
+            row = _symbol_row(snap, test)
+            row.pop("end", None)
+            row["kind"] = "test"
+        else:
+            row = {"path": test, "line": 1, "kind": "test-file", "name": posixpath.basename(test)}
+        row["confidence"] = confidence
+        why = _heuristic(item.get("evidence"))
+        if why:
+            row["evidence"] = why
+        tests[test] = row
+    return list(tests.values())
+
+
+def tool_lookup(snap: Snapshot, args: dict) -> Computed:
+    """The terse lookup command's rows (`LOOKUP_OPS`), sorted, see above."""
+    args = _args(args, {"op", "target", "targets", "name", "depth", "cursor"}, {"op"})
+    op = args.get("op")
+    if op not in LOOKUP_OPS:
+        raise ToolInputError(f"op must be one of {', '.join(LOOKUP_OPS)}")
+    head: dict[str, Any] = {"op": op}
+    if op == "affected":
+        targets = list(dict.fromkeys(_file_arg(t) for t in _strings(args, "targets")))
+        if not targets:
+            raise ToolInputError("targets must name at least one file")
+        return _lookup_affected(snap, head, targets)
+    target = _string(args, "target")
+    if op in ("def", "callers", "callees") or (op == "tests" and snap.file(
+            _file_arg(target)) is None):
+        symbol, candidates = _lookup_symbol(snap, target)
+        if symbol is None:
+            if len(candidates) > 1:
+                return _ambiguous(snap, {**head, "query": target}, candidates)
+            return Computed({**head, "query": target}, [])
+        head["symbol"] = symbol
+        if op == "def":
+            row = _symbol_row(snap, symbol)
+            signature = snap.signature(symbol)
+            if signature and signature.get("signature"):
+                row["sig"] = str(signature["signature"])[:SHOWN_TEXT]
+            return Computed(head, [row])
+        if op == "callers":
+            depth = _int(args, "depth", LOOKUP_DEFAULT_DEPTH, 1, IMPACT_MAX_DEPTH)
+            rows, truncated = _callers_rows(snap, [symbol], depth)
+            head.update(depth=depth, truncated=truncated)
+            return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+        if op == "callees":
+            rows = []
+            for edge in snap.callees(symbol):
+                if edge.get("kind") == "import":
+                    continue
+                callee = str(edge.get("to"))
+                if "#" in callee and snap.symbol(callee) is not None:
+                    row = _symbol_row(snap, callee)
+                else:
+                    row = {"path": str(edge.get("path") or path_of(symbol)),
+                           "line": edge.get("line") or 0, "kind": str(edge.get("kind") or "call"),
+                           "name": callee}
+                row["at"] = edge.get("line") or 0
+                why = _heuristic(edge.get("evidence"))
+                if why:
+                    row["evidence"] = why
+                rows.append(row)
+            return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+        rows = _test_rows(snap, snap.tests(symbol))
+        return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+    if op == "importers":
+        files = _module_files(snap, target)
+        if len(files) > 1:
+            return Computed({**head, "query": target, "ambiguous": len(files)},
+                            [{"path": f, "line": 1, "kind": "module", "name": f} for f in files])
+        if not files:
+            return Computed({**head, "query": target}, [])
+        head["file"] = files[0]
+        rows = []
+        for edge in snap.callers(files[0]):
+            if edge.get("kind") != "import":
+                continue
+            row = {"path": str(edge.get("path") or edge.get("from")),
+                   "line": edge.get("line") or 0, "kind": "import", "name": files[0]}
+            why = _heuristic(edge.get("evidence"))
+            if why:
+                row["evidence"] = why
+            rows.append(row)
+        return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+    path = _file_arg(target)
+    head["file"] = path
+    if op == "tests":
+        file = snap.file(path) or {}
+        found = [row for symbol in snap.symbols_in(path)
+                 for row in snap.tests(str(symbol.get("id")))]
+        rows = _test_rows(snap, found + list(file.get("tests") or []))
+        return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+    indexed = snap.file(path) is not None
+    symbols = [s for s in snap.symbols_in(path) if s.get("kind") != "local"] if indexed else []
+    if op == "outline":
+        # The file's code symbols with their ranges, nothing else: an HTTP
+        # route is an index record on its handler's decorator line (no range
+        # of its own, a name with spaces); `def` and `callers` still reach it.
+        rows = [_symbol_row(snap, str(s["id"])) for s in symbols if s.get("kind") != "route"]
+        return Computed(head, sorted(rows, key=_lookup_key))
+    # section: the one symbol `name` names in the file, or (no name) whether
+    # the file is indexed; the command reads the lines from the checkout.
+    head["indexed"] = indexed
+    if "name" not in args:
+        return Computed(head, [])
+    name = _string(args, "name")
+    exact = f"{path}#{name}"
+    if snap.symbol(exact) is not None:
+        return Computed(head, [_symbol_row(snap, exact)])
+    matching = [str(s["id"]) for s in symbols
+                if name_of(str(s["id"])) == name or name_of(str(s["id"])).endswith("." + name)]
+    if len(matching) > 1:
+        return _ambiguous(snap, {**head, "query": name}, matching)
+    return Computed(head, [_symbol_row(snap, m) for m in matching])
+
+
+def _lookup_affected(snap: Snapshot, head: dict, targets: list[str]) -> Computed:
+    """Callers of every symbol the files define, from outside the symbol, and
+    the tests covering them: what a change to the files can break."""
+    unknown = [t for t in targets if snap.file(t) is None]
+    known = [t for t in targets if t not in unknown]
+    roots = [str(s["id"]) for path in known for s in snap.symbols_in(path)
+             if s.get("kind") != "local"]
+    rows: list[dict] = []
+    for root in roots:
+        for edge in snap.callers(root):
+            if edge.get("kind") == "import":
+                continue
+            caller = str(edge.get("from"))
+            row: dict[str, Any] = {"path": str(edge.get("path") or path_of(caller)),
+                                   "line": edge.get("line") or 0,
+                                   "kind": str(edge.get("kind") or "call"),
+                                   "name": name_of(caller) or caller, "of": name_of(root)}
+            why = _heuristic(edge.get("evidence"))
+            if why:
+                row["evidence"] = why
+            rows.append(row)
+    found = [row for root in roots for row in snap.tests(root)]
+    found += [row for path in known for row in (snap.file(path) or {}).get("tests") or []]
+    rows += _test_rows(snap, found)
+    head["files"] = len(known)
+    if unknown:
+        head["unknown"] = unknown[:SHOWN_CANDIDATES]
+    return Computed(_edge_counts(head, rows), sorted(rows, key=_lookup_key))
+
+
 HANDLERS: dict[str, Callable[[Snapshot, Any], Computed]] = {
     "search": tool_search,
     "context": tool_context,
@@ -1214,6 +1665,7 @@ HANDLERS: dict[str, Callable[[Snapshot, Any], Computed]] = {
     "call_graph": tool_call_graph,
     "index": tool_index,
     "slice": tool_slice,
+    "lookup": tool_lookup,
 }
 
 

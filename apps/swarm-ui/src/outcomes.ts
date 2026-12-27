@@ -46,6 +46,7 @@ import type {
   WorkflowFailedRow as ApiWorkflowFailedRow,
 } from './generated/api-types'
 import outcomesConstants from './generated/constants/outcomes.json'
+import { refusedPairs } from './routeParams'
 
 // ---------------------------------------------------------------------------
 // The response
@@ -288,6 +289,29 @@ export function parseView(query: string | null | undefined): LedgerView {
     rowsKey: isRowOutcome(rows) && rowsKey !== null ? rowsKey : null,
   }
   return monthAllowed(view) ? view : { ...view, bucket: 'auto' }
+}
+
+/**
+ * WHAT A LINK CARRIED THAT OUTCOMES WILL NOT TAKE (issue 523, row 16), as the
+ * `[key, value]` pairs of its 'Ignored x=y' notice. `parseView` keeps its
+ * fallbacks; this names what fell back: a span, bucket, kind, grouping or
+ * figure (`rows`) that is not one, a bucket or grouping the rest of the link
+ * does not allow (month under 60 days, tenant outside platform scope), and a
+ * malformed tenant or runner profile name.
+ */
+export function ledgerRefused(query: string | null | undefined): Array<[string, string]> {
+  const v = parseView(query)
+  const tenant = (raw: string): boolean => TENANT_ID.test(raw)
+  return refusedPairs(query, {
+    span: (raw) => isSpan(raw),
+    bucket: (raw) => v.bucket === raw,
+    kind: (raw) => isKind(raw),
+    group: (raw) => v.group === raw,
+    rows: (raw) => isRowOutcome(raw),
+    tenant,
+    exclude_tenant: tenant,
+    profile: (raw) => PROFILE_NAME.test(raw),
+  })
 }
 
 /**

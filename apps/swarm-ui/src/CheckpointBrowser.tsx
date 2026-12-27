@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 
 import { Mark } from './AgentDetail'
 import { USE_FIXTURES, loadCheckpoints } from './api'
 import { ArtifactViewer } from './ArtifactViewer'
 import { Button, ButtonLink } from './components'
 import { useEscapeLayer } from './escape'
+import { RouteParamsContext, useRouteParam } from './routeParam'
 import { encoded, errorHeading, noteFixtureProbe, read, route, tenantQuery, type ApiError, type Result } from './fetch'
 import { bytesLabel, timeAgo, type ArtifactContent } from './types'
 
@@ -317,12 +318,19 @@ export function CheckpointBrowser({
   attemptId,
   checkpointId,
   onClose,
+  routed = false,
   loaders = LOADERS,
 }: {
   taskId: string
   attemptId: string
   checkpointId: string
   onClose: () => void
+  /**
+   * This is the checkpoint the route names (`ckpt.open`), so the file open in
+   * it is the route's `ckpt.file` (issue 522, row 16). Absent, or with no
+   * route around it, the file is this browser's own.
+   */
+  routed?: boolean
   /** Injected by the component tests; the live loaders otherwise. */
   loaders?: CheckpointLoaders
 }) {
@@ -431,6 +439,7 @@ export function CheckpointBrowser({
         checkpointId={checkpointId}
         loaders={loaders}
         onViewer={setViewerOpen}
+        routed={routed}
       />
     </div>
   )
@@ -444,6 +453,7 @@ function Body({
   checkpointId,
   loaders,
   onViewer,
+  routed,
 }: {
   state: Result<CheckpointFiles>
   onRetry: () => void
@@ -452,6 +462,8 @@ function Body({
   checkpointId: string
   loaders: CheckpointLoaders
   onViewer: (open: boolean) => void
+  /** The route names this checkpoint (`CheckpointBrowser`'s `routed`). */
+  routed: boolean
 }) {
   switch (state.status) {
     case 'loading':
@@ -493,6 +505,7 @@ function Body({
           checkpointId={checkpointId}
           loaders={loaders}
           onViewer={onViewer}
+          routed={routed}
         />
       )
   }
@@ -567,6 +580,7 @@ function Listing({
   checkpointId,
   loaders,
   onViewer,
+  routed,
 }: {
   data: CheckpointFiles
   taskId: string
@@ -575,13 +589,35 @@ function Listing({
   loaders: CheckpointLoaders
   /** Told when a file's viewer opens and closes: the panel's Escape layer steps aside for it. */
   onViewer: (open: boolean) => void
+  /** The route names this checkpoint: the open file is its `ckpt.file`. */
+  routed: boolean
 }) {
   const members = data.files
   const tree = useMemo(() => buildTree(members ?? []), [members])
   const [open, setOpen] = useState<Set<string>>(() =>
     (members?.length ?? 0) <= EXPAND_ALL_UNDER ? allDirs(tree.root) : new Set(),
   )
-  const [selected, setSelected] = useState<CheckpointMember | null>(null)
+  // THE OPEN FILE (issue 522, row 16): on the checkpoint the route names it
+  // is `ckpt.file=<path>`, a history entry, so Back closes the file and a
+  // link opens it; a path this listing cannot open reads as none. Anywhere
+  // else -- another open checkpoint, or no route at all -- it is this
+  // browser's own.
+  const hasRoute = useContext(RouteParamsContext) !== null
+  const fromRoute = routed && hasRoute
+  const [filePath, setFilePath] = useRouteParam<string | null>('file', { prefix: 'ckpt', fallback: null })
+  const [own, setOwn] = useState<CheckpointMember | null>(null)
+  const named = useMemo(
+    () =>
+      filePath === null
+        ? null
+        : (members ?? []).find((m) => m.path === filePath && m.type !== 'dir' && !m.unsafe && !m.undecodable) ?? null,
+    [members, filePath],
+  )
+  const selected = fromRoute ? named : own
+  const setSelected = useCallback(
+    (m: CheckpointMember | null) => (fromRoute ? setFilePath(m?.path ?? null) : setOwn(m)),
+    [fromRoute, setFilePath],
+  )
   const viewing = selected !== null
   useEffect(() => {
     onViewer(viewing)

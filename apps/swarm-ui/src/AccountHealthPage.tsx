@@ -54,6 +54,8 @@ import {
   windowWord,
   worstFirst,
   day,
+  findMark,
+  markId,
   type AccountHealthRecord,
   type HealthAccount,
   type HealthFamily,
@@ -70,6 +72,8 @@ import type { TopicId } from './help'
 import { loadAccountHealthBoard, type AccountHealthBoard } from './api'
 import { capacityPoll, paneHref, usePhoneTables } from './capacityPoll'
 import { ButtonLink, Tooltip } from './components'
+import { LinkNotice, useRouteParam } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 import { Screen } from './Shell'
 import { unreadableFor } from './types'
 import './styles/account-health.css'
@@ -170,10 +174,10 @@ function modelOf(board: AccountHealthBoard, now: number): Model {
 type PhoneView = 'incidents' | 'accounts'
 
 export function AccountHealthBody({ board, now, phone }: { board: AccountHealthBoard; now: number; phone: boolean }) {
-  // The phone's Incidents/Accounts choice is held HERE, above the breakpoint
-  // switch: held in PhoneBody, a resize across the breakpoint unmounted it
-  // and dropped the choice back to Incidents.
-  const [view, setView] = useState<PhoneView>('incidents')
+  // The phone's Incidents/Accounts choice is the route's `?view=` (pushed, so
+  // Back returns to the other sub-tab), read HERE above the breakpoint switch:
+  // a resize across the breakpoint keeps it. The desktop layout ignores it.
+  const [view, setView] = useRouteParam<PhoneView>('view', { fallback: 'incidents' })
   const m = modelOf(board, now)
   return phone ? <PhoneBody m={m} view={view} setView={setView} /> : <DesktopBody m={m} />
 }
@@ -733,8 +737,13 @@ function useBoxWidth(el: HTMLElement | null): number | null | undefined {
 const LANES_HOW =
   'One lane per account. A mark is one event: errors sit high, limits on the line, credential low. A band runs from a rate-limit hit to its window’s reset. Hover a mark for its message, or press it for the task.'
 
+/** An `?event=` naming no mark in the span: one notice, and no detail drawn. */
+const EVENT_NOT_FOUND: LinkNoticeData = { kind: 'not-found', thing: 'Event' }
+
 function Timeline({ m }: { m: Model }) {
-  const [picked, setPicked] = useState<LaneMark | null>(null)
+  // The picked mark is the route's `?event=` (its markId), pushed: a link
+  // opens it and Back un-picks it.
+  const [event, setEvent] = useRouteParam<string | null>('event', { fallback: null })
   const [fit, setFit] = useState<HTMLDivElement | null>(null)
   const boxW = useBoxWidth(fit)
   const head = (
@@ -761,6 +770,8 @@ function Timeline({ m }: { m: Model }) {
     .map((a) => ({ a, r: m.records.get(a.account_id) }))
     .filter((x): x is { a: HealthAccount; r: AccountHealthRecord } => x.r !== undefined)
   const marks = rows.flatMap((x) => laneMarks(x.r, start, m.now))
+  const picked = findMark(marks, event)
+  const notice = event !== null && picked === null ? <LinkNotice notice={EVENT_NOT_FOUND} /> : null
   const busy = new Set(marks.map((mk) => mk.account_id)).size
   const counted = served7d(pool)
   const older = Math.max(0, counted - marks.length)
@@ -768,6 +779,7 @@ function Timeline({ m }: { m: Model }) {
     return (
       <section className="ctl-card ah-timeline" data-state="no-events">
         {head}
+        {notice}
         <div className="ah-quiet" data-empty="no-events">
           <p className="ah-quiet-h">
             <StatusIcon s="healthy" />
@@ -802,7 +814,7 @@ function Timeline({ m }: { m: Model }) {
   // A day narrower than its label labels every other day (the phone); the grid line still marks each.
   const labelEvery = 24 * bw < 52 ? 2 : 1
   const nameById = new Map(rows.map((x) => [x.a.account_id, nameOf(x.a)]))
-  const pick = (mk: LaneMark) => setPicked((p) => (p !== null && p.event === mk.event ? null : mk))
+  const pick = (mk: LaneMark) => setEvent(picked !== null && picked.event === mk.event ? null : markId(mk))
   return (
     <section className="ctl-card ah-timeline" data-state="ok">
       <div className="ctl-card-head">
@@ -937,6 +949,7 @@ function Timeline({ m }: { m: Model }) {
           </div>
         )}
       </div>
+      {notice}
       {picked !== null && <PickedEvent mk={picked} name={nameById.get(picked.account_id) ?? picked.account_id} now={m.now} />}
       <Legend />
       {older > 0 && (

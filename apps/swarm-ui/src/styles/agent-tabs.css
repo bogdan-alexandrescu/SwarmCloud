@@ -18,12 +18,14 @@
    never takes room or a pointer. Its words are drawn from `data-text`, not
    written as text, so no query or reader finds a tab's name twice. */
 
-.c-tabs.ag-split-tabs > button > .c-tab-label {
+.c-tabs.ag-split-tabs > button > .c-tab-label,
+.c-tabs.ag-split-tabs > a > .c-tab-label {
   display: inline-flex;
   flex-direction: column;
 }
 
-.c-tabs.ag-split-tabs > button > .c-tab-label::after {
+.c-tabs.ag-split-tabs > button > .c-tab-label::after,
+.c-tabs.ag-split-tabs > a > .c-tab-label::after {
   content: attr(data-label) / '';
   height: 0;
   overflow: hidden;

@@ -40,6 +40,7 @@
  */
 import { clockTickText, clockTicks } from './charts/series'
 import { eventKind } from './events'
+import { refusedPairs } from './routeParams'
 import { currentZone } from './timezone'
 import type { AttemptRow, Task, TaskEvent, TaskState } from './types'
 import { CONCURRENCY_STATES, TERMINAL_STATES } from './types'
@@ -127,6 +128,35 @@ export function parseLanesView(query: string | null | undefined): LanesView {
   }
 }
 
+const isInstant = (s: string): boolean => Number.isFinite(Date.parse(s))
+
+/**
+ * WHAT A LINK CARRIED THAT LANES WILL NOT TAKE (issue 523, row 14), as the
+ * `[key, value]` pairs of its 'Ignored x=y' notice. `parseLanesView` keeps
+ * its fallbacks; this names what fell back: a span, kind, grouping or state
+ * that is not one, and a `since` / `until` that is malformed, alone, or
+ * inverted (an inverted pair is both reported, since neither end is drawn).
+ */
+export function lanesRefused(query: string | null | undefined): Array<[string, string]> {
+  const q = new URLSearchParams((query ?? '').replace(/^\?/, ''))
+  const since = q.get('since') ?? ''
+  const until = q.get('until') ?? ''
+  const both = isInstant(since) && isInstant(until)
+  const end = (raw: string): boolean => isInstant(raw) && both && Date.parse(since) < Date.parse(until)
+  return refusedPairs(
+    query,
+    {
+      span: (raw) => isSpan(raw),
+      kind: (raw) => isKind(raw),
+      by: (raw) => isGroup(raw),
+      state: (raw) => isState(raw),
+      since: end,
+      until: end,
+    },
+    'work/timeline',
+  )
+}
+
 /** Canonical order, defaults left out: the default page is plain `/timeline`. */
 export function serializeLanesView(v: LanesView): string {
   const q = new URLSearchParams()
@@ -156,6 +186,15 @@ const LEDGER_ONLY_KEYS = ['bucket', 'scope', 'tenant', 'exclude_tenant', 'submit
 export function madeOnOutcomes(query: string | null | undefined): boolean {
   const q = new URLSearchParams((query ?? '').replace(/^\?/, ''))
   return LEDGER_ONLY_KEYS.some((k) => q.has(k))
+}
+
+/** The Outcomes-only pairs a link carried, in view order: Lanes does not read them, so its notice names them. */
+export function ledgerOnlyPairs(query: string | null | undefined): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  for (const [k, v] of new URLSearchParams((query ?? '').replace(/^\?/, ''))) {
+    if ((LEDGER_ONLY_KEYS as readonly string[]).includes(k)) out.push([k, v])
+  }
+  return out
 }
 
 const DAY_MS = 86_400_000

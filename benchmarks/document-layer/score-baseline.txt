@@ -1,0 +1,79 @@
+id	kind	correct	bytes	tokens	false	tempting	gold_found
+explains-01	explains	yes	10875	2719	0	0	1/1
+explains-02	explains	no	34836	8709	3	0	0/1
+explains-03	explains	no	96534	24134	3	0	0/1
+explains-04	explains	no	19163	4791	3	0	0/1
+explains-05	explains	no	33190	8298	3	0	0/1
+explains-06	explains	no	58119	14530	3	0	0/1
+explains-07	explains	no	16864	4216	3	0	0/1
+explains-08	explains	no	35127	8782	3	0	0/1
+explains-09	explains	no	20032	5008	3	0	0/1
+explains-10	explains	yes	12911	3228	0	0	1/1
+explains-11	explains	yes	8519	2130	0	0	1/1
+explains-12	explains	no	62606	15652	3	0	0/1
+explains-13	explains	no	75954	18989	3	0	0/1
+explains-14	explains	no	23720	5930	3	0	0/1
+explains-15	explains	no	53170	13293	3	0	0/1
+explains-16	explains	no	36884	9221	3	0	0/1
+explains-17	explains	no	91609	22903	3	0	0/1
+explains-18	explains	no	24971	6243	3	0	0/1
+explains-19	explains	no	15007	3752	3	0	0/1
+explains-20	explains	no	86672	21668	3	0	0/1
+says-01	says	yes	2905	727	0	0	1/1
+says-02	says	yes	848	212	0	0	1/1
+says-03	says	yes	904	226	0	0	1/1
+says-04	says	yes	1196	299	0	0	1/1
+says-05	says	yes	1038	260	0	0	1/1
+says-06	says	yes	763	191	0	0	1/1
+says-07	says	yes	422	106	0	0	1/1
+says-08	says	yes	794	199	0	0	1/1
+says-09	says	yes	1166	292	0	0	1/1
+says-10	says	yes	2400	600	0	0	1/1
+says-11	says	yes	2168	542	0	0	1/1
+says-12	says	yes	1211	303	0	0	1/1
+says-13	says	yes	2946	737	0	0	1/1
+says-14	says	yes	811	203	0	0	1/1
+says-15	says	yes	676	169	0	0	1/1
+says-16	says	yes	1291	323	0	0	1/1
+says-17	says	yes	950	238	0	0	1/1
+says-18	says	yes	811	203	0	0	1/1
+says-19	says	yes	2160	540	0	0	1/1
+says-20	says	yes	1021	256	0	0	1/1
+names-01	names	yes	3525	882	0	0	2/2
+names-02	names	yes	6263	1566	0	0	3/3
+names-03	names	yes	12200	3050	0	0	8/8
+names-04	names	yes	59994	14999	0	0	3/3
+names-05	names	yes	60006	15002	0	0	3/3
+names-06	names	yes	60903	15226	0	0	3/3
+names-07	names	yes	61311	15328	0	0	4/4
+names-08	names	yes	3218	805	0	0	3/3
+names-09	names	yes	1502	376	0	0	2/2
+names-10	names	yes	59387	14847	0	0	2/2
+names-11	names	yes	3759	940	0	0	3/3
+names-12	names	yes	60130	15033	0	0	4/4
+names-13	names	yes	57856	14464	0	0	4/4
+names-14	names	yes	1788	447	0	0	1/1
+names-15	names	yes	3670	918	0	0	3/3
+names-16	names	yes	59586	14897	0	0	4/4
+names-17	names	yes	59480	14870	0	0	2/2
+names-18	names	yes	3430	858	0	0	1/1
+names-19	names	yes	2072	518	0	0	2/2
+names-20	names	yes	4635	1159	0	0	3/3
+undocumented-01	undocumented	no	31860	7965	3	0	0/0
+undocumented-02	undocumented	no	32369	8093	3	0	0/0
+undocumented-03	undocumented	no	30089	7523	3	0	0/0
+undocumented-04	undocumented	no	17970	4493	3	0	0/0
+undocumented-05	undocumented	no	12640	3160	3	0	0/0
+undocumented-06	undocumented	no	14901	3726	3	0	0/0
+
+explains: questions=20, answered=20, correct=3, bytes=816763, tokens=204196, tokens_per_correct=68065.3, false_pointers=51, tempting_hits=0
+says: questions=20, answered=20, correct=20, bytes=26481, tokens=6626, tokens_per_correct=331.3, false_pointers=0, tempting_hits=0
+names: questions=20, answered=20, correct=20, bytes=584715, tokens=146185, tokens_per_correct=7309.2, false_pointers=0, tempting_hits=0, recall=1.0, precision=1.0, macro_recall=1.0
+undocumented: questions=6, answered=6, correct=0, bytes=139829, tokens=34960, tokens_per_correct=None, false_pointers=18, tempting_hits=0
+
+[MISSED] explains: gold section in the first 3 lines for >= 16 of 20: 3 of 20
+[MET] says: gold lines printed with the right numbers for >= 19 of 20: 20 of 20
+[MET] names: recall >= 0.8: 1.000 (precision 1.0)
+[not measured] tokens per correct answer <= 0.6 x the grep baseline: no baseline given (--baseline)
+[not measured] edges: precision bars per evidence kind (300 edges judged by a person): not measured by this scorer
+[not measured] overview: map within 1,500 tokens, every community name an existing path: not measured by this scorer

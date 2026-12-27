@@ -68,7 +68,7 @@
  * planner or designer step's card opens its interview, a full page
  * (InterviewPage.tsx), and links its run's page beside it.
  */
-import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   answerQuestion,
   approveApproval,
@@ -80,9 +80,11 @@ import {
 import { Button, buttonClass } from '../components'
 import { errorHeading, type ApiError } from '../fetch'
 import { handoffOf, humanReady, ownerQuestionsHold, timeLeft, type HeldQuestion } from '../Handoff'
+import { InfoTip } from '../InfoTip'
 import { interviewAddress } from '../interviewPaths'
 import { addressToPath } from '../paths'
 import { useRoleGate } from '../roleGate'
+import { RouteParamsContext, RouteParamsProvider, useRouteParam } from '../routeParam'
 import { type StepNeeds } from '../stepviews'
 import { prefillTask } from '../submitPrefill'
 import { type Task } from '../types'
@@ -400,7 +402,35 @@ function ParkedPluginSteps({ asks, rows }: { asks: readonly PluginAsk[]; rows: R
   )
 }
 
-export function NeedsYou({
+/** A `?needs=` value as a kind; null for one the strip does not draw. */
+export function needKindOf(raw: string): NeedKind | null {
+  return (NEED_KINDS as readonly string[]).includes(raw) ? (raw as NeedKind) : null
+}
+
+/**
+ * A VIEW FOR A SCREEN MOUNTED ON ITS OWN (issue 522). Inside App the route's
+ * query is the one source (RouteParamsProvider), and this adds nothing. Mounted
+ * alone -- a test, a story -- there is no route to write, so this holds a view
+ * in its place, keyed as `routeKey`, and the screen's URL-held controls (the
+ * Needs-you kind, the Agents list's filters and sort) still answer a click.
+ */
+export function HeldView({ routeKey, children }: Readonly<{ routeKey: string; children?: ReactNode }>) {
+  const route = useContext(RouteParamsContext)
+  const [view, setView] = useState('')
+  const onView = useCallback((next: string) => setView(next), [])
+  if (route !== null) return <>{children}</>
+  return <RouteParamsProvider value={{ routeKey, view, onView, notice: null }}>{children}</RouteParamsProvider>
+}
+
+export function NeedsYou(props: Readonly<Parameters<typeof NeedsYouStrip>[0]>) {
+  return (
+    <HeldView routeKey="work/running">
+      <NeedsYouStrip {...props} />
+    </HeldView>
+  )
+}
+
+function NeedsYouStrip({
   items,
   approvals,
   selected,
@@ -420,9 +450,13 @@ export function NeedsYou({
   /** The step the workflow page's step card shows, which already says why it failed. */
   cardStep?: string | null
 }) {
-  const [own, setOwn] = useState<NeedKind | null>(null)
+  // THE KIND PICKED IS THE ROUTE'S `?needs=<kind>` (issue 522), written in
+  // place: a pick narrows the strip as a filter does, so it adds no Back step.
+  // An unknown kind reads as none. A page that holds the pick itself
+  // (`selected`) is read instead.
+  const [routed, setRouted] = useRouteParam<NeedKind | null>('needs', { parse: needKindOf, fallback: null, history: 'replace' })
   const [unfolded, setUnfolded] = useState(false)
-  const kind = selected === undefined ? own : selected
+  const kind = selected === undefined ? routed : selected
   const [open, setOpen] = useState(false)
   const listId = useId()
   const bodyId = useId()
@@ -435,7 +469,7 @@ export function NeedsYou({
   const total = items.length + (approvals?.length ?? 0)
 
   const pick = (k: NeedKind | null) => {
-    setOwn(k)
+    setRouted(k)
     setUnfolded(false)
     if (onSelect === undefined) return
     if (k === null) return onSelect(null)
@@ -747,7 +781,10 @@ export function StepRetryButton({
   if (asking) {
     return (
       <span role="group" aria-label={`Re-run step ${stepId}?`}>
-        <span>Re-run step {stepId} inside its workflow, with the steps its failure stopped?</span>
+        {/* THE QUESTION IS SHORT (issue 439): what a re-run takes with it is behind the (i), word for word. */}
+        <span>
+          Re-run {stepId}? <InfoTip about="re-running" tip={`Re-run step ${stepId} inside its workflow, with the steps its failure stopped?`} />
+        </span>
         <Button size="sm" kind="primary" busy={busy} aria-label={`Re-run ${stepId}`} onClick={() => void send()}>
           Re-run
         </Button>

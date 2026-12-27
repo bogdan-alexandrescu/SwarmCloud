@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { serve, visible } from './repofixture'
+import { withWorkspace } from '../workspaceAddress'
 
 type Json = Record<string, unknown>
 
@@ -215,7 +216,7 @@ describe('Settings › Profile', () => {
     expect(link('Claude accounts')).toContain('/capacity/llm-providers/plans')
   })
 
-  it('switches workspace before opening Access for a workspace that is not the acting one', async () => {
+  it('names the row\'s workspace in the Access link for a workspace that is not the acting one', async () => {
     await drawn()
     const row = within(region('Your connections')).getByRole('list', { name: /github/i }).querySelector('[data-tenant="team-x"]')!
     const open = within(row as HTMLElement).getByRole('link')
@@ -224,9 +225,12 @@ describe('Settings › Profile', () => {
     // App's router takes the click (App.tsx, the document click handler); jsdom cannot navigate.
     const route = (e: Event) => e.preventDefault()
     document.addEventListener('click', route)
+    // The href names team-x (issue 521): App's address picks it, so a cmd-click or a copy opens the same.
+    expect(open.getAttribute('href')).toBe('/config/github?workspace=team-x')
     fireEvent.click(open)
     document.removeEventListener('click', route)
-    expect(window.localStorage.getItem('swarm.tenant') ?? window.sessionStorage.getItem('swarm.tenant')).toBe('team-x')
+    // MUTATION: keep chooseTenant in the click handler -> the tab's pick is written here and this fails.
+    expect(window.localStorage.getItem('swarm.tenant') ?? window.sessionStorage.getItem('swarm.tenant')).toBeNull()
   })
 
   it('saves the whole set with the revision it read', async () => {
@@ -303,10 +307,11 @@ describe('Settings › Profile names the Config pages by their Config addresses 
     // The acting workspace is the person's own, named as its page's breadcrumb names it.
     expect(you.getByRole('link', { name: 'Admin › Workspaces › Your workspace › Setup' }).getAttribute('href')).toBe('/admin/workspaces?tab=setup')
     const github = within(region('Your connections'))
-    expect(github.getByRole('link', { name: /^Config › GitHub access/ }).getAttribute('href')).toBe('/config/github')
+    expect(withWorkspace(github.getByRole('link', { name: /^Config › GitHub access/ }).getAttribute('href') ?? '', null)).toBe('/config/github')
     const rows = github.getAllByRole('link', { name: /^Open Config › GitHub access/ })
     expect(rows.length).toBeGreaterThan(0)
-    for (const a of rows) expect(a.getAttribute('href')).toBe('/config/github')
+    // Each row names its own workspace (issue 521).
+    for (const a of rows) expect(a.getAttribute('href')).toMatch(/^\/config\/github\?workspace=[^&#]+$/)
   })
 
   it('sends a person with no personal workspace to the acting workspace\'s Setup tab, by its name', async () => {

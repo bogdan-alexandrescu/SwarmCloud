@@ -107,6 +107,9 @@
 .lpc-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .lpc-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .lpc-title { font-size: var(--t-lead); line-height: var(--lh-lead); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An owned card's title is the link to its Manage sheet; it reads as the title. */
+a.lpc-title { color: inherit; text-decoration: none; }
+a.lpc-title:hover { text-decoration: underline; }
 .lpc-sub { display: flex; flex-wrap: wrap; gap: 0 10px; min-width: 0; font-size: var(--t-body); color: var(--text-dim); }
 .lpc-sub > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lpc-head .llp-st { font-size: var(--t-body); padding-top: 2px; }

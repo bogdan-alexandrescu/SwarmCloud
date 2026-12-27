@@ -201,7 +201,7 @@ describe('S4c: the wizard\'s GitHub Actions path', () => {
     const { SecretsScreen } = await load()
     const utils = render(<SecretsScreen view={`scope=repository&repo=${REPO_A}`} />)
     await screen.findByRole('heading', { name: 'Secrets' })
-    fireEvent.click(await screen.findByRole('button', { name: /^add a secret$/i }))
+    fireEvent.click(await screen.findByRole('link', { name: /^add a secret$/i }))
     const sheet = screen.getByRole('dialog', { name: /add a secret/i })
     expect((within(sheet).getByRole('radio', { name: /^repository/i }) as HTMLInputElement).checked).toBe(true)
     fireEvent.click(within(sheet).getByRole('button', { name: /^next$/i }))
@@ -282,7 +282,7 @@ describe('S4c: the wizard\'s GitHub Actions path', () => {
     })
     const { SecretsScreen } = await load()
     render(<SecretsScreen view={`scope=repository&repo=${REPO_A}`} />)
-    fireEvent.click(await screen.findByRole('button', { name: /^add a secret$/i }))
+    fireEvent.click(await screen.findByRole('link', { name: /^add a secret$/i }))
     const sheet = screen.getByRole('dialog', { name: /add a secret/i })
     fireEvent.click(within(sheet).getByRole('button', { name: /^next$/i }))
     fireEvent.click(within(sheet).getByRole('radio', { name: /github actions/i }))
@@ -364,6 +364,7 @@ describe('S4i: the empty workspace', () => {
     expect(visible(lead)).toMatch(/nothing is stored for eng yet/i)
     // The header does not draw Add a secret a second time (SECHD0).
     expect(screen.getAllByRole('button', { name: /^add a secret$/i })).toHaveLength(1)
+    expect(screen.queryByRole('link', { name: /^add a secret$/i })).toBeNull()
     fireEvent.click(within(lead).getByRole('button', { name: /^add a secret$/i }))
     expect(screen.getByRole('dialog', { name: /add a secret/i })).toBeTruthy()
   })
@@ -375,7 +376,7 @@ describe('S4i: the empty workspace', () => {
     const { SecretsScreen } = await load()
     render(<SecretsScreen view={null} />)
     await screen.findByRole('heading', { name: 'Secrets' })
-    await screen.findByRole('button', { name: /^add a secret$/i })
+    await screen.findByRole('link', { name: /^add a secret$/i })
     expect(screen.queryByRole('region', { name: /add your first secret/i })).toBeNull()
   })
 })
@@ -423,8 +424,8 @@ describe('VQ-041: the page agrees with the strip and with its own Keys table', (
     expect(visible(lead)).toContain('1 key is set; no secret for agents yet.')
     // The strip's next step is the lead's one button.
     expect(within(lead).getByRole('link', { name: 'Next: People invited' }).getAttribute('href')).toBe('/admin/workspaces?tab=people')
-    // The head draws Add a secret, since this lead does not.
-    expect(screen.getAllByRole('button', { name: /^add a secret$/i })).toHaveLength(1)
+    // The head draws Add a secret (a link to ?add=secret, issue 526), since this lead does not.
+    expect(screen.getAllByRole('link', { name: /^add a secret$/i })).toHaveLength(1)
   })
 
   it('names the key set below For agents\' empty list, and leaves it out of "Usually first"', async () => {

@@ -30,6 +30,8 @@ import {
 } from './types'
 import { workflowNeedItems } from './work/listNeeds'
 import { type NeedKind } from './work/NeedsYou'
+import { linkPath } from './paths'
+import { readParam, refusedPairs } from './routeParams'
 
 /** The three buckets every workflow is in exactly one of: what polls, and what runs to now. */
 export type WorkflowBucket = 'running' | 'finished' | 'failed'
@@ -114,7 +116,7 @@ export const EMPTY_QUERY: WorkflowQuery = {
 
 /** The query a route's `view` carries, with anything unrecognised dropped to its default. */
 export function parseWorkflowQuery(view: string | null | undefined): WorkflowQuery {
-  const p = new URLSearchParams(view ?? '')
+  const p = { get: (k: 'wf' | 'tab' | 'state' | 'q' | 'owner' | 'profile' | 'sort' | 'stage' | 'stepstate') => readParam('work/workflows', view, k) }
   const wf = p.get('wf')
   const tab = p.get('tab')
   const state = p.get('state')
@@ -134,6 +136,24 @@ export function parseWorkflowQuery(view: string | null | undefined): WorkflowQue
     stage,
     stepState: stage === null || stepState === null || stepState === '' ? null : stepState,
   }
+}
+
+/**
+ * THE PAIRS `parseWorkflowQuery` READ AS THEIR DEFAULT (issue 523): a `tab`,
+ * `state` or `sort` the list and the page will not take, in the order the
+ * address wrote them, for the one 'Ignored x=y' notice. `state=finished` is
+ * Done's old name and is taken. Pure, over the shared `refusedPairs`.
+ */
+export function workflowQueryRefused(view: string | null | undefined): Array<[string, string]> {
+  return refusedPairs(
+    view,
+    {
+      tab: (v) => (WORKFLOW_TABS as readonly string[]).includes(v),
+      state: (v) => v === 'finished' || (BUCKET_FILTERS as readonly string[]).includes(v),
+      sort: (v) => (WORKFLOW_SORTS as readonly string[]).includes(v),
+    },
+    'work/workflows',
+  )
 }
 
 /**
@@ -168,17 +188,17 @@ function appendFilters(p: URLSearchParams, q: WorkflowQuery): void {
   if (q.sort !== 'state') p.set('sort', q.sort)
 }
 
-/** The list's path with its filters: the back link's `href`. */
+/** The list's path with its filters: the back link's `href`, naming the link workspace (paths.ts `linkPath`). */
 export function listHref(q: WorkflowQuery): string {
   const f = filterQueryString(q)
-  return f === '' ? '/workflows' : `/workflows?${f}`
+  return linkPath(f === '' ? '/workflows' : `/workflows?${f}`)
 }
 
 /** One workflow's path, carrying the list's filters so its back link can return. */
 export function workflowHref(id: string, q: WorkflowQuery, tab: WorkflowView = 'graph'): string {
   const f = filterQueryString(q)
   const base = `/workflows/${encodeURIComponent(id)}${tab === 'graph' ? '' : `/${tab}`}`
-  return f === '' ? base : `${base}?${f}`
+  return linkPath(f === '' ? base : `${base}?${f}`)
 }
 
 /** The back link's words: `Workflows · Failed · owner: priya`. */

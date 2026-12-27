@@ -14,6 +14,9 @@ so") governs everything here. The frozen-contract half is one amendment to
 repo-index.md's unfiled request (A), written out in §7.4. It is not filed by
 this lane.
 
+See also [repository-knowledge.md](repository-knowledge.md): a later evaluation
+of graphify and a staged plan for how agents use the index.
+
 Every measurement below was taken on 2026-10-08 in this lane's SwarmCloud pod
 (6 vCPU, 31 GiB, Linux x86-64, Node 24.21.0, Python 3.11), at this
 repository's commit `da1ca30`. Every code citation is `path::symbol`. Symbols

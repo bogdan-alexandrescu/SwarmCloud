@@ -5,7 +5,8 @@ import { errorHeading, type ApiError, type Result } from './fetch'
 import { indexCredentialWords, type RepoRecord } from './RepositoriesData'
 import { GT_PAGE, UrNavButton, UrRefresh, UrRegion, useUrRead, type UrRead } from './RepositoriesParts'
 import { PageHead, useClaimPageAge } from './Shell'
-import { prefillTask } from './submitPrefill'
+import { prefillTask, taskPrefillAddress } from './submitPrefill'
+import { GITHUB_CALLBACK_PATH, githubCallbackFrom, type GitHubCallbackParams } from './paths'
 import type {
   AccessVerifyResponse,
   AppInstalledEvidence,
@@ -181,7 +182,6 @@ const REACH_WORD: Record<string, string> = {
 export const ACCESS_PAGE = 'config/github'
 /** The page's name wherever a line sends the person there. */
 const ACCESS_LABEL = 'Config › GitHub access'
-const SUBMIT_TASK = 'work/new'
 
 function str(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null
@@ -664,8 +664,10 @@ function TryStep({ doc, read, go }: { doc: OnboardingDoc; read: UrRead<Onboardin
 
   function runTestTask() {
     if (repo === null || !OWNER_REPO.test(repo.repository)) return
-    prefillTask({ profile: 'claude-code', prompt: TEST_TASK_PROMPT, repositoryUrl: `https://github.com/${repo.repository}.git` })
-    go(SUBMIT_TASK)
+    const handed = { profile: 'claude-code', prompt: TEST_TASK_PROMPT, repositoryUrl: `https://github.com/${repo.repository}.git` }
+    prefillTask(handed)
+    // The runner and the repository ride on the address; the prompt does not (submitPrefill.ts).
+    go(taskPrefillAddress(handed))
   }
 
   const rows = Array.isArray(ev.repositories) ? (ev.repositories as Record<string, unknown>[]) : []
@@ -760,19 +762,25 @@ const GITHUB_ERROR = /^[a-z_]{1,64}$/
 let taken: Callback | null = null
 
 /**
- * Read `code`, `state` and `error` off the address bar ONCE, rewrite the bar
- * without them, and start the exchange. The values live only in the closure
+ * Start the exchange ONCE, from what App captured (`take` hands it over and
+ * forgets it), else -- the page mounted on its own -- from the address bar,
+ * which is rewritten without them first. The values live only in the closure
  * of that one post.
  */
-export function takeGitHubCallback(): Callback {
+export function takeGitHubCallback(take?: () => GitHubCallbackParams | null): Callback {
   if (taken !== null) return taken
-  const q = new URLSearchParams(window.location.search)
-  const state = q.get('state')
-  const code = q.get('code')
-  const error = q.get('error')
-  // Before anything else runs: the bar is what a person copies, the history
-  // entry is what Back restores, and neither may keep a code.
-  window.history.replaceState(window.history.state, '', window.location.pathname)
+  let params: GitHubCallbackParams | null
+  if (take !== undefined) {
+    params = take()
+  } else {
+    params = githubCallbackFrom(GITHUB_CALLBACK_PATH, window.location.search)
+    // Before anything else runs: the bar is what a person copies, the history
+    // entry is what Back restores, and neither may keep a code.
+    window.history.replaceState(window.history.state, '', window.location.pathname)
+  }
+  const state = params?.state ?? null
+  const code = params?.code ?? null
+  const error = params?.error ?? null
   if (state === null || state === '') {
     taken = { kind: 'missing' }
     return taken
@@ -802,13 +810,13 @@ type CallbackView =
  * once and answers "Connected as @<login>" with the orgs the connection
  * reaches, or the refusal with Try again, which starts a fresh authorisation.
  */
-export function GitHubCallbackScreen({ go }: { go: (to: string) => void }) {
+export function GitHubCallbackScreen({ go, take }: { go: (to: string) => void; take?: () => GitHubCallbackParams | null }) {
   // The page prints its own state, not a read age (a POST is not a read).
   useClaimPageAge(true)
   const [view, setView] = useState<CallbackView>({ kind: 'posting' })
 
   useEffect(() => {
-    const cb = takeGitHubCallback()
+    const cb = takeGitHubCallback(take)
     if (cb.kind === 'missing') {
       setView({ kind: 'missing' })
       return
@@ -822,7 +830,7 @@ export function GitHubCallbackScreen({ go }: { go: (to: string) => void }) {
     return () => {
       live = false
     }
-  }, [])
+  }, [take])
 
   return (
     <div className="ur-page ur-gh-page">

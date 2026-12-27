@@ -693,6 +693,11 @@ export function forgetProbes(): void {
   // and the last preferences refusal, which is about the same app.
   lastSwitch = null
   preferencesDown = null
+  // And the workspace the page was viewing and the last refused one: both
+  // are about one page of one app (issue 521), never kept past it.
+  viewedTenant = null
+  refusedTenant = null
+  for (const fn of refusedListeners) fn()
   // And the reads in flight: one test's request that never settled must not
   // be joined by the next test's read of the same URL.
   inFlight.clear()
@@ -742,8 +747,20 @@ const tenantListeners = new Set<() => void>()
  * they later set. That old entry is removed ONCE per page load, the first time
  * the choice is read or written, and never honoured: a choice the person made
  * in this tab is the only one that outranks their default.
+ *
+ * THE ADDRESS NOW OUTRANKS THE TAB'S CHOICE (issue 521). A page whose reads
+ * are scoped to a workspace names it in `?workspace=<id>`, and App sets it
+ * here as the VIEWED workspace (`viewTenant`), in memory only: it is what
+ * `chosenTenant` answers, so every header and `tenant=` follows the address,
+ * while the tab's stored choice is left as it was. The stored choice (or,
+ * with none, the default) is what an address that names no workspace falls
+ * back to, and a pick from the switcher (`chooseTenant`) stores a new one and
+ * clears the view. Like the header, the address selects and never grants.
  */
 let legacyCleared = false
+
+/** The workspace this page is about, from its address (issue 521): memory only, never stored. */
+let viewedTenant: string | null = null
 
 function clearLegacyChoice(): void {
   if (legacyCleared) return
@@ -761,6 +778,11 @@ function clearLegacyChoice(): void {
  * preference is no trade.
  */
 export function chosenTenant(): string | null {
+  return viewedTenant ?? rememberedTenant()
+}
+
+/** The tab's stored choice alone, or null for the default: what an address with no workspace falls back to. */
+export function rememberedTenant(): string | null {
   clearLegacyChoice()
   try {
     const v = globalThis.sessionStorage?.getItem(TENANT_PREF) ?? null
@@ -771,7 +793,19 @@ export function chosenTenant(): string | null {
 }
 
 /**
+ * View `id` for this page (the address's workspace), or with null stop viewing
+ * one, WITHOUT touching the tab's stored choice. Tenant listeners are told only
+ * when `chosenTenant()` changes.
+ */
+export function viewTenant(id: string | null): void {
+  const before = chosenTenant()
+  viewedTenant = id === null || id === '' ? null : id
+  if (chosenTenant() !== before) for (const fn of tenantListeners) fn()
+}
+
+/**
  * Store (or, with null, forget) the choice, and tell the shell to re-read.
+ * A real pick, so it also ends any viewed workspace (`viewTenant`).
  * Null is "Back to default": the API's default applies from the next request.
  *
  * Nothing is kept in memory when storage refuses: the default tenant is always
@@ -780,6 +814,7 @@ export function chosenTenant(): string | null {
  */
 export function chooseTenant(id: string | null): void {
   clearLegacyChoice()
+  viewedTenant = null
   try {
     if (id === null || id === '') globalThis.sessionStorage?.removeItem(TENANT_PREF)
     else globalThis.sessionStorage?.setItem(TENANT_PREF, id)
@@ -895,16 +930,57 @@ export function tenantQuery(query: URLSearchParams): URLSearchParams {
   return out
 }
 
+/*
+ * THE LAST REFUSED WORKSPACE (issue 521), so App can tell "the link's
+ * workspace was refused" (one notice: 'Workspace in this link not found.')
+ * from "the reader pressed Back to default". Memory only; App clears it once
+ * it has said so.
+ */
+let refusedTenant: string | null = null
+const refusedListeners = new Set<() => void>()
+
+function noteRefusedTenant(id: string | null): void {
+  if (refusedTenant === id) return
+  refusedTenant = id
+  for (const fn of refusedListeners) fn()
+}
+
+/** The id of the last workspace dropped for a `tenant_not_member` 403, or null. */
+export function refusedTenantSnapshot(): string | null {
+  return refusedTenant
+}
+
+export function subscribeRefusedTenant(fn: () => void): () => void {
+  refusedListeners.add(fn)
+  return () => refusedListeners.delete(fn)
+}
+
+export function clearRefusedTenant(): void {
+  noteRefusedTenant(null)
+}
+
 /**
  * A `tenant_not_member` 403 for a request that carried `sent`: forget the
  * choice -- the caller left that group, or an admin unregistered it -- so the
- * default is used from the next request on. True when it dropped something.
- * Only when the stored value is still the one that was refused: a switch made
- * while the request was in flight is a newer decision and is kept.
+ * default is used from the next request on, and record `sent` as refused
+ * (`refusedTenantSnapshot`). True for any such 403.
+ * Only when the workspace in force is still the one that was refused: a switch
+ * or a view made while the request was in flight is a newer decision and is
+ * kept. A refused VIEWED workspace (the address's) ends the view and leaves
+ * the tab's stored choice as it was -- unless the stored choice is that same
+ * refused workspace, which is then dropped too, or the retry would be refused
+ * again with it.
  */
 export function dropRefusedTenant(status: number, code: string | null, sent: string | null): boolean {
   if (status !== 403 || code !== TENANT_REFUSED || sent === null) return false
-  if (chosenTenant() === sent) chooseTenant(null)
+  if (chosenTenant() !== sent) return true
+  if (viewedTenant !== null) {
+    viewTenant(null)
+    if (rememberedTenant() === sent) chooseTenant(null)
+  } else {
+    chooseTenant(null)
+  }
+  noteRefusedTenant(sent)
   return true
 }
 
