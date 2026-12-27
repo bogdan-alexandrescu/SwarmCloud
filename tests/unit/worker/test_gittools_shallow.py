@@ -130,6 +130,19 @@ class PullRequest:
              "merge", "-q", "--no-ff", "-m", "merge main", "origin/main")
         return _git(self.clone, "rev-parse", "HEAD")
 
+    def restart(self, tmp_path: Path, name: str = "private-2") -> None:
+        """A fresh relay over the same clone, as a resumed attempt builds it:
+        `clone_base` the only have, `.git/shallow` the boundary it records."""
+        old = self.tools
+        self.tools = gittools.GitTools(old.cfg, key=old._key, api=old._api, clone=self.clone,
+                                       private_dir=tmp_path / name, logs_dir=old.logs_dir,
+                                       logger=old.log)
+        self.tools.prepare(self.work)
+
+    def walk(self) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(self.clone), "rev-list", "--all"],
+                              env=_ENV, capture_output=True, text=True)
+
 
 def test_fetch_sends_the_recorded_boundary_not_the_clones_file(tmp_path: Path):
     pr = PullRequest(tmp_path)
@@ -314,3 +327,66 @@ def test_no_pull_base_record_leaves_too_large_as_it_was(tmp_path: Path):
 ])
 def test_the_pull_base_record_reaches_the_git_tools_only_with_a_merge_base(record, triple):
     assert children_mod._pull_base_triple(record) == triple
+
+
+def _merged_then_restarted(tmp_path: Path) -> PullRequest:
+    """A clone that fetched and merged `main`, then a resumed attempt's relay:
+    its boundary is the cut-off the first fetch left, its one have the
+    clone's base, so swarm-api unshallows that cut-off for a tip the clone
+    already holds."""
+    pr = PullRequest(tmp_path, commits=70, behind=4)
+    assert "refused" not in pr.spool("git_fetch", {"ref": "main"}, request_id="f1")
+    pr.merge_main()
+    pr.restart(tmp_path)
+    assert len(pr.shallow_file()) == 1
+    assert pr.tools.origin.boundary == pr.shallow_file()
+    return pr
+
+
+def test_a_refetch_of_a_tip_the_clone_already_merged_keeps_the_history_whole_and_publishes(
+        tmp_path: Path):
+    """issue 690: git skips a deepened bundle whose tip the clone already
+    reaches, so the unshallowed cut-off's parents never landed; the worker
+    indexes the pack itself and the history stays whole."""
+    pr = _merged_then_restarted(tmp_path)
+    merge = _git(pr.clone, "rev-parse", "HEAD")
+    seen: list[dict[str, Any]] = []
+    pr.api.tamper = lambda answered: seen.append(dict(answered))
+    answer = pr.spool("git_fetch", {"ref": "main"}, request_id="f2")
+    assert "refused" not in answer, answer
+    assert answer["result"].get("merge_base"), answer
+    walked = pr.walk()
+    # MUTATION: no pack indexing after a skipped bundle -> 'Could not read'.
+    assert walked.returncode == 0 and "Could not read" not in walked.stderr, walked.stderr
+    _git(pr.clone, "fsck", "--connectivity-only", "--no-dangling")
+    assert seen and seen[0]["unshallow"], seen
+    assert set(pr.shallow_file()) <= set(seen[0]["shallow"])
+    pushed = pr.spool("git_push_branch", {}, request_id="p1")
+    assert "refused" not in pushed, pushed
+    assert _git(pr.origin, "rev-parse", f"refs/heads/{OWN_BRANCH}") == merge
+
+
+def test_a_skipped_bundle_without_the_unshallowed_parents_is_refused_and_restores_the_shallow_file(
+        tmp_path: Path):
+    """A deepened answer whose bundle git skips and whose pack does not
+    bring the cut-off's parents is refused, and `.git/shallow` is put back."""
+    pr = _merged_then_restarted(tmp_path)
+    before = (pr.clone / ".git" / "shallow").read_bytes()
+    boundary = list(pr.tools.origin.boundary)
+    thin = tmp_path / "thin.bundle"
+    subprocess.run(["git", "-C", str(pr.origin), "bundle", "create", str(thin), "main~1..main"],
+                   check=True, env=_ENV, capture_output=True)
+    raw = thin.read_bytes()
+
+    def without_parents(answer: dict[str, Any]) -> None:
+        answer.update(bundle=base64.b64encode(raw).decode(),
+                      bundle_sha256=hashlib.sha256(raw).hexdigest())
+
+    pr.api.tamper = without_parents
+    answer = pr.spool("git_fetch", {"ref": "main"}, request_id="f2")
+    # MUTATION: no parent check after the bundle -> answered as a success.
+    assert answer.get("refused", {}).get("code") == "fetch_failed", answer
+    assert (pr.clone / ".git" / "shallow").read_bytes() == before
+    assert pr.tools.origin.boundary == boundary
+    walked = pr.walk()
+    assert walked.returncode == 0, walked.stderr
