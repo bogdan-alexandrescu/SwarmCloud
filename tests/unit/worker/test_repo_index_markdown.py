@@ -1122,6 +1122,8 @@ def test_a_credential_in_a_code_span_is_never_in_the_names_index(md, withhold):
            f"`{shaped['google']}`.\n"
            f"password = `{shaped['assigned']}` is wrong.\n"
            f"`password`: `{shaped['assigned']}` too.\n"
+           f"- **Password**: `{shaped['assigned']}`\n"
+           f"*password* = `{shaped['assigned']}`\n"
            f"Authorization: Bearer `{shaped['bearer']}`\n\n"
            f"{begin}\n`{pem_name}`\n{end}\n\n"
            f"`{begin} {pem_name} {end}`\n\nThen `GATE_SLOTS`.\n")

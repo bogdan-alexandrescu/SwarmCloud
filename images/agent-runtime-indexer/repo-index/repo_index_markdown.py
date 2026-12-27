@@ -866,11 +866,13 @@ _SECRET_PREFIX = re.compile("^(?:" + "|".join(p for _n, p in BODY_SECRET_PREFIXE
 #: is kept).
 _HEX_RUN = re.compile(r"[0-9a-fA-F]{16,}")
 _BASE64_RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
-#: The key/value rule's shape: a credential word, then `:` or `=`; and an
-#: Authorization header or a Bearer scheme, whose value follows it.
+#: The key/value rule's shape: a credential word, then `:` or `=`, with any
+#: quotes or emphasis marks closing around the word between them
+#: (`**Password**:`); and an Authorization header or a Bearer scheme, whose
+#: value follows it.
 _CREDENTIAL_ASSIGN = re.compile(
     r"(?i)(?:(?:token|secret|password|passwd|credential|api[_-]?key|private[_-]?key|auth"
-    r"|authorization)s?[\"']?[ \t]*[:=]|\bbearer[ \t]+)")
+    r"|authorization)s?[\"'*_~]*[ \t]*[:=]|\bbearer[ \t]+)")
 #: A PEM block's armour lines: every line from BEGIN to END is skipped.
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*-----")
 _PEM_END = re.compile(r"-----END [A-Z0-9 ]*-----")
