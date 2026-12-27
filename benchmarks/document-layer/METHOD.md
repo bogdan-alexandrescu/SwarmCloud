@@ -273,3 +273,22 @@ No question, gold pointer, bar, lookup argument or scoring rule changed. The
 scratch directory is kept for the second run (`--keep`) only so that the
 stored size of each markdown shard part can be read from the manifest
 afterwards. That changes nothing the run computes.
+
+## Amendment, 2026-12-27: who judges the edge sample (nothing above changed)
+
+This records the owner's decision of 2026-12-10. It replaces one rule of
+section 7: that the edge bar needs a person's verdict on every sampled edge.
+The draw, the sample size, the seed and the bars do not change.
+
+* **An independent agent reads all 300 sampled edges** and writes
+  `agent_verdict` (`right` or `wrong`) and `agent_reason` for each, from the
+  document text and the target alone. This is done and merged.
+* **A person audits thirty rows** drawn at random across the evidence kinds, and
+  writes their own verdict in `person_verdict`.
+* **When the person agrees with the agent on at least 27 of the 30, the agent's
+  verdicts stand** as the sample's verdicts, and each kind's precision is
+  computed from them against its bar.
+
+**The audit is still pending as of this amendment.** Until it is done,
+RESULTS.md gives the agent's figure for each kind, labelled as awaiting the
+person's audit, and reports the edge bar as neither met nor missed.
