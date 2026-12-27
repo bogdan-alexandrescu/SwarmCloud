@@ -1355,8 +1355,9 @@ def _markdown_group_rows(rows: dict[str, list[dict]], level: int) -> int:
     """The rows group `level` of `MARKDOWN_DROP` holds, counted from the layer's rows.
 
     Terms: the body terms' rows; names: the names index's; heuristic: the edges
-    under `MARKDOWN_HEURISTIC`; edges: the rest of the edges; sections: the sections. Dropping a group of none cuts nothing, so
-    the writer names it in no `truncated`.
+    under `MARKDOWN_HEURISTIC`; edges: the rest of the edges; sections: the
+    sections. Dropping a group of none cuts nothing, so the writer names it in
+    no `truncated`.
     """
     edges = rows.get("edges") or []
     if level == 0:
@@ -2129,7 +2130,8 @@ def referenced_blobs(manifest: dict) -> set[str]:
     # markdown layer's blob left out here would be deleted under a live manifest.
     for layer in [*shards.values(), *_index_shards(manifest).values(),
                   *_context_shards(manifest).values(), *_document_shards(manifest).values(),
-                  *_markdown_shards(manifest).values(), *_own_key_shards(manifest, TERMS_KEY, TERMS_LAYER).values(),
+                  *_markdown_shards(manifest).values(),
+                  *_own_key_shards(manifest, TERMS_KEY, TERMS_LAYER).values(),
                   *_own_key_shards(manifest, NAMES_KEY, NAMES_LAYER).values()]:
         if not isinstance(layer, dict):
             raise ValueError("a manifest layer is not an object")
@@ -2442,7 +2444,8 @@ def markdown_rows(read: Callable[[str], bytes | None], paths: Iterable[str], *,
                   symbols: Iterable[str], blobs: dict[str, str] | None = None,
                   base: dict | None = None,
                   withhold: Callable[[str], bool] | None = None) -> dict:
-    """{"rows": {"sections", "edges", "terms", "names"}, "meta"} of the tracked tree, for `build(markdown=)`.
+    """{"rows": {"sections", "edges", "terms", "names"}, "meta"} of the tracked
+    tree, for `build(markdown=)`.
 
     `read(path)` gives a tracked file's bytes (None: not read, a symlink);
     `paths` is every tracked path; `symbols` the graph's symbol ids; `blobs`
