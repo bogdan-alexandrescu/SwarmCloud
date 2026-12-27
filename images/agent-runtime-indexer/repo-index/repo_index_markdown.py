@@ -185,7 +185,7 @@ import math
 import posixpath
 import re
 from bisect import bisect_right
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Collection, Iterable, Mapping
 from urllib.parse import unquote
 
 #: Markdown files read per repository: about 18 times this repository's 282.
@@ -919,8 +919,8 @@ def _token_terms(token: str, identifiers_only: bool) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _checked_lines(doc: _Doc, first: int, last: int, withhold: Withhold | None
-                   ) -> list[tuple[int, bool, str]]:
+def _checked_lines(doc: _Doc, first: int, last: int, withhold: Withhold | None,
+                   only: Collection[int] | None = None) -> list[tuple[int, bool, str]]:
     """(line number, whether it is in a fence, its text) of the lines
     first..last (1-based) whose words may be stored, with what may not be taken
     out: the one filter of the body terms and of the names index.
@@ -932,6 +932,9 @@ def _checked_lines(doc: _Doc, first: int, last: int, withhold: Withhold | None
     those is left to the token checks (`_secret_shaped`), which mirror the
     rules' single-token shapes, applied to each whitespace-delimited word whole
     and then to each token. A PEM block's lines give no token at all.
+
+    `only` answers for those line numbers alone and checks no other line's
+    text; every line is still read for the PEM blocks, which run over lines.
     """
     texts: list[tuple[int, bool, str]] = []
     in_pem = False
@@ -943,7 +946,7 @@ def _checked_lines(doc: _Doc, first: int, last: int, withhold: Withhold | None
         if in_pem or _PEM_BEGIN.search(raw):
             in_pem = not _PEM_END.search(raw)
             continue
-        if line.kind not in ("text", "fence"):
+        if line.kind not in ("text", "fence") or only is not None and number not in only:
             continue
         fenced = line.kind == "fence"
         if fenced:
@@ -1319,7 +1322,8 @@ class _Extractor:
             if not candidates:
                 continue
             words = {number: set(text.split()) for number, _fenced, text
-                     in _checked_lines(doc, *row["lines"], self.withhold)}
+                     in _checked_lines(doc, *row["lines"], self.withhold,
+                                       only={line for line, _code, _name in candidates})}
             self.names.extend((name, row["id"]) for line, code, name in candidates
                               if code in words.get(line, ()) and not _secret_shaped(name)
                               and not _assigned(doc, line, name))
