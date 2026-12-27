@@ -892,7 +892,7 @@ def test_the_same_input_gives_identical_rows_in_identical_order(md):
         (s["path"], s["lines"][0]) for s in first["sections"])
     keys = [(e["to"], e["from"], e["line"], e["kind"], e["evidence"]) for e in first["edges"]]
     assert keys == sorted(keys)
-    assert set(first) == {"sections", "edges", "terms", "truncated", "dropped"}
+    assert set(first) == {"sections", "edges", "terms", "names", "truncated", "dropped"}
     for edge in first["edges"]:
         assert set(edge) == {"kind", "from", "to", "line", "evidence", "confidence"}
 
@@ -1061,3 +1061,110 @@ def test_the_secret_prefixes_mirror_the_shared_redaction_rules(md):
     for name, sample in samples.items():
         assert rules.redact(f"value {sample}").count > 0, name
         assert md._secret_shaped(sample), name
+
+
+# --- names that are not symbols (added 2026-12-27, "Cause B") ------------------------
+
+def _named(result: dict[str, Any]) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    for row in result["names"]:
+        assert set(row) == {"name", "section"}
+        found.setdefault(row["name"], []).append(row["section"])
+    return found
+
+
+def test_a_name_that_is_no_symbol_is_indexed_with_its_sections(md):
+    doc = ("# Slots\n\n## Gate\n\nThe gate holds `GATE_SLOTS` and `GATE_SLOTS` again.\n\n"
+           "## Proposal\n\nExport `transactional_snapshot()`, as `pkg.core.known_symbol` is; "
+           "see `pkg/core.py::MAX_ORIGINS`.\n\n"
+           "## Heading `GATE_SLOTS`\n\nText.\n\n"
+           "## Not names\n\n`GATE_SLOTS = 3`, `short`, `a b`, `pkg/core.py`, plain OTHER_SLOTS.\n\n"
+           "```\nFENCED_SLOTS\n```\n")
+    files = {"docs/slots.md": doc.encode(), "pkg/core.py": b"def known_symbol():\n    pass\n"}
+    result = _run(md, files, symbols=["pkg/core.py#known_symbol"])
+    assert _named(result) == {
+        "GATE_SLOTS": ["docs/slots.md#slots/gate", "docs/slots.md#slots/heading-gate_slots"],
+        "transactional_snapshot": ["docs/slots.md#slots/proposal"],
+        "MAX_ORIGINS": ["docs/slots.md#slots/proposal"]}
+    # No node and no edge comes of one.
+    assert not [e for e in result["edges"] if "SLOTS" in e["to"] or "ORIGINS" in e["to"]]
+
+
+def test_a_name_that_is_a_symbol_is_not_in_the_names_index(md):
+    doc = (b"# S\n\n`known_symbol`, `Outer.Inner.run`, `Inner.run`, `twice_named` and "
+           b"`docs/gone.md::known_symbol`.\n")
+    symbols = ["a.py#known_symbol", "a.py#Outer.Inner.run", "a.py#twice_named",
+               "b.py#twice_named"]
+    files = {"docs/s.md": doc, "a.py": b"", "b.py": b""}
+    assert _run(md, files, symbols=symbols)["names"] == []
+    # The same doc with no symbol indexed: every one of them is a text name.
+    assert set(_named(_run(md, files))) == {"known_symbol", "Outer.Inner.run", "Inner.run",
+                                            "twice_named"}
+
+
+def test_a_changelog_gives_no_names(md):
+    assert _run(md, {"CHANGELOG.md": b"# 1\n\n`GATE_SLOTS` went.\n"})["names"] == []
+
+
+@pytest.mark.parametrize("withhold", ["none", "never"])
+def test_a_credential_in_a_code_span_is_never_in_the_names_index(md, withhold):
+    import secrets as random_secrets
+    shaped = _secrets_now()
+    # A letter first, so each is shaped like an identifier and only the
+    # credential rules can refuse it.
+    hexes = "a" + random_secrets.token_hex(20)
+    base64_like = "Q" + random_secrets.token_hex(3) + "xyz" * 5 + "9Zk"
+    pem_name = "Pem" + "".join(random_secrets.choice("ghijkmnp") for _ in range(12))
+    marker = "PRIVATE " + "KEY-----"
+    begin, end = "-----BEGIN " + marker, "-----END " + marker
+    doc = ("# Keys\n\n## Rotation\n\n"
+           f"`{hexes}` and `{base64_like}`; `{shaped['github']}`, `{shaped['aws']}`, "
+           f"`{shaped['google']}`.\n"
+           f"password = `{shaped['assigned']}` is wrong.\n"
+           f"`password`: `{shaped['assigned']}` too.\n"
+           f"Authorization: Bearer `{shaped['bearer']}`\n\n"
+           f"{begin}\n`{pem_name}`\n{end}\n\n"
+           f"`{begin} {pem_name} {end}`\n\nThen `GATE_SLOTS`.\n")
+    result = md.extract({"docs/keys.md": doc.encode()},
+                        withhold=None if withhold == "none" else _never)
+    assert set(_named(result)) == {"GATE_SLOTS", "password"}
+
+
+def test_a_line_the_credential_check_flags_gives_no_name(md):
+    doc = b"# N\n\n`plain_name` here.\nflagged: `other_name`.\n"
+    result = md.extract({"docs/n.md": doc}, withhold=lambda text: "flagged" in text)
+    assert set(_named(result)) == {"plain_name"}
+
+
+def test_each_cap_of_the_names_index_drops_and_counts(md, monkeypatch):
+    sections = "".join(f"## S{n}\n\n`popular_name` and `own_name_{n}`.\n\n" for n in range(4))
+    doc = ("# Caps\n\n" + sections + "## Long\n\n`" + "long_name" * 4 + "`\n").encode()
+    files = {"docs/caps.md": doc}
+    full = _run(md, files)
+    assert len(full["names"]) == 9 and full["dropped"] == {}
+
+    monkeypatch.setattr(md, "MAX_NAME_SECTIONS", 3)
+    result = _run(md, files)
+    # The first in stored order are kept.
+    assert _named(result)["popular_name"] == [f"docs/caps.md#caps/s{n}" for n in range(3)]
+    assert result["dropped"] == {"markdown:names:sections": 1}
+    # Not in `truncated`: the next run may still be built on this base.
+    assert result["truncated"] == []
+
+    monkeypatch.setattr(md, "MAX_NAME_CHARS", 20)
+    result = _run(md, files)
+    assert "long_name" * 4 not in _named(result)
+    assert result["dropped"] == {"markdown:names:chars": 1, "markdown:names:sections": 1}
+
+    monkeypatch.setattr(md, "MAX_NAME_ROWS", 5)
+    result = _run(md, files)
+    # A name that does not fit goes whole: `popular_name` has 3 rows, 1 is free.
+    assert set(_named(result)) == {f"own_name_{n}" for n in range(4)}
+    assert result["dropped"] == {"markdown:names:chars": 1, "markdown:names:rows": 3,
+                                 "markdown:names:sections": 1}
+
+
+def test_the_names_index_is_the_same_whatever_order_the_tree_is_given_in(md):
+    files = {f"docs/{n}.md": b"# T\n\n`shared_name` and `other_name`.\n" for n in "cab"}
+    assert _run(md, files)["names"] == _run(md, dict(sorted(files.items())))["names"]
+    assert _named(_run(md, files))["shared_name"] == [f"docs/{n}.md#t" for n in "abc"]

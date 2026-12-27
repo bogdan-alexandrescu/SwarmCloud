@@ -71,7 +71,10 @@ subcommands"). Five answers read the `sections`, `doc_edges`, `doc_out` and
                by confidence, then edge count, then path; with no argument
                (the context pack's `swarm-lookup docs-for` overflow pointer)
                every section that names anything; `--from-code` adds the code
-               lines that name the doc. Zero rows is `DOCS_UNKNOWN`, never
+               lines that name the doc. A name that is no indexed symbol
+               (a module constant, a proposed name) and has no edge falls back
+               to the names index: the sections whose inline code holds it,
+               each labelled `TEXT_MATCH`. Zero rows is `DOCS_UNKNOWN`, never
                "undocumented".
   section      a Markdown FILE (`DOC_SUFFIXES`) is the document layer's: ONE
                section by id (`FILE#slug/path`), heading, anchor or number
@@ -195,6 +198,15 @@ DOCS_UNKNOWN = ("UNKNOWN: no section names `{target}` at `{sha}`; a doc may desc
 #: counted per evidence kind (`{kinds}`: "3 code-path-suffix, 1 code-name"): a
 #: hidden edge may be a path suffix or a qualified name as well as a bare word.
 WEAK_HIDDEN = "not shown: {count} weaker mention{s} under confidence {bar}: {kinds}"
+#: A docs-for row from the names index (`_text_matches`), never an edge: `{name}`
+#: is the name as the section writes it.
+TEXT_MATCH = "text match: `{name}` appears in a code span; it is not an indexed symbol"
+#: Printed when a name has as many sections as the index keeps for one.
+TEXT_CAPPED = "not shown: any section past the {cap} the index keeps for one name"
+#: A name shorter than this is matched only whole, never as the end of a dotted
+#: one (`json` is not `questions.json`): the extractor's MIN_NAME_CHARS, held
+#: equal by a test.
+TEXT_TAIL_CHARS = 6
 #: Symbol kinds whose members (`path#Owner.member`) a docs-for answer counts.
 MEMBER_KINDS = ("class",)
 NO_SECTION = "unknown: no section of `{path}` matches {what!r} in the index"
@@ -1057,6 +1069,7 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
     target = " ".join(args.target).strip()
     block, keys = _layer(graph, "doc_edges")
     wanted: str | None = None
+    unindexed = False  # a bare name `def` knows no symbol of
     if not target:
         edges, _ = _all_rows(graph, "doc_edges", keys)
     else:
@@ -1069,6 +1082,7 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
                 found = _symbol_target(graph, target, write, note)
             except _Ambiguous:
                 return EXIT_AMBIGUOUS
+            unindexed = found is None
             wanted, kind = found or (_relative(target), "")
         shown = _escaped(wanted)
         _head, rows, _ = _index(graph, "doc_edges", path=path_of(wanted) or wanted)
@@ -1134,7 +1148,53 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
     empty = DOCS_UNKNOWN.format(target=target or "anything", sha=_sha(block))
     notes = [WEAK_HIDDEN.format(count=len(weak), s="" if len(weak) == 1 else "s",
                                 bar=DOC_MIN_CONFIDENCE, kinds=_per_evidence(weak))] if weak else []
+    if unindexed and not rows_out and not weak:
+        # A fallback, never an addition: a name with any edge does not get here.
+        found_rows, notes = _text_matches(graph, target)
+        rows_out = _rows_shown(found_rows)
     return _doc_page(write, note, top, rows_out, argv, args.offset, args.limit, notes, empty)
+
+
+def _text_matches(graph: Graph, target: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """(the rows, the notes) of the sections whose inline code holds `target`,
+    from the staged snapshot's names index (`Snapshot.text_names`): the name
+    itself, or a dotted name ending with it (`secretrelease.GATE_SLOTS` for
+    `GATE_SLOTS`), whole matches first, then by path and line. Nothing from a
+    served graph, whose tools do not page the index, or a snapshot without it."""
+    snapshot = getattr(getattr(graph, "server", None), "snapshot", None)
+    if not isinstance(snapshot, Snapshot):
+        return [], []
+    try:
+        names = snapshot.text_names()
+    except SnapshotError as exc:
+        raise Unavailable(f"the names index could not be read: {str(exc)[:200]}") from None
+    name = target[:-2] if target.endswith("()") else target
+    tail = "." + name if len(name) >= TEXT_TAIL_CHARS else None
+    written = [name] if name in names else []
+    written += sorted(n for n in names if tail is not None and n.endswith(tail))
+    # One row per section, under the first of the names it holds.
+    held: dict[str, str] = {}
+    for known in written:
+        for section in names[known]:
+            held.setdefault(section, known)
+    sections: dict[str, dict] = {}
+    for doc in sorted({path_of(section) for section in held}):
+        for row in _sections_named(graph, doc, {s for s in held if path_of(s) == doc}):
+            sections[str(row.get("id"))] = row
+    ranked: list[tuple[tuple, tuple[str, str]]] = []
+    for section, known in held.items():
+        # The `index` tool shows a stored pointer escaped.
+        row = sections.get(section) or sections.get(_escaped(section)) or {}
+        path, (first, last) = path_of(section), _span(row)
+        # A section the layer has no row for is still named, by its id.
+        title = _title(row) if row else f"`{section}`"
+        ranked.append(((known != name, path, first, section),
+                       (f"{path}:{first}-{last}",
+                        f"{title}  {TEXT_MATCH.format(name=known)}{_stale(row)}")))
+    ranked.sort(key=lambda pair: pair[0])
+    cap = snapshot.text_names_cap()
+    capped = cap is not None and any(len(names[known]) >= cap for known in written)
+    return [row for _order, row in ranked], [TEXT_CAPPED.format(cap=cap)] if capped else []
 
 
 def _per_evidence(edges: list[dict]) -> str:

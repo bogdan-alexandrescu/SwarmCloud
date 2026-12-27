@@ -30,7 +30,7 @@ THE INPUT.
             > 0` (the design's shared rules, which this image does not install,
             so they are injected rather than restated here).
 
-THE OUTPUT: {"sections", "edges", "terms", "truncated", "dropped"}.
+THE OUTPUT: {"sections", "edges", "terms", "names", "truncated", "dropped"}.
 
   A section row, the design's table: `id` (`<path>#<slug path>`), `path`,
   `heading` (outermost first, each part clipped to MAX_HEADING_CHARS), `level`
@@ -47,6 +47,11 @@ THE OUTPUT: {"sections", "edges", "terms", "truncated", "dropped"}.
   section's body terms best first (`_body_terms`; "Body terms" below
   says how they are chosen). A section with no term has no row. They are
   single tokens, never text, and the lookup never prints them.
+
+  A names row (added 2026-12-27): `name` and `section`, one section whose
+  inline code holds a name that is NO indexed symbol (a module constant, a
+  proposed name): the postings of a name -> sections text index ("Names that
+  are not symbols" below). It is a text match, not an edge.
 
     kind           from         to                     evidence (confidence)
     links_file     section id   tracked file or dir    link (1.0)
@@ -65,9 +70,12 @@ THE OUTPUT: {"sections", "edges", "terms", "truncated", "dropped"}.
     names_section  source file  section id             code-text-section (0.8)
 
   Sections come in (path, first line) order, edges in (to, from, line, kind,
-  evidence) order. `truncated` names every cut, sorted (`markdown:files`,
+  evidence) order, names in (name, section path, section line) order.
+  `truncated` names every cut, sorted (`markdown:files`,
   `markdown:sections`, `markdown:edges`, `markdown:file:<path>`); `dropped`
-  gives the rows each lost.
+  gives the rows each lost. The names' own caps are counted in `dropped` alone
+  (`markdown:names:sections`, `:chars`, `:rows`): `truncated` says a base may
+  not be built on, and the names are read again whole on every run.
 
 BOUNDS (the design's "Size bounds"): MAX_FILES Markdown files read, in path
 order; MAX_SECTIONS sections, the first in stored order kept (the edges of a
@@ -911,9 +919,11 @@ def _token_terms(token: str, identifiers_only: bool) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
-              ) -> dict[str, float]:
-    """{term: weighted count} of the section's own lines first..last (1-based).
+def _checked_lines(doc: _Doc, first: int, last: int, withhold: Withhold | None
+                   ) -> list[tuple[int, bool, str]]:
+    """(line number, whether it is in a fence, its text) of the lines
+    first..last (1-based) whose words may be stored, with what may not be taken
+    out: the one filter of the body terms and of the names index.
 
     With `withhold`, the lines that can hold a shape no single token shows
     (`_LINE_SHAPED`: a key and value, an Authorization scheme, a private key)
@@ -923,8 +933,7 @@ def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
     rules' single-token shapes, applied to each whitespace-delimited word whole
     and then to each token. A PEM block's lines give no token at all.
     """
-    bag: dict[str, float] = {}
-    texts: list[tuple[bool, str]] = []
+    texts: list[tuple[int, bool, str]] = []
     in_pem = False
     for number in range(first, last + 1):
         line = doc.lines[number - 1]
@@ -943,11 +952,12 @@ def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
         else:
             text = " ".join([line.prose, *line.codes])
         if text.strip():
-            texts.append((fenced, text))
-    shaped = [text for _f, text in texts if _LINE_SHAPED.search(text)] \
+            texts.append((number, fenced, text))
+    checked: list[tuple[int, bool, str]] = []
+    shaped = [text for _n, _f, text in texts if _LINE_SHAPED.search(text)] \
         if withhold is not None else []
     flagged = withhold is not None and bool(shaped) and withhold("\n".join(shaped))
-    for fenced, text in texts:
+    for number, fenced, text in texts:
         if flagged and withhold is not None and _LINE_SHAPED.search(text) and withhold(text):
             continue
         assign = _CREDENTIAL_ASSIGN.search(text)
@@ -957,6 +967,16 @@ def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
         # (`+`, `/` and `=` kept) is dropped whole before it is split into tokens.
         text = " ".join(word for word in text.split()
                         if not _secret_shaped(word.strip(_WORD_TRIM)))
+        checked.append((number, fenced, text))
+    return checked
+
+
+def _body_bag(doc: _Doc, first: int, last: int, withhold: Withhold | None
+              ) -> dict[str, float]:
+    """{term: weighted count} of the section's own lines first..last (1-based),
+    as `_checked_lines` lets them through."""
+    bag: dict[str, float] = {}
+    for _number, fenced, text in _checked_lines(doc, first, last, withhold):
         weight = BODY_FENCE_WEIGHT if fenced else 1.0
         for token in _BODY_TOKEN.findall(text):
             for term in _token_terms(token, fenced):
@@ -993,6 +1013,76 @@ def _body_terms(bags: list[tuple[dict[str, Any], dict[str, float]]]
                 break
         if terms:
             rows.append({"id": row["id"], "terms": terms})
+    return rows
+
+
+# --- names that are not symbols ----------------------------------------------------
+#
+# The NAMES INDEX (added 2026-12-27, for the third measurement's "Cause B"): a
+# name -> sections text index of the names inline code holds that are NO
+# indexed symbol: a module constant, a function a design only proposes. No
+# edge can be made for one, so docs-for answered UNKNOWN; it now falls back to
+# this index and labels each hit a text match.
+#
+#   * No node and no edge is made: constants as nodes were tried in the sizing
+#     study, and broke 1,849 existing edges by making their names ambiguous.
+#   * A name is what `_Extractor.code` would look up as a symbol, no more: a
+#     bare identifier of MIN_NAME_CHARS or a dotted name, a trailing `()`
+#     ignored, or the part after `path::`. Inline code that resolves to a file
+#     or directory, or holds anything else (a space, `=`), names nothing.
+#   * A name any symbol answers to, one or several, is not stored.
+#   * Names only: no line, no surrounding prose, no body text.
+#   * NEVER A CREDENTIAL: the span must come whole through the filter the body
+#     terms use (`_checked_lines`, which holds every rule), and the name itself
+#     through `_secret_shaped` and `_assigned`. That filter reads a line's inline
+#     code after its prose, so a line whose prose says `token:` gives no name:
+#     the stricter way. Here the filter takes under 200 of 21,800 rows.
+
+#: Sections stored per name, the first in stored order. On this
+#: repository 14 of 8,040 names are in more (`profiles.py` in 123, `standard` in
+#: 89), and lose 326 of 21,632 rows: a name in so many places points nowhere.
+MAX_NAME_SECTIONS = 50
+#: A name longer than this is not stored. The longest here is 68; past this
+#: it is a generated id or a sentence joined by `_`.
+MAX_NAME_CHARS = 80
+#: Rows (one name in one section) per repository, about 5 times this
+#: repository's 21,300, as MAX_EDGES bounds the edges.
+MAX_NAME_ROWS = 100_000
+
+
+def _assigned(doc: _Doc, number: int, name: str) -> bool:
+    """Whether `name` stands on line `number` only after a credential keyword and
+    its `:` or `=`, read without backticks (`password` in one code span, its
+    value in the next), which the line's own text hides from that filter."""
+    raw = doc.data[doc.offsets[number - 1]:doc.offsets[number]].decode("utf-8", "replace")
+    raw = raw.replace("`", "")
+    assign = _CREDENTIAL_ASSIGN.search(raw)
+    return assign is not None and name not in raw[:assign.end()]
+
+
+def _bounded_names(found: Iterable[tuple[str, str]], order: Mapping[str, int],
+                   dropped: dict[str, int]) -> list[dict[str, Any]]:
+    """The names rows of the (name, section id) pairs `found`, unique, by name
+    then the sections' stored `order`, within the three caps. Each cap's lost
+    rows are counted in `dropped`; a name over MAX_NAME_ROWS goes whole, so a
+    name that is there never misses a section to that cap."""
+    by_name: dict[str, set[str]] = {}
+    for name, section in found:
+        by_name.setdefault(name, set()).add(section)
+    lost = {"chars": 0, "sections": 0, "rows": 0}
+    rows: list[dict[str, Any]] = []
+    for name in sorted(by_name):
+        sections = sorted(by_name[name], key=lambda section: order[section])
+        if len(name) > MAX_NAME_CHARS:
+            lost["chars"] += len(sections)
+            continue
+        lost["sections"] += max(0, len(sections) - MAX_NAME_SECTIONS)
+        sections = sections[:MAX_NAME_SECTIONS]
+        if len(rows) + len(sections) > MAX_NAME_ROWS:
+            lost["rows"] += len(sections)
+            continue
+        rows.extend({"name": name, "section": section} for section in sections)
+    dropped.update({f"markdown:names:{cap}": count for cap, count in lost.items() if count})
     return rows
 
 
@@ -1128,6 +1218,11 @@ class _Symbols:
                 self.qualified.setdefault(key, set()).add(symbol)
             self.names.setdefault(qual.rsplit(".", 1)[-1], set()).add(symbol)
 
+    def known(self, name: str) -> bool:
+        """Whether any symbol, one or several, answers to `name` (a bare or a
+        dotted name) in some file."""
+        return name in self.names or name in self.qualified or name in self.tails
+
     def in_file(self, path: str, name: str) -> set[str]:
         """The symbols of `path` whose qualname is `name` or ends with `.name`."""
         tail = "." + name
@@ -1155,11 +1250,18 @@ class _Tally:
 
 class _Extractor:
     def __init__(self, index: PathIndex, symbols: _Symbols,
-                 anchors: dict[str, dict[str, str]]) -> None:
+                 anchors: dict[str, dict[str, str]],
+                 withhold: Withhold | None = None) -> None:
         self.index = index
         self.symbols = symbols
         self.anchors = anchors  # doc path -> {anchor: section id}
+        self.withhold = withhold
         self.edges: list[dict[str, Any]] = []
+        #: (name, section id) of the names index, already checked.
+        self.names: list[tuple[str, str]] = []
+        #: The document being read's candidates: section id -> [(line, the
+        #: whole inline code, the name in it)].
+        self.unresolved: dict[str, list[tuple[int, str, str]]] = {}
 
     def add(self, kind: str, source: str, target: str, line: int, evidence: str) -> None:
         confidence = CONFIDENCE[evidence]
@@ -1203,6 +1305,26 @@ class _Extractor:
         else:
             tally.broken += 1
 
+    def text_name(self, section: str, line: int, code: str, name: str) -> None:
+        """Note `name`, held by the inline code `code`, when it is shaped like a
+        symbol's name and no symbol answers to it."""
+        if (_DOTTED.match(name) or _IDENT.match(name) and len(name) >= MIN_NAME_CHARS) \
+                and not self.symbols.known(name):
+            self.unresolved.setdefault(section, []).append((line, code, name))
+
+    def keep_names(self, doc: _Doc, sections: list[dict[str, Any]]) -> None:
+        """Move the document's candidates that may be stored to `names`."""
+        for row in sections:
+            candidates = self.unresolved.get(row["id"])
+            if not candidates:
+                continue
+            words = {number: set(text.split()) for number, _fenced, text
+                     in _checked_lines(doc, *row["lines"], self.withhold)}
+            self.names.extend((name, row["id"]) for line, code, name in candidates
+                              if code in words.get(line, ()) and not _secret_shaped(name)
+                              and not _assigned(doc, line, name))
+        self.unresolved = {}
+
     def code(self, doc: str, section: str, line: int, code: str, tally: _Tally) -> None:
         code = code.strip()
         if not code or len(code) > MAX_TOKEN_CHARS:
@@ -1217,6 +1339,7 @@ class _Extractor:
                 self.member(section, line, path, qual, code, tally)
             else:
                 self.qualified_path(doc, section, line, path, qual, code, tally)
+            self.text_name(section, line, code, qual[:-2] if qual.endswith("()") else qual)
             return
         found = self.index.resolve(code, doc, modules=False, generic=DOC_GENERIC_BASENAMES)
         if found is None and "/" in code:
@@ -1253,6 +1376,8 @@ class _Extractor:
             self.add("names_symbol", section, next(iter(hits)), line, evidence)
         elif len(hits) > 1:
             tally.ambiguity(name)
+        else:
+            self.text_name(section, line, code, name)
 
     def member(self, section: str, line: int, path: str, name: str, code: str,
                tally: _Tally) -> None:
@@ -1348,6 +1473,7 @@ class _Extractor:
             self.prose(doc.path, section, number, line.prose, doc.definitions, tally)
             for code in line.codes:
                 self.code(doc.path, section, number, code, tally)
+        self.keep_names(doc, sections)
         return tallies
 
     def source(self, path: str, data: bytes, docs: set[str],
@@ -1450,7 +1576,7 @@ def extract(files: Mapping[str, bytes | None], *, symbols: Iterable[str] = (),
                 numbers.setdefault(path, {}).setdefault(row["number"], []).append(row["id"])
 
     # Pass 2: the edges. Each doc is parsed again, so only one is held at a time.
-    extractor = _Extractor(index, table, anchors)
+    extractor = _Extractor(index, table, anchors, withhold)
     tallies: dict[str, _Tally] = {}
     for path in parsed_ok:
         if _is_changelog(path) or path not in by_doc:
@@ -1484,7 +1610,9 @@ def extract(files: Mapping[str, bytes | None], *, symbols: Iterable[str] = (),
             row["ambiguous"] = list(tally.names)
     sections.sort(key=lambda row: (row["path"], row["lines"][0]))
     terms = _body_terms([(row, bodies.get(row["id"]) or {}) for row in sections])
-    return {"sections": sections, "edges": edges, "terms": terms,
+    names = _bounded_names(extractor.names,
+                           {row["id"]: at for at, row in enumerate(sections)}, dropped)
+    return {"sections": sections, "edges": edges, "terms": terms, "names": names,
             "truncated": sorted(truncated),
             "dropped": {key: dropped[key] for key in sorted(dropped)}}
 
