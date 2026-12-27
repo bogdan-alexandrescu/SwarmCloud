@@ -96,10 +96,12 @@ from swarm_common.states import EventType, ParkReason, TaskState
 from .attemptreads import CloudLogsReader, agent_row, attempt_row, log_rows
 from .awaitinput import AWAIT_INPUT_EXPIRED_ERROR, is_await_profile
 from .codec import attempt_from_dict, task_from_dict
+from .fixloop import CHANGED_NOTHING, EXHAUSTED
 from .redaction import redact
 from .task_input import masking_for
 from .validation import (
     CHILD_CASCADE_METADATA_KEY,
+    FIX_LOOP_PROFILE,
     MERGE_FIX_ROUNDS_KEY,
     MERGE_FIX_ROUNDS_MAX,
     SCHEDULE_METADATA_KEY,
@@ -178,6 +180,23 @@ QUESTION_UNANSWERED_ERROR = "owner question unanswered"
 # what it cancelled: its `fail_workflow` sweep and its `cancelled_parent`
 # cascade (`_question_unanswered`). A REFUSED declaration
 # (`awaitinput.AWAIT_INPUT_SPEC_REFUSED_ERROR`) is a defect, and reviewed.
+# The third silence is a fix loop whose person-park nobody came back to
+# (issue 714), with what it cancelled in the same two ways.
+#: How the `last_error` of that loop begins. `scheduler.loop._expire_fix_loop`
+#: writes it 7 days after the park, ending the loop FAILED as the owner's Q3 (c)
+#: chose (docs/design/fix-loop.md §9). Restated from
+#: `scheduler.loop.FIX_LOOP_UNATTENDED`, which this image does not carry;
+#: a test holds them equal, since a reworded sentence would silently stop the skip.
+FIX_LOOP_UNATTENDED_ERROR = f"{EndCause.FIX_LOOP_EXHAUSTED.value}: nobody added a round or stopped the loop"
+#: The parks whose expiry is only silence. These two record no defect: the
+#: rounds ran out on a NOT_YET verdict, or a fix round committed nothing.
+#: `round_failed`, `review_unreadable` and `round_refused` each record something
+#: that broke, and a `review_unreadable` or `round_refused` park has no other
+#: FAILED task to carry it to the review, so their expiries are reviewed.
+FIX_LOOP_UNATTENDED_PHASES = frozenset({EXHAUSTED, CHANGED_NOTHING})
+#: The park phase `_expire_fix_loop` ends `last_error` with. `fail_before_lease`
+#: clears `blocked_by`, so the ended task's document names the phase only here.
+_PARK_PHASE_SUFFIX = re.compile(r" \(([a-z_]{1,64})\)\Z")
 
 #: §2 `person_push` (archived issue 2505, the owner 2026-10-27): a merge step a person on its
 #: pull request pushed over. The worker's refusal code
@@ -630,12 +649,27 @@ def _sweep_causes(task: Mapping[str, Any], docs: Documents) -> list[Mapping[str,
             and other.get("state") in FAILED_STATES]
 
 
+def _fix_loop_unattended(task: Mapping[str, Any]) -> bool:
+    """A fix loop the scheduler ended because nobody came back to a park that records no defect."""
+    last_error = str(task.get("last_error") or "")
+    if (task.get("state") != TaskState.FAILED.value
+            or task.get("runner_profile") != FIX_LOOP_PROFILE
+            or task.get("end_cause") != EndCause.FIX_LOOP_EXHAUSTED.value
+            or not last_error.startswith(FIX_LOOP_UNATTENDED_ERROR)):
+        return False
+    phase = _PARK_PHASE_SUFFIX.search(last_error)
+    return phase is not None and phase.group(1) in FIX_LOOP_UNATTENDED_PHASES
+
+
 def _question_unanswered(task: Mapping[str, Any], docs: Documents, depth: int = 0) -> bool:
     """Ended because a person did not answer: directly, or by a cancel that silence caused.
 
     * `last_error` begins with agent_questions' QUESTION_UNANSWERED_ERROR;
     * an await-input step DEAD_LETTERED by the expiry sweep
       (`awaitinput.AWAIT_INPUT_EXPIRED_ERROR`);
+    * a fix loop FAILED by the scheduler because nobody added a round or
+      stopped it within 7 days of a park that records no defect
+      (`_fix_loop_unattended`);
     * a step the `fail_workflow` sweep cancelled (`WORKFLOW_SWEEP`) when every
       failed step that caused it was such a silence;
     * a step cancelled after an upstream step (`CANCELLED_PARENT`) when every
@@ -652,6 +686,8 @@ def _question_unanswered(task: Mapping[str, Any], docs: Documents, depth: int = 
     if state == TaskState.DEAD_LETTERED.value:
         return is_await_profile(task.get("runner_profile")) and last_error.startswith(
             AWAIT_INPUT_EXPIRED_ERROR)
+    if state == TaskState.FAILED.value:
+        return _fix_loop_unattended(task)
     if state != TaskState.CANCELLED.value:
         return False
     if task.get("end_cause") == EndCause.WORKFLOW_SWEEP.value:

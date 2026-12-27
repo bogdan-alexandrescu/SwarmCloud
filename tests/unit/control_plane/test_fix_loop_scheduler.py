@@ -33,6 +33,8 @@ from swarm_common.models import EndCause
 from swarm_common.profiles import RUNNER_PROFILES
 from swarm_common.states import ParkReason
 
+from swarm_api import failuredigest
+
 from .conftest import seed_pool, seed_task, seed_tenant
 
 LOOP = "fix-loop"
@@ -236,6 +238,25 @@ def test_a_loop_park_older_than_seven_days_ends_failed_fix_loop_exhausted(
     assert failed[0]["detail"]["park_phase"] == phase
     assert failed[0]["detail"]["cause"] == EXHAUSTED
     _no_capacity_held(db)
+
+
+def test_the_expiry_text_is_what_the_failure_digest_reads(db, make_scheduler):
+    """issue 714: the end the real expiry writes is the one the failure review skips."""
+    _base(db)
+    _workflow(db)
+    doc = _human_park(db, "task_loop", "fix_changed_nothing", hours_ago=7 * DAY + 1)
+
+    make_scheduler()._expire_human_waits(DrainReport())
+
+    _ended_exhausted(doc)
+    # Byte for byte: the failure review's stored signature for this cause is built from it.
+    # MUTATION: reword `FIX_LOOP_UNATTENDED` or the text built around it and this fails.
+    assert doc["last_error"] == (
+        "fix_loop_exhausted: nobody added a round or stopped the loop within "
+        f"{FIX_LOOP_PARK_MAX_SECONDS} seconds of its park (fix_changed_nothing)"
+    )
+    assert (failuredigest.skip_rule(doc, failuredigest.Documents())
+            == failuredigest.QUESTION_UNANSWERED == "question_unanswered")
 
 
 @pytest.mark.parametrize("phase", ["fix_loop_exhausted", *OTHER_PHASES])
