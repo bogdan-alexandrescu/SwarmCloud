@@ -75,6 +75,9 @@ class FakeChildRoutes:
         self.public_key: str | None = None
         self.registered_state: str | None = None
         self.fence_submissions = False
+        #: Merged into each new child's document: set, the child has ENDED before
+        #: its parent reads the response, so before the parent can `await`.
+        self.end_new_children: dict[str, Any] | None = None
         self._made = 0
 
     def _verify(self, method: str, path: str, body: bytes, headers: dict[str, str]) -> None:
@@ -111,6 +114,7 @@ class FakeChildRoutes:
                     "id": child_id, "tenant_id": TENANT, "state": "READY",
                     "parent_task_id": "task_1", "parent_attempt_id": payload["attempt_id"],
                     "metadata": {"child_request_id": payload["request_id"]},
+                    **(self.end_new_children or {}),
                 },
             )
             return 201, {"task": {"id": child_id}, "created": True}
@@ -336,6 +340,60 @@ def test_an_await_with_no_live_child_is_ignored(db, worker_factory, routes, agen
     seed_attempt(db)
     worker, _, _ = _worker(worker_factory, routes)
     assert worker.run() == ExitCode.OK
+    assert db.doc("tasks/task_1")["state"] == TaskState.SUCCEEDED.value
+
+
+def _park_over_an_ended_child(db, store, worker_factory, routes, agent) -> dict[str, Any]:
+    """Attempt 1 submits a child that ends at once, then awaits; it must park."""
+    key = f"tenants/{TENANT}/tasks/task_child1/attempts/att_c/artifacts/notes.md"
+    store.upload_bytes(key, b"helper notes")
+    routes.end_new_children = {
+        "state": "SUCCEEDED",
+        "result_summary": {"artifacts": [{"name": "notes.md", "uri": store.uri(key), "bytes": 12}]},
+    }
+    write_plan, _ = agent
+    write_plan(requests=[_request("one")], **{"await": True})
+    seed_attempt(db)
+    worker, _, _ = _worker(worker_factory, routes)
+    assert worker.run() == ExitCode.PARKED
+    return db.doc("tasks/task_1")
+
+
+def _resume(db, worker_factory, routes, task: dict[str, Any]):
+    """Admission's next lease over the park's checkpoint and metadata."""
+    metadata = dict(task["metadata"])
+    seed_attempt(db, attempt_id="att_2", lease_id="lease_2", generation=2, attempt_count=1,
+                 latest_checkpoint=task["latest_checkpoint"])
+    db.doc("tasks/task_1")["metadata"] = metadata
+    worker, _, _ = _worker(worker_factory, routes, attempt_id="att_2", lease_id="lease_2", generation=2)
+    return worker
+
+
+def test_an_await_after_a_child_ended_this_attempt_parks_for_its_result(
+    db, store, worker_factory, routes, agent
+):
+    """§5 F20: results are staged at attempt start only, so a child that ended
+    since then is parked for, and the resumed attempt is given its result."""
+    task = _park_over_an_ended_child(db, store, worker_factory, routes, agent)
+    assert task["state"] == TaskState.PARKED.value
+    assert task["park_reason"] == ParkReason.CHILDREN_INCOMPLETE.value
+    assert task["current_lease_id"] is None
+    assert db.doc("leases/lease_1")["released_at"] is not None
+    assert task["latest_checkpoint"]
+    assert task["attempt_count"] == 0
+    assert task["metadata"]["child_await_resumes"] == 1
+    parked = [e for e in db.events("task_1") if e["type"] == EventType.PARKED.value]
+    assert parked[-1]["detail"]["asked"] is True
+    assert parked[-1]["detail"]["live_children"] == []
+
+    write_plan, records = agent
+    write_plan()
+    assert _resume(db, worker_factory, routes, task).run() == ExitCode.OK
+    seen = records()[-1]
+    children = {c["task_id"]: c for c in seen["children_json"]["children"]}
+    assert children["task_child1"]["state"] == "SUCCEEDED"
+    assert children["task_child1"]["outputs"] == "staged"
+    assert "task_child1/notes.md" in seen["staged"]
     assert db.doc("tasks/task_1")["state"] == TaskState.SUCCEEDED.value
 
 
