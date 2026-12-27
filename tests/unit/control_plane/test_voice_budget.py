@@ -271,13 +271,13 @@ def test_a_reservation_counts_toward_the_cap(rig, db):
         "vt_" + "3" * 32).set({
             "tenant_id": TENANT, "person": ALICE, "session_id": rig.session, "created_at": NOW,
             "usage": {"input_tokens": 1_000_000, "output_tokens": 100_000,
-                      "billing": "subscription"}})  # $6 reserved
-    rig.spend(94.0)
+                      "billing": "subscription"}})  # $12 reserved: no model named, so Fable 5.2
+    rig.spend(88.0)
 
     state = rig.enforce()
 
     assert state["capped"] == vl.SESSION
-    assert rig.cards()[-1]["body"]["body"]["reserved_usd"] == pytest.approx(6.0)
+    assert rig.cards()[-1]["body"]["body"]["reserved_usd"] == pytest.approx(12.0)
 
 
 # ---- another tenant ------------------------------------------------------------------

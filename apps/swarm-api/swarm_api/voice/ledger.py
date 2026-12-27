@@ -9,7 +9,7 @@ each time it is read from facts other code already keeps:
                 paused intervals: sessions.py THE PAUSE) at
                 `gpt-live-1`'s per-minute price (`modelprices.per_minute_cost`)
   Planner       each turn's `usage` at the platform's `model_prices`
-                (Opus 5.6 unless the turn names its model). A turn run on a
+                (Fable 5.2 unless the turn names its model). A turn run on a
                 Claude subscription account from the pool (`usage.billing ==
                 "subscription"`, swarm-voice's planner, §3.6) has no measured
                 price: its estimate is RESERVED, never spent and never $0, so
@@ -99,14 +99,18 @@ CAP_GRACE_SECONDS = 120
 #: check asks whether one more planner turn at this estimate, times
 #: RESERVE_FACTOR, still fits. Nothing is recorded for it: the turn's own usage
 #: is what the ledger counts afterwards (reserved, not spent, on a
-#: subscription account). A planner turn at Opus prices is well under it.
+#: subscription account). A planner turn at the default class's prices is under it.
 DELEGATION_ESTIMATE_USD = 1.0
 #: The worker's guard kills a step at 120% of its budget (agent-budget.md §5),
 #: so 120% of a step's budget is the most it can spend.
 RESERVE_FACTOR = 1.2
-#: The live voice model and the planner's model (§3.8).
+#: The live voice model (§3.8).
 TALK_MODEL = "gpt-live-1"
-PLANNER_MODEL = "claude-opus-5-6"
+#: The model a planner turn is priced at when its usage names none: the pin of
+#: the class the planner runs when the setting names none
+#: (`speech_catalogue.PLANNING_CLASS`), so the model that most likely ran.
+#: tests/unit/scripts/test_model_pins.py holds the two equal.
+PLANNER_MODEL = "claude-fable-5-2"
 #: `usage.billing` of a turn run on a pool subscription account (§3.6).
 BILLING = "billing"
 SUBSCRIPTION = "subscription"
