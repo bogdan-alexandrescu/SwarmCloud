@@ -10,12 +10,19 @@
  *     remount (a reload or a copied link);
  *   * a session press, in the page's list or the trace's, is one push that
  *     clears `open`; a range, a day figure or a turn press is written in
- *     place, so history does not grow.
+ *     place, so history does not grow;
+ *   * a range, metric, session or turn the page will not take opens the
+ *     default, says so in ONE link notice (route.badlinks.test.tsx's) and is
+ *     removed from the bar in place;
+ *   * a turn is opened only on the session the address names: never on the
+ *     newest trace drawn in place of a session that has none.
  *
  * MUTATION: keep the range, the picked session or the metric in useState ->
  * the opens-with case goes red; read `?s=&open=` once off window.location in
  * DebugTrace -> the press cases go red (nothing is written back); write a
  * session press as a replace, or leave `open` behind -> the push case goes red.
+ * Drop any one check of a link's value -> its bad-value case goes red; apply
+ * `open` to whichever session the trace draws -> the untraced case goes red.
  *
  * Stubbed fetch only; no network, no credentials. Placeholders only.
  */
@@ -73,6 +80,8 @@ function telSession(id: string, day: string, first: string): Json {
 
 /** Newest first, as the timeline serves them: vs_2 is the default pick. */
 const TEL = [telSession('vs_2', '2026-11-10', '2026-11-10T09:00:00+00:00'), telSession('vs_1', '2026-11-09', '2026-11-09T08:00:00+00:00')]
+/** A session with telemetry and no trace, older than seven days: only the wider ranges serve it. */
+const UNTRACED = telSession('vs_3', '2026-10-20', '2026-10-20T08:00:00+00:00')
 const DAYS = [
   { day: '2026-11-09', sessions: 1, minutes: 2, utterances: 4, syntheses: 3, stt_errors: 0, tts_errors: 0, stt_final_ms_p90: 400, tts_first_audio_ms_p90: 250, machine_usd: 1, machine_usd_reason: null, stockouts: 0, stockouts_reason: null },
   { day: '2026-11-10', sessions: 1, minutes: 2, utterances: 4, syntheses: 3, stt_errors: 0, tts_errors: 0, stt_final_ms_p90: 400, tts_first_audio_ms_p90: 250, machine_usd: 1, machine_usd_reason: null, stockouts: 0, stockouts_reason: null },
@@ -139,7 +148,11 @@ function api(): void {
       const id = decodeURIComponent(url.split('/v1/voice/telemetry/sessions/')[1]!.split('?')[0]!)
       return Promise.resolve(json(200, { session: TEL.find((s) => s.session_id === id) ?? TEL[0], samples: [], scope: 'platform', tz: 'UTC' }))
     }
-    if (url.includes('/v1/voice/telemetry/sessions')) return Promise.resolve(json(200, { sessions: TEL, scope: 'platform', tz: 'UTC' }))
+    if (url.includes('/v1/voice/telemetry/sessions')) {
+      const q = new URL(url, 'http://localhost').searchParams
+      const days = (Date.parse(q.get('to') ?? '') - Date.parse(q.get('from') ?? '')) / 86_400_000 + 1
+      return Promise.resolve(json(200, { sessions: days > 7 ? [...TEL, UNTRACED] : TEL, scope: 'platform', tz: 'UTC' }))
+    }
     if (url.includes('/v1/voice/telemetry/days')) return Promise.resolve(json(200, { days: DAYS, scope: 'platform', tz: 'UTC' }))
     return Promise.resolve(json(503, { detail: 'Unavailable' }))
   })
@@ -288,5 +301,92 @@ describe('presses on /voice/telemetry write the address', () => {
 
     expect(window.history).toHaveLength(before)
     expect(query().get('s')).toBe('vs_2')
+  })
+})
+
+/** Every link notice drawn, App's and the page's (`LinkNotice`: a `warn-text` status). */
+const notices = (): string[] => [...document.querySelectorAll('p.warn-text[role="status"]')].map((p) => p.textContent ?? '')
+const checked = (group: string, name: string): string | null => within(screen.getByRole('radiogroup', { name: group })).getByRole('radio', { name }).getAttribute('aria-checked')
+const openTurns = (): number => card()!.querySelectorAll('.vdg-trow-detail').length
+
+describe('a value in the link the page will not take', () => {
+  it.each([
+    ['an unknown range', '?s=vs_1&range=1y', 'Ignored range=1y', '?s=vs_1', /GPT-Live/],
+    ['an unknown metric', '?s=vs_1&metric=bogus', 'Ignored metric=bogus', '?s=vs_1', /GPT-Live/],
+    ['a session that is not there', '?s=vs_gone&range=90d', 'Session in this link not found.', '?range=90d', /Own speech/],
+    ['a session that is not there, with its turn', '?s=vs_gone&open=1', 'Session in this link not found.', '', /Own speech/],
+    ['a turn past the last', '?s=vs_1&open=99', 'Turn in this link not found.', '?s=vs_1', /GPT-Live/],
+    ['a turn that is not a number', '?s=vs_1&open=abc', 'Ignored open=abc', '?s=vs_1', /GPT-Live/],
+    ['a turn of zero', '?s=vs_1&open=0', 'Ignored open=0', '?s=vs_1', /GPT-Live/],
+    ['a turn with no session named', '?open=2', 'Turn in this link not found.', '', /Own speech/],
+    ['several at once', '?s=vs_gone&open=x&range=1y&metric=bogus', 'Ignored open=x, range=1y, metric=bogus, s=vs_gone', '', /Own speech/],
+    ['an unknown key beside a bad value', '?bogus=1&range=1y', 'Ignored bogus=1, range=1y', '', /Own speech/],
+  ])('%s: the default, one notice, a clean bar and no Back step', async (_what, search, notice, clean, engine) => {
+    await mount(`/voice/telemetry${search}`)
+    const before = window.history.length
+    await loaded(engine)
+    await waitFor(() => expect(notices()).toEqual([notice]))
+    expect(bar()).toBe(`/voice/telemetry${clean}`)
+    expect(window.history).toHaveLength(before)
+    expect(checked('Range', clean.includes('90d') ? '90 days' : '30 days')).toBe('true')
+    expect(checked('Day figure', 'Minutes')).toBe('true')
+    expect(pageRow(clean.includes('vs_1') ? 'vs_1' : 'vs_2').getAttribute('aria-pressed')).toBe('true')
+    expect(openTurns()).toBe(0)
+  })
+
+  it('good values draw no notice', async () => {
+    await mount('/voice/telemetry?s=vs_1&open=2&range=30d&metric=p90')
+    await loaded(/GPT-Live/)
+    expect(notices()).toEqual([])
+    expect(openTurns()).toBe(1)
+  })
+
+  it('the notice goes on dismissing it, and on opening another session', async () => {
+    await mount('/voice/telemetry?range=1y')
+    await loaded(/Own speech/)
+    expect(notices()).toEqual(['Ignored range=1y'])
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(notices()).toEqual([])
+
+    cleanup()
+    await mount('/voice/telemetry?metric=bogus')
+    await loaded(/Own speech/)
+    expect(notices()).toEqual(['Ignored metric=bogus'])
+    fireEvent.click(pageRow('vs_1'))
+    await waitFor(() => expect(query().get('s')).toBe('vs_1'))
+    expect(notices()).toEqual([])
+  })
+})
+
+describe('the turn belongs to the session the address names', () => {
+  it('a session with no trace keeps its place, and its turn is not opened on another session', async () => {
+    await mount('/voice/telemetry?s=vs_3&open=2')
+    await loaded(/Own speech/)
+    expect(openTurns()).toBe(0)
+    expect(notices()).toEqual(['Turn in this link not found.'])
+    expect(bar()).toBe('/voice/telemetry?s=vs_3')
+    expect(pageRow('vs_3').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('a turn press names the session it opens, so the link reopens that turn', async () => {
+    await mount('/voice/telemetry')
+    await loaded(/Own speech/)
+    const before = window.history.length
+    fireEvent.click(turnButton(2))
+    await waitFor(() => expect(bar()).toBe('/voice/telemetry?s=vs_2&open=2'))
+    await settle()
+    expect(document.getElementById('vdg-turn-2')?.textContent).toContain('Second turn of vs_2')
+    expect(window.history).toHaveLength(before)
+    expect(notices()).toEqual([])
+  })
+
+  it('a picked session a narrower range does not hold leaves the bar, with no word of a link', async () => {
+    await mount('/voice/telemetry?s=vs_3')
+    await loaded(/Own speech/)
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Range' })).getByRole('radio', { name: '7 days' }))
+    await waitFor(() => expect(bar()).toBe('/voice/telemetry?range=7d'), WAIT)
+    await settle()
+    expect(notices()).toEqual([])
+    expect(pageRow('vs_2').getAttribute('aria-pressed')).toBe('true')
   })
 })

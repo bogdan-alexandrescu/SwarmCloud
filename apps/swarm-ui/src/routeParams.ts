@@ -137,6 +137,8 @@ export type VoiceRange = (typeof VOICE_RANGES)[number]
  */
 export const VOICE_DAY_METRICS = ['minutes', 'cost', 'utterances', 'p90', 'stockouts'] as const
 export type VoiceDayMetric = (typeof VOICE_DAY_METRICS)[number]
+/** Voice it › Telemetry's open trace turn, its `?open=` value: a turn's number, from 1; null for anything else. */
+export const traceTurn = (raw: string): number | null => (/^[1-9]\d*$/.test(raw) ? Number(raw) : null)
 
 /** A repository Graph's views, its `?view=` values (`modules`: absent). */
 export const REPO_GRAPH_VIEWS = ['modules', 'calls', 'tests'] as const

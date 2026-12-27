@@ -1,3 +1,4 @@
+/* eslint-disable testing-library/no-node-access -- the link notices are counted by their class and role, App's and the page's */
 /**
  * VOICE IT'S PROJECT ON THE ADDRESS, THROUGH APP (issue 528 requirement 6,
  * epic 529), mounting the whole App over a stubbed API and faked media:
@@ -8,6 +9,7 @@
  *     session on vp_1 and reads vp_1's open cards first;
  *   * when swarm-api opens another project, the bar's project is replaced by
  *     it with no new history step;
+ *   * a value that is no project id leaves the bar in place, with one link notice;
  *   * nothing is handed over through sessionStorage any more.
  *
  * MUTATION: turn Resume back into a button -> the anchor case goes red; drop
@@ -197,5 +199,24 @@ describe('Talk on /voice/talk?project=', () => {
     await waitFor(() => expect(starts(calls)).toHaveLength(1), WAIT)
     expect(starts(calls)[0]?.body).not.toHaveProperty('project_id')
     await waitFor(() => expect(bar()).toBe(`/voice/talk?project=${OTHER}`), WAIT)
+  }, SLOW)
+
+  it('says once that a project value is no project id, and drops it from the bar in place', async () => {
+    await mount('/voice/talk?project=nope')
+    const before = window.history.length
+    await screen.findByText('Start talking', { selector: 'button' }, WAIT)
+    await waitFor(() => expect(bar()).toBe('/voice/talk'), WAIT)
+    await settle()
+    const notices = [...document.querySelectorAll('p.warn-text[role="status"]')].map((p) => p.textContent)
+    expect(notices).toEqual(['Ignored project=nope'])
+    expect(window.history).toHaveLength(before)
+  }, SLOW)
+
+  it('draws no notice for a project id', async () => {
+    await mount(`/voice/talk?project=${PROJECT}`)
+    await screen.findByText('Start talking', { selector: 'button' }, WAIT)
+    await settle()
+    expect(document.querySelectorAll('p.warn-text[role="status"]')).toHaveLength(0)
+    expect(bar()).toBe(`/voice/talk?project=${PROJECT}`)
   }, SLOW)
 })

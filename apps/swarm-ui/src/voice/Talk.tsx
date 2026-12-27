@@ -29,7 +29,7 @@
  * that project, and a refused start (no mic, swarm-voice away) retries the
  * same one. While a session is connecting or live, Talk keeps its project on
  * the address by a replace (swarm-api may open another), and drops a value
- * that is no project id. Nothing restores a live session after a reload: the
+ * that is no project id with one link notice. Nothing restores a live session after a reload: the
  * address names the project the next Start talking continues.
  *
  * TWO MODES (the owner's choice, 4 November 2026). The start answers "live"
@@ -116,7 +116,7 @@ import { useEffect, useRef, type MouseEvent } from 'react'
 import { USE_FIXTURES, type VoiceTraceTurnEvent } from '../api'
 import { Button, ButtonLink, buttonClass, Segmented, ToneMark } from '../components'
 import { addressToPath } from '../paths'
-import { useRouteParam } from '../routeParam'
+import { LinkNotice, useRouteParam } from '../routeParam'
 import { CardList } from './CardList'
 import { type CaptionLine } from './captions'
 import { CostPill } from './CostPill'
@@ -127,6 +127,7 @@ import { useVoiceSession } from './session'
 import { WorkingCard } from './WorkingCard'
 import { type BootPhase, type SpeechFallback } from './speechSocket'
 import { TalkStage, TalkTip } from './Stage'
+import { useStaleLink } from './staleLink'
 import { useSpeechWarm } from './warm'
 import '../styles/talk-pane.css'
 
@@ -332,14 +333,17 @@ export function TalkPane() {
 
   // THE PROJECT ON THE ADDRESS (issue 528): a connecting or live session's
   // project replaces `?project=` when they differ, and a value that is no
-  // project id is dropped; neither adds a Back step.
+  // project id is dropped and said once; neither adds a Back step.
   const [addressProject, setAddressProject] = useRouteParam<string | null>('project', { fallback: null, history: 'replace' })
+  const { refuse, notice, clear } = useStaleLink()
   useEffect(() => {
+    if (addressProject !== null && !addressProject.startsWith('vp_')) {
+      refuse([['project', addressProject]])
+      return
+    }
     const running = phase === 'connecting' || phase === 'live'
-    if (running && projectId !== null && projectId.startsWith('vp_')) {
-      if (projectId !== addressProject) setAddressProject(projectId)
-    } else if (addressProject !== null && !addressProject.startsWith('vp_')) setAddressProject(null)
-  }, [phase, projectId, addressProject, setAddressProject])
+    if (running && projectId !== null && projectId.startsWith('vp_') && projectId !== addressProject) setAddressProject(projectId)
+  }, [phase, projectId, addressProject, setAddressProject, refuse])
 
   const speaking = textMode ? level !== null : voicePlaying || lines.some((l) => l.side === 'agent' && !l.final)
   const booting = speechMode && boot.length > 0
@@ -348,173 +352,176 @@ export function TalkPane() {
   const heldCards = streamId !== null || cards.cards.length > 0 ? cards.cards : undefined
 
   return (
-    <div className={`vt has-stage${debug && turn !== null ? ' has-turn' : ''}`} data-state={state}>
-      <div className="vt-sky" aria-hidden="true" />
+    <>
+      <LinkNotice notice={notice} onDismiss={clear} />
+      <div className={`vt has-stage${debug && turn !== null ? ' has-turn' : ''}`} data-state={state}>
+        <div className="vt-sky" aria-hidden="true" />
 
-      <div className="vt-hud">
-        <p className="vt-status" role="status">
-          <ToneMark tone={live ? 'live' : 'unknown'} />
-          {phase === 'idle' && !warming && 'Not connected'}
-          {phase === 'idle' && warming && (
-            <TalkTip tip="Started when Talk opened, so your first words do not wait for it. It stops after Settings' idle time if nobody talks.">
-              <span className="vt-boot-step is-now" tabIndex={0}>
-                Speech is starting
-              </span>
-            </TalkTip>
-          )}
-          {phase === 'connecting' && 'Connecting to Voice it…'}
-          {phase === 'live' && !speechMode && (paused ? 'Paused' : mic.muted ? 'Live, muted' : 'Live')}
-          {speechMode && boot.length > 0 && <BootPhases boot={boot} />}
-          {speechMode && boot.length === 0 && (speechState ?? (mic.muted ? 'muted' : 'listening'))}
-          {textMode && onPlan && ', on the ChatGPT plan'}
-          {phase === 'ending' && 'Ending the session…'}
-        </p>
-        <span className="vt-hud-actions">
-          {/* The session's cost, beside End: the ledger's figures, every line behind the pill. */}
-          {sessionId !== null && <CostPill sessionId={sessionId} live={live} />}
-          {/* THE PAUSE (§3.12.7): the voice closed after 45 s in which nobody spoke; the next word or Resume opens it. */}
-          {live && paused && (
-            <Button kind="primary" size="sm" onClick={resume} title="Paused after 45 seconds in which nobody spoke, so the voice is not billed. Say something or press Resume.">
-              Resume
-            </Button>
-          )}
-          {live || phase === 'ending' ? (
-            <Button kind="secondary" size="sm" onClick={() => void end()} busy={phase === 'ending'}>
-              End
-            </Button>
-          ) : (
-            <Button kind="primary" size="sm" onClick={() => void start()} busy={phase === 'connecting'}>
-              Start talking
-            </Button>
-          )}
-          {/* The advice sits behind an (i), not on the surface (the owner's
-              standing rule, 2026-11-05: no explanatory prose on the surface). */}
-          <TalkTip
-            tip={
-              textMode
-                ? "A text conversation: this browser hears you and reads Voice it's replies aloud. Headphones are advised, so Voice it does not hear itself."
-                : "Headphones are advised: the browser's echo cancellation is what lets you talk over Voice it."
-            }
-          >
-            <button type="button" className={buttonClass({ kind: 'ghost', size: 'sm', iconOnly: true })} aria-label="About headphones">
-              <InfoGlyph />
-            </button>
-          </TalkTip>
-        </span>
-        {textMode && fallback !== null && (
-          <p className="vt-fallback" role="status">
-            <span>{fallbackLine(fallback)}</span>{' '}
-            <TalkTip tip={fallbackTip(fallback)}>
-              <button type="button" className={buttonClass({ kind: 'ghost', size: 'sm', iconOnly: true })} aria-label="Why text mode">
+        <div className="vt-hud">
+          <p className="vt-status" role="status">
+            <ToneMark tone={live ? 'live' : 'unknown'} />
+            {phase === 'idle' && !warming && 'Not connected'}
+            {phase === 'idle' && warming && (
+              <TalkTip tip="Started when Talk opened, so your first words do not wait for it. It stops after Settings' idle time if nobody talks.">
+                <span className="vt-boot-step is-now" tabIndex={0}>
+                  Speech is starting
+                </span>
+              </TalkTip>
+            )}
+            {phase === 'connecting' && 'Connecting to Voice it…'}
+            {phase === 'live' && !speechMode && (paused ? 'Paused' : mic.muted ? 'Live, muted' : 'Live')}
+            {speechMode && boot.length > 0 && <BootPhases boot={boot} />}
+            {speechMode && boot.length === 0 && (speechState ?? (mic.muted ? 'muted' : 'listening'))}
+            {textMode && onPlan && ', on the ChatGPT plan'}
+            {phase === 'ending' && 'Ending the session…'}
+          </p>
+          <span className="vt-hud-actions">
+            {/* The session's cost, beside End: the ledger's figures, every line behind the pill. */}
+            {sessionId !== null && <CostPill sessionId={sessionId} live={live} />}
+            {/* THE PAUSE (§3.12.7): the voice closed after 45 s in which nobody spoke; the next word or Resume opens it. */}
+            {live && paused && (
+              <Button kind="primary" size="sm" onClick={resume} title="Paused after 45 seconds in which nobody spoke, so the voice is not billed. Say something or press Resume.">
+                Resume
+              </Button>
+            )}
+            {live || phase === 'ending' ? (
+              <Button kind="secondary" size="sm" onClick={() => void end()} busy={phase === 'ending'}>
+                End
+              </Button>
+            ) : (
+              <Button kind="primary" size="sm" onClick={() => void start()} busy={phase === 'connecting'}>
+                Start talking
+              </Button>
+            )}
+            {/* The advice sits behind an (i), not on the surface (the owner's
+                standing rule, 2026-11-05: no explanatory prose on the surface). */}
+            <TalkTip
+              tip={
+                textMode
+                  ? "A text conversation: this browser hears you and reads Voice it's replies aloud. Headphones are advised, so Voice it does not hear itself."
+                  : "Headphones are advised: the browser's echo cancellation is what lets you talk over Voice it."
+              }
+            >
+              <button type="button" className={buttonClass({ kind: 'ghost', size: 'sm', iconOnly: true })} aria-label="About headphones">
                 <InfoGlyph />
               </button>
             </TalkTip>
-            <button type="button" className={buttonClass({ kind: 'ghost', size: 'sm', iconOnly: true })} aria-label="Dismiss" onClick={held.dismissFallback}>
-              <CloseGlyph />
-            </button>
-          </p>
-        )}
-        {live && tierLine !== null && (
-          <p className="vt-note" role="status">
-            {tierLine}
-          </p>
-        )}
-        {textMode && typed !== null && <p className="vt-note">{typed}</p>}
-        {problem !== null && (
-          <p className="vt-problem" role="alert">
-            <span>{problem}</span>
-            {problemTip !== null && (
-              <>
-                {' '}
-                <TalkTip tip={problemTip}>
-                  <button type="button" className={buttonClass({ kind: 'ghost', size: 'sm', iconOnly: true })} aria-label="Why it did not start">
-                    <InfoGlyph />
-                  </button>
-                </TalkTip>
-              </>
-            )}
-          </p>
-        )}
-      </div>
-
-      {USE_FIXTURES && sessionId === null ? (
-        <TalkStage projectId="vp_fixture" sessionId="vs_fixture" live />
-      ) : (
-        <TalkStage projectId={projectId} sessionId={live ? sessionId : null} live={live} feed={feed} />
-      )}
-      {debug && turn !== null && <TurnLine turn={turn} sessionId={sessionId} navigate={held.navigate} />}
-
-      <div className="vt-presence" aria-label="Voice it">
-        <div className="vt-core">
-          <Ring state={state} voice={voice} mic={live ? micStream : null} level={textMode ? level : null} />
-        </div>
-        <div className="vt-subs-band">
-          <Captions lines={lines} />
-          <WorkingCard work={cards.work ?? []} />
-          {textMode && (
-            <form
-              className="c-field"
-              onSubmit={(e) => {
-                e.preventDefault()
-                say(draft)
-                setDraft('')
-              }}
-            >
-              <label className="c-field">
-                <span className="c-lbl">Say to Voice it</span>
-                <input className="c-inp" value={draft} maxLength={TURN_MAX} onChange={(e) => setDraft(e.target.value)} />
-              </label>
-              <span className="c-acts">
-                <Button kind="primary" size="sm" type="submit" disabled={draft.trim() === ''}>
-                  Send
-                </Button>
-              </span>
-            </form>
+          </span>
+          {textMode && fallback !== null && (
+            <p className="vt-fallback" role="status">
+              <span>{fallbackLine(fallback)}</span>{' '}
+              <TalkTip tip={fallbackTip(fallback)}>
+                <button type="button" className={buttonClass({ kind: 'ghost', size: 'sm', iconOnly: true })} aria-label="Why text mode">
+                  <InfoGlyph />
+                </button>
+              </TalkTip>
+              <button type="button" className={buttonClass({ kind: 'ghost', size: 'sm', iconOnly: true })} aria-label="Dismiss" onClick={held.dismissFallback}>
+                <CloseGlyph />
+              </button>
+            </p>
+          )}
+          {live && tierLine !== null && (
+            <p className="vt-note" role="status">
+              {tierLine}
+            </p>
+          )}
+          {textMode && typed !== null && <p className="vt-note">{typed}</p>}
+          {problem !== null && (
+            <p className="vt-problem" role="alert">
+              <span>{problem}</span>
+              {problemTip !== null && (
+                <>
+                  {' '}
+                  <TalkTip tip={problemTip}>
+                    <button type="button" className={buttonClass({ kind: 'ghost', size: 'sm', iconOnly: true })} aria-label="Why it did not start">
+                      <InfoGlyph />
+                    </button>
+                  </TalkTip>
+                </>
+              )}
+            </p>
           )}
         </div>
-        <div className="vt-mic">
-          <div className="vt-mic-group" role="group" aria-label="Microphone">
-            <Button kind="secondary" aria-pressed={mic.muted} icon={<MicGlyph off={mic.muted} />} onClick={() => setMuted(!mic.muted)} disabled={!live}>
-              {mic.muted ? 'Unmute' : 'Mute'}
-            </Button>
-            <Segmented<MicMode>
-              small
-              label="How the mic listens"
-              value={mic.mode}
-              options={[
-                { key: 'open', label: 'Open mic', title: 'Always listening; talk over Voice it to interrupt' },
-                { key: 'ptt', label: 'Push to talk', title: 'Listens only while you hold Space or the button' },
-              ]}
-              onChange={setMode}
-            />
-            {mic.mode === 'ptt' && (
-              <Button
-                kind={mic.held ? 'primary' : 'secondary'}
-                aria-pressed={mic.held}
-                disabled={!live || mic.muted}
-                onPointerDown={() => hold(true)}
-                onPointerUp={() => hold(false)}
-                onPointerLeave={() => hold(false)}
-                onPointerCancel={() => hold(false)}
-                onContextMenu={(e) => e.preventDefault()}
+
+        {USE_FIXTURES && sessionId === null ? (
+          <TalkStage projectId="vp_fixture" sessionId="vs_fixture" live />
+        ) : (
+          <TalkStage projectId={projectId} sessionId={live ? sessionId : null} live={live} feed={feed} />
+        )}
+        {debug && turn !== null && <TurnLine turn={turn} sessionId={sessionId} navigate={held.navigate} />}
+
+        <div className="vt-presence" aria-label="Voice it">
+          <div className="vt-core">
+            <Ring state={state} voice={voice} mic={live ? micStream : null} level={textMode ? level : null} />
+          </div>
+          <div className="vt-subs-band">
+            <Captions lines={lines} />
+            <WorkingCard work={cards.work ?? []} />
+            {textMode && (
+              <form
+                className="c-field"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  say(draft)
+                  setDraft('')
+                }}
               >
-                Hold to talk
-              </Button>
+                <label className="c-field">
+                  <span className="c-lbl">Say to Voice it</span>
+                  <input className="c-inp" value={draft} maxLength={TURN_MAX} onChange={(e) => setDraft(e.target.value)} />
+                </label>
+                <span className="c-acts">
+                  <Button kind="primary" size="sm" type="submit" disabled={draft.trim() === ''}>
+                    Send
+                  </Button>
+                </span>
+              </form>
             )}
-            {textMode && level !== null && (
-              <Button kind="secondary" size="sm" onClick={held.quiet}>
-                Stop speaking
+          </div>
+          <div className="vt-mic">
+            <div className="vt-mic-group" role="group" aria-label="Microphone">
+              <Button kind="secondary" aria-pressed={mic.muted} icon={<MicGlyph off={mic.muted} />} onClick={() => setMuted(!mic.muted)} disabled={!live}>
+                {mic.muted ? 'Unmute' : 'Mute'}
               </Button>
-            )}
-            {live && <span className="vt-mic-state">{micWord(mic)}</span>}
+              <Segmented<MicMode>
+                small
+                label="How the mic listens"
+                value={mic.mode}
+                options={[
+                  { key: 'open', label: 'Open mic', title: 'Always listening; talk over Voice it to interrupt' },
+                  { key: 'ptt', label: 'Push to talk', title: 'Listens only while you hold Space or the button' },
+                ]}
+                onChange={setMode}
+              />
+              {mic.mode === 'ptt' && (
+                <Button
+                  kind={mic.held ? 'primary' : 'secondary'}
+                  aria-pressed={mic.held}
+                  disabled={!live || mic.muted}
+                  onPointerDown={() => hold(true)}
+                  onPointerUp={() => hold(false)}
+                  onPointerLeave={() => hold(false)}
+                  onPointerCancel={() => hold(false)}
+                  onContextMenu={(e) => e.preventDefault()}
+                >
+                  Hold to talk
+                </Button>
+              )}
+              {textMode && level !== null && (
+                <Button kind="secondary" size="sm" onClick={held.quiet}>
+                  Stop speaking
+                </Button>
+              )}
+              {live && <span className="vt-mic-state">{micWord(mic)}</span>}
+            </div>
           </div>
         </div>
-      </div>
 
-      <section className="vt-cards" aria-label="Cards">
-        <p className="vt-cards-h">Cards</p>
-        <CardList sessionId={streamId} fixtures={heldCards} projectId={projectId} navigate={held.navigate} />
-      </section>
-    </div>
+        <section className="vt-cards" aria-label="Cards">
+          <p className="vt-cards-h">Cards</p>
+          <CardList sessionId={streamId} fixtures={heldCards} projectId={projectId} navigate={held.navigate} />
+        </section>
+      </div>
+    </>
   )
 }
