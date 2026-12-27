@@ -299,8 +299,9 @@ and with them only what vLLM 0.35.0's exact pins and raised floors require:
 compressed-tensors, flashinfer-python, humming-kernels, huggingface-hub (2.x;
 vLLM now needs 2.0.0 or later), nvidia-cudnn-frontend, pynvvideocodec,
 torchaudio, torchvision and xgrammar; the nvidia-cuda-nvcc, -cccl, -crt and
-nvvm wheels now follow torch's `cuda-toolkit` 13.0 pins (13.0.x, from 13.5.x
-under humming-kernels 0.1.19); interegular and lm-format-enforcer left,
+nvvm wheels now follow torch's `cuda-toolkit` 13.0 pins (13.0.x, from 13.5.37
+for nvcc, crt and nvvm and 13.3.5.0.6 for cccl, under humming-kernels
+0.1.19); interegular and lm-format-enforcer left,
 kernels (transformers), tomlkit (kernels) and portalocker (flashinfer) came in.
 trivy 0.77.0 (DB of 2026-12-26 01:21Z, `rootfs --scanners vuln --severity
 HIGH,CRITICAL --ignore-unfixed --ignorefile .trivyignore.yaml`) over the

@@ -103,7 +103,7 @@ def test_the_lines_are_computed_from_talk_turns_and_starts(db):
     db.collection(vs.PROJECTS).document(project).collection(vstore.TURNS).document(
         "vt_" + "1" * 32).set({
             "tenant_id": "eng", "person": ALICE, "session_id": session, "created_at": NOW,
-            # Opus 5.5: $4 in and $20 out per million.
+            # No model named: the default planner's, Fable 5.2, $8 in and $40 out per million.
             "usage": {"input_tokens": 1_000_000, "output_tokens": 100_000}})
     _start_row(db, project, session, "task-a", steps=[4.0, 1.5])
 
@@ -111,9 +111,9 @@ def test_the_lines_are_computed_from_talk_turns_and_starts(db):
 
     s = view["session"]
     assert _line(s, "talk")["spent_usd"] == pytest.approx(0.5)
-    assert _line(s, "planner")["spent_usd"] == pytest.approx(6.0)
+    assert _line(s, "planner")["spent_usd"] == pytest.approx(12.0)
     assert _line(s, "work_running")["reserved_usd"] == pytest.approx(5.5 * 1.2)
-    assert s["total_usd"] == pytest.approx(0.5 + 6.0 + 6.6)
+    assert s["total_usd"] == pytest.approx(0.5 + 12.0 + 6.6)
     assert s["cap_usd"] == 100.0 and view["day"]["cap_usd"] == 300.0
     assert view["day"]["total_usd"] == pytest.approx(s["total_usd"])
     assert "deploys" in view["not_counted"]
@@ -124,7 +124,7 @@ def test_the_lines_are_computed_from_talk_turns_and_starts(db):
 def test_a_subscription_turn_is_not_measured_and_still_counts_against_the_caps_by_its_estimate(db):
     # swarm-voice's planner runs on a Claude subscription account leased from
     # the pool (docs/design/voice-it.md §3.6): no price was paid per token, so
-    # the turn is never $0 spent; its estimate at Opus prices is reserved.
+    # the turn is never $0 spent; its estimate at its model's prices is reserved.
     project, session = _session(db, seconds=0)
     db.collection(vs.PROJECTS).document(project).collection(vstore.TURNS).document(
         "vt_" + "2" * 32).set({
