@@ -288,7 +288,9 @@ This should not happen: `requests == limits`, no bursting, no Spot. When it does
   sampler (`ResourceSampler._guard_memory` in `agent_worker/metrics.py`)
   saw cgroup `memory.current` reach `MEMORY_GUARD_FRACTION` (95%) of
   `memory.max` and SIGKILLed the agent's biggest descendant (its pytest, tsc or
-  dev server), never the worker, the runner or the agent CLI. It exists because
+  dev server), never the worker, the runner or the agent CLI. The worker's pid
+  is passed to the guard explicitly, and the guard never chooses it or any
+  ancestor of it (issue 518). It exists because
   the kernel's OOM killer took the whole container, worker included, and the
   attempt ended `lost_worker` with nothing recorded. The line carries the pid,
   command name, RSS and both cgroup readings; `memory_guard_kills` on the

@@ -653,7 +653,7 @@ def memory_guard_victim(
     table: Sequence[ProcessInfo],
     runner_pid: int,
     *,
-    worker_pid: int | None = None,
+    worker_pid: int,
     worker_uid: int | None = None,
 ) -> ProcessInfo | None:
     """The agent process to sacrifice: the largest-RSS one of the agent's.
@@ -681,12 +681,18 @@ def memory_guard_victim(
     * the worker's children are under the worker, not pid 1, and nothing the
       worker starts daemonises away from it while the worker lives.
 
-    Never this worker, the runner, or the runner's direct children -- the
-    agent CLI, whose death ends the attempt as surely as the OOM killer would.
-    `worker_pid` and `worker_uid` default to this process's. None when
-    nothing is left to choose.
+    Never the worker (`worker_pid`) or any of its ancestors by parent pid in
+    `table`, even inside the runner's group, nor the runner, nor the runner's
+    direct children -- the agent CLI, whose death ends the attempt as surely as
+    the OOM killer would. None when nothing is left to choose.
+
+    The worker's pid is passed in, never read from `os.getpid()` (issue 518):
+    a caller that is not the worker -- pytest run by an agent inside its own
+    container -- would otherwise protect itself instead of the worker, and the
+    orphan rule above would make the worker's tree, the agent CLI included,
+    candidates. `worker_uid` defaults to this process's: the agent and the
+    worker share it.
     """
-    worker = os.getpid() if worker_pid is None else worker_pid
     uid = os.getuid() if worker_uid is None else worker_uid
     by_pid = {p.pid: p for p in table}
     children: dict[int, list[int]] = {}
@@ -696,21 +702,18 @@ def memory_guard_victim(
     group = runner.pgid if runner is not None else runner_pid
     agents: set[int] = {p.pid for p in table if p.pgid == group}
     agents |= _descendants([runner_pid], children, stop=set())
-    protected = {1, worker, runner_pid, *children.get(runner_pid, ())}
-    if worker != 1:
-        ancestors: set[int] = set()
-        pid = worker
-        while pid in by_pid and pid not in ancestors:
-            ancestors.add(pid)
-            pid = by_pid[pid].ppid
-        orphans = [
-            p.pid
-            for p in table
-            if p.ppid == 1 and p.uid is not None and p.uid == uid and p.pid not in ancestors
-        ]
+    ancestry: set[int] = set()
+    cursor: int | None = worker_pid
+    while cursor is not None and cursor not in ancestry:
+        ancestry.add(cursor)
+        parent = by_pid.get(cursor)
+        cursor = parent.ppid if parent is not None else None
+    protected = {1, *ancestry, runner_pid, *children.get(runner_pid, ())}
+    if worker_pid != 1:
+        orphans = [p.pid for p in table if p.ppid == 1 and p.uid is not None and p.uid == uid]
         agents |= {
             pid
-            for pid in _descendants(orphans, children, stop=protected | ancestors)
+            for pid in _descendants(orphans, children, stop=protected)
             if by_pid[pid].uid is not None and by_pid[pid].uid == uid
         }
     candidates = [by_pid[pid] for pid in agents - protected if pid in by_pid and by_pid[pid].rss_bytes > 0]
@@ -834,6 +837,16 @@ def _next_deadline(deadline: float, every: float, now: float) -> float:
     return following if following > now else now + every
 
 
+def _signal_process(pid: int, sig: int) -> None:
+    """The memory guard's default kill: `os.kill`.
+
+    A module-level seam the sampler looks up when it sends, so the worker unit
+    tests replace it with a refuser and no sampler they build can signal a real
+    process (issue 518).
+    """
+    os.kill(pid, sig)
+
+
 class ResourceSampler:
     """Background sampler. Start it when the child starts, stop it when it ends."""
 
@@ -855,7 +868,8 @@ class ResourceSampler:
         memory_stat_reader: Callable[[], dict[str, int]] = cgroup_memory_stat,
         memory_max_reader: Callable[[], int | None] = cgroup_memory_max,
         process_table: Callable[[], Sequence[ProcessInfo]] = proc_process_table,
-        kill: Callable[[int, int], None] = os.kill,
+        kill: Callable[[int, int], None] | None = None,
+        worker_pid: int | None = None,
     ) -> None:
         self._pid_provider = pid_provider
         self._disk_provider = disk_provider
@@ -904,7 +918,12 @@ class ResourceSampler:
         self._memory_stat_reader = memory_stat_reader
         self._memory_max_reader = memory_max_reader
         self._process_table = process_table
+        #: None sends through `_signal_process`, looked up at each kill so the
+        #: worker tests can replace that one seam (issue 518).
         self._kill = kill
+        #: The worker builds the sampler, so its own pid is the worker's: the
+        #: default leaves production as it was. Tests pass a scripted one.
+        self._worker_pid = os.getpid() if worker_pid is None else worker_pid
         self._guard_kills: list[dict[str, Any]] = []
         self._guard_lock = threading.Lock()
 
@@ -1118,10 +1137,11 @@ class ResourceSampler:
             runner = self._pid_provider()
             if not runner:
                 return
-            victim = memory_guard_victim(self._process_table(), runner)
+            victim = memory_guard_victim(self._process_table(), runner, worker_pid=self._worker_pid)
             if victim is None:
                 return
-            self._kill(victim.pid, signal.SIGKILL)
+            kill = self._kill if self._kill is not None else _signal_process
+            kill(victim.pid, signal.SIGKILL)
             self._guard_quiet_until = now + self._guard_cooldown
             self.usage.memory_guard_kills += 1
             with self._guard_lock:
