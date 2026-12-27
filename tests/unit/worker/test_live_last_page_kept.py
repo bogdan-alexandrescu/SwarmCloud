@@ -510,3 +510,25 @@ def test_the_sweep_keeps_the_launch_tab_when_the_agents_page_is_already_closing(
         await w.chromium.stop()
 
     run(body)
+
+
+def test_an_agent_close_waits_while_the_sweep_has_read_the_list_and_not_yet_closed(tmp_path, closing):
+    """The sweep's list-and-close is one step: a close checked in between
+    would count the launch tab the sweep is about to close."""
+    async def body():
+        w = World(tmp_path)
+        launch, mine, close = await _sweep_waiting(w, "Target.getTargets")
+        assert len(w.chromium.from_agent("Target.getTargets")) == 1
+        w.chromium.defer_methods = set()
+        w.chromium.respond("Target.getTargets", {"targetInfos": [
+            {"targetId": t, "type": "page", "browserContextId": "DEFAULT", "url": w.chromium.urls[t]}
+            for t in (launch, mine)]})
+        await close
+        await settle()
+        assert w.chromium.leaving == [launch, mine]
+        w.chromium.let_go()
+        await settle()
+        assert len(_pages(w)) == 1 and not {launch, mine} & set(_pages(w))
+        await w.chromium.stop()
+
+    run(body)

@@ -292,6 +292,11 @@ CDP proxy, before it forwards a `Target.closeTarget`, `Page.close` or
 `Target.disposeBrowserContext` that would leave no page, opens a background
 about:blank of the gate's own and only then forwards the close; if that blank
 cannot be opened the close is refused instead (`cdpproxy.py`, THE LAST PAGE).
+Chromium answers a close before the page leaves its target list, so a page
+counts as closing until it is really gone, not until the answer, and the sweep
+of the launch's blank tab takes the same lock and keeps the same record: two
+closes, or a close and the sweep, cannot each count the other's page as the
+one left.
 The gate does not treat exit code 0 as benign: an exit from any other cause,
 a clean one included, is still counted and relaunched as below.
 
