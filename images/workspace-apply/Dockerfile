@@ -83,7 +83,22 @@
 # fixes CVE-2026-78667, CVE-2026-78669 and CVE-2026-97031 that 587.0.0's
 # (go1.26.6) carried; `trivy image` over both digests found 591.0.0's
 # HIGH/CRITICAL fixable findings a subset of 587.0.0's.
-ARG GCLOUD_IMAGE=gcr.io/google.com/cloudsdktool/google-cloud-cli:591.0.0-stable@sha256:d3f74bb21280869467e4e901c66280d4610e0bda81bab1cd7d9c112ccd1d2276
+# Raised to 595.0.0 on 2026-12-10 with agent-runtime-base's gcloud: HEAD on
+# .../manifests/595.0.0-stable, docker-content-digest, read that day. `trivy
+# image --platform linux/amd64` (0.77.0, DB of 2026-12-10 01:14Z) reads its
+# gcloud-crc32c as go1.27.4 (591.0.0-stable's: go1.27.2, CVE-2026-111943 and
+# CVE-2026-97054), and its fixable HIGH/CRITICAL findings outside Debian's
+# packages are a subset of 591.0.0-stable's (one, setuptools in the bundled
+# Python this image removes, against six); Debian's are upgraded below.
+# Raised to 596.0.2 on 2026-12-24 with agent-runtime-base's gcloud: HEAD on
+# .../manifests/596.0.2-stable, docker-content-digest, read that day. 595.0.0's
+# gcloud-crc32c (go1.27.4) carries CVE-2026-97044, -97048, -97049, -97050 and
+# -97053, which go1.27.5 fixes; the 596.0.2 .deb's gcloud-crc32c is go1.27.5,
+# and `trivy image` (0.77.0, DB of 2026-12-24 07:22Z) over this digest reports
+# none of them, and the same single fixable HIGH/CRITICAL finding outside
+# Debian's packages as 595.0.0-stable (setuptools, in the bundled Python this
+# image removes).
+ARG GCLOUD_IMAGE=gcr.io/google.com/cloudsdktool/google-cloud-cli:596.0.2-stable@sha256:b4da8a04eb8ea922f0451c971b906e3a893b26a9517e4a00b6a146c7cad41cd1
 # The uv every other image copies in, for the same reason they give
 # (images/swarm-api/Dockerfile): 0.12.15 is the release whose static Rust
 # dependencies pass the promote scan.
@@ -123,7 +138,8 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # python3 is needed twice: register-tenant.sh asks the frozen contract for
 # names with `python3 - <<PY`, and gcloud itself runs on it once the bundled
 # interpreter is gone (below). Debian trixie's python3 is 3.13, inside the
-# 3.9-3.14 range gcloud 591's launcher accepts.
+# 3.11-3.14 range gcloud 596.0.2's launcher accepts (595's was 3.10-3.14,
+# 591's 3.9-3.14).
 #
 # A FRESH LAYER, EVERY BUILD AND EVERY RELEASE (owner decision 2026-10-14).
 # Releases 38535875750 and 38540997006 refused this image over curl and
@@ -172,29 +188,34 @@ RUN rm -rf /usr/lib/google-cloud-sdk/platform/bundledpythonunix \
 # GKE_PLUGIN_*: the Filename and SHA256 of
 # google-cloud-cli-gke-gcloud-auth-plugin 592.0.0-0 in
 # https://packages.cloud.google.com/apt/dists/cloud-sdk/main/binary-amd64/Packages
-# (go1.27.3, golang.org/x/net v0.61.0, read 2026-11-06), the same build
-# agent-runtime-base pins.
+# (go1.27.3, golang.org/x/net v0.61.0, read 2026-11-06); since 2026-12-10
+# 595.0.0-0 (go1.27.4, golang.org/x/net v0.62.0); since 2026-12-24
+# 596.0.2-0 (go1.27.5, golang.org/x/net v0.63.0: x/net CVE-2026-97044, fixed
+# in 0.64.0, is still in it, unfixed upstream, and accepted by the owner on
+# 2026-12-25 until 2026-12-31 at this same path), the same
+# build agent-runtime-base pins.
 # The .deb declares no Depends, so it installs beside an SDK this image did not
 # install through dpkg. Named GKE_PLUGIN_*, not GKE_AUTH_PLUGIN_*: Trivy DS-0031
 # reads "AUTH" in an ARG name as a secret.
 #
-# kubectl 1.37.3: the version agent-runtime-base pins (1.37 links x/net
+# kubectl 1.37.4: the version agent-runtime-base pins (1.37 links x/net
 # v0.57.0, which fixes CVE-2026-39821, 2026-11-24; 1.37.3 is go1.26.11, which
-# fixes CVE-2026-97054, 2026-12-06), one minor ahead of the platform's 1.36
+# fixes CVE-2026-97054, 2026-12-06; 1.37.4 links x/net v0.62.0 and x/text
+# v0.43.0, which fix CVE-2026-78669, -78661 and -56851, 2026-12-10), one minor ahead of the platform's 1.36
 # control plane as kubectl's skew policy allows; it needs a 1.36 or newer
 # control plane (docs/versions.md). The static binary from dl.k8s.io; checksum
-# from https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl.sha256.
+# from https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl.sha256.
 #
 # amd64 only, like every image here: Cloud Build's default pool is amd64, and
 # so is Cloud Run.
 # GCLOUD_VERSION names the CLI this image's base (GCLOUD_IMAGE) carries, the same
 # as agent-runtime-base's; the plugin has its own GKE_PLUGIN_VERSION.
-ARG GCLOUD_VERSION=591.0.0
-ARG GKE_PLUGIN_VERSION=592.0.0
-ARG GKE_PLUGIN_POOL_ID=a8fc8016eccf144b786a0d64a6f464aa
-ARG GKE_PLUGIN_SHA256=3a1da42673e0df59b86958c817d2369ef89d5b435767d1fea85e453707007df4
-ARG KUBECTL_VERSION=1.37.3
-ARG KUBECTL_SHA256=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c
+ARG GCLOUD_VERSION=596.0.2
+ARG GKE_PLUGIN_VERSION=596.0.2
+ARG GKE_PLUGIN_POOL_ID=1506194543422a0e53082ce3e198ec53
+ARG GKE_PLUGIN_SHA256=e9306e9e96889020a8df4967e05b06b2307b66906fafb53a341954d21999b9b2
+ARG KUBECTL_VERSION=1.37.4
+ARG KUBECTL_SHA256=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
 RUN mkdir -p /tmp/toolbox \
  && curl -fsSL --retry 5 --retry-all-errors --retry-connrefused -o /tmp/toolbox/gke-gcloud-auth-plugin.deb \
       "https://packages.cloud.google.com/apt/pool/cloud-sdk/google-cloud-cli-gke-gcloud-auth-plugin_${GKE_PLUGIN_VERSION}-0_amd64_${GKE_PLUGIN_POOL_ID}.deb" \

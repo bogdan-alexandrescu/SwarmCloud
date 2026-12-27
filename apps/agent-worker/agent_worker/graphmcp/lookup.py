@@ -71,7 +71,10 @@ subcommands"). Five answers read the `sections`, `doc_edges`, `doc_out` and
                by confidence, then edge count, then path; with no argument
                (the context pack's `swarm-lookup docs-for` overflow pointer)
                every section that names anything; `--from-code` adds the code
-               lines that name the doc. Zero rows is `DOCS_UNKNOWN`, never
+               lines that name the doc. A name that is no indexed symbol
+               (a module constant, a proposed name) and has no edge falls back
+               to the names index: the sections whose inline code holds it,
+               each labelled `TEXT_MATCH`. Zero rows is `DOCS_UNKNOWN`, never
                "undocumented".
   section      a Markdown FILE (`DOC_SUFFIXES`) is the document layer's: ONE
                section by id (`FILE#slug/path`), heading, anchor or number
@@ -195,6 +198,15 @@ DOCS_UNKNOWN = ("UNKNOWN: no section names `{target}` at `{sha}`; a doc may desc
 #: counted per evidence kind (`{kinds}`: "3 code-path-suffix, 1 code-name"): a
 #: hidden edge may be a path suffix or a qualified name as well as a bare word.
 WEAK_HIDDEN = "not shown: {count} weaker mention{s} under confidence {bar}: {kinds}"
+#: A docs-for row from the names index (`_text_matches`), never an edge: `{name}`
+#: is the name as the section writes it.
+TEXT_MATCH = "text match: `{name}` appears in a code span; it is not an indexed symbol"
+#: Printed when a name has as many sections as the index keeps for one.
+TEXT_CAPPED = "not shown: any section past the {cap} the index keeps for one name"
+#: A name shorter than this is matched only whole, never as the end of a dotted
+#: one (`json` is not `questions.json`): the extractor's MIN_NAME_CHARS, held
+#: equal by a test.
+TEXT_TAIL_CHARS = 6
 #: Symbol kinds whose members (`path#Owner.member`) a docs-for answer counts.
 MEMBER_KINDS = ("class",)
 NO_SECTION = "unknown: no section of `{path}` matches {what!r} in the index"
@@ -1057,6 +1069,7 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
     target = " ".join(args.target).strip()
     block, keys = _layer(graph, "doc_edges")
     wanted: str | None = None
+    unindexed = False  # a bare name `def` knows no symbol of
     if not target:
         edges, _ = _all_rows(graph, "doc_edges", keys)
     else:
@@ -1069,6 +1082,7 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
                 found = _symbol_target(graph, target, write, note)
             except _Ambiguous:
                 return EXIT_AMBIGUOUS
+            unindexed = found is None
             wanted, kind = found or (_relative(target), "")
         shown = _escaped(wanted)
         _head, rows, _ = _index(graph, "doc_edges", path=path_of(wanted) or wanted)
@@ -1134,7 +1148,53 @@ def _docs_for(graph: Graph, args: argparse.Namespace, argv: list[str], write: Em
     empty = DOCS_UNKNOWN.format(target=target or "anything", sha=_sha(block))
     notes = [WEAK_HIDDEN.format(count=len(weak), s="" if len(weak) == 1 else "s",
                                 bar=DOC_MIN_CONFIDENCE, kinds=_per_evidence(weak))] if weak else []
+    if unindexed and not rows_out and not weak:
+        # A fallback, never an addition: a name with any edge does not get here.
+        found_rows, notes = _text_matches(graph, target)
+        rows_out = _rows_shown(found_rows)
     return _doc_page(write, note, top, rows_out, argv, args.offset, args.limit, notes, empty)
+
+
+def _text_matches(graph: Graph, target: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """(the rows, the notes) of the sections whose inline code holds `target`,
+    from the staged snapshot's names index (`Snapshot.text_names`): the name
+    itself, or a dotted name ending with it (`secretrelease.GATE_SLOTS` for
+    `GATE_SLOTS`), whole matches first, then by path and line. Nothing from a
+    served graph, whose tools do not page the index, or a snapshot without it."""
+    snapshot = getattr(getattr(graph, "server", None), "snapshot", None)
+    if not isinstance(snapshot, Snapshot):
+        return [], []
+    try:
+        names = snapshot.text_names()
+    except SnapshotError as exc:
+        raise Unavailable(f"the names index could not be read: {str(exc)[:200]}") from None
+    name = target[:-2] if target.endswith("()") else target
+    tail = "." + name if len(name) >= TEXT_TAIL_CHARS else None
+    written = [name] if name in names else []
+    written += sorted(n for n in names if tail is not None and n.endswith(tail))
+    # One row per section, under the first of the names it holds.
+    held: dict[str, str] = {}
+    for known in written:
+        for section in names[known]:
+            held.setdefault(section, known)
+    sections: dict[str, dict] = {}
+    for doc in sorted({path_of(section) for section in held}):
+        for row in _sections_named(graph, doc, {s for s in held if path_of(s) == doc}):
+            sections[str(row.get("id"))] = row
+    ranked: list[tuple[tuple, tuple[str, str]]] = []
+    for section, known in held.items():
+        # The `index` tool shows a stored pointer escaped.
+        row = sections.get(section) or sections.get(_escaped(section)) or {}
+        path, (first, last) = path_of(section), _span(row)
+        # A section the layer has no row for is still named, by its id.
+        title = _title(row) if row else f"`{section}`"
+        ranked.append(((known != name, path, first, section),
+                       (f"{path}:{first}-{last}",
+                        f"{title}  {TEXT_MATCH.format(name=known)}{_stale(row)}")))
+    ranked.sort(key=lambda pair: pair[0])
+    cap = snapshot.text_names_cap()
+    capped = cap is not None and any(len(names[known]) >= cap for known in written)
+    return [row for _order, row in ranked], [TEXT_CAPPED.format(cap=cap)] if capped else []
 
 
 def _per_evidence(edges: list[dict]) -> str:
@@ -1549,13 +1609,24 @@ DOC_COVERAGE = 0.5
 #: those rows every remaining section follows in score order.
 DOC_FIRST_PER_DOCUMENT = 3
 DOC_DIVERSE_ROWS = 10
+#: The weight of the fifth field, the section's stored body terms (added
+#: 2026-12-08): below a heading's 1.0, so a heading that names the question
+#: still wins a tie, and above nothing, so a section whose body is about the
+#: question is found when no heading names it. Its `b` is BM25's usual 0.75.
+DOC_BODY_WEIGHT = 0.5
+DOC_BODY_B = 0.75
 
 
-def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
+def _doc_rank(sections: list[dict], words: str,
+              body: Mapping[str, list[str]] | None = None) -> list[tuple[float, dict]]:
     """(score, section) for every section any query term matches, in the order
     doc-search prints them. Every row is tokenized once (a document's path and
     title and a run of ancestor headings once for all the rows sharing them);
-    only a row holding a query term is scored."""
+    only a row holding a query term is scored. `body` is {section id: its
+    stored body terms}: with any, they are a fifth field (`DOC_BODY_WEIGHT`);
+    without, the four fields rank exactly as they did before body terms."""
+    weights = DOC_FIELD_WEIGHT + ((DOC_BODY_WEIGHT,) if body else ())
+    bs = DOC_FIELD_B + ((DOC_BODY_B,) if body else ())
     wanted = set(tokenize(words))
     titles: dict[str, tuple[int, str]] = {}
     for row in sections:
@@ -1566,7 +1637,7 @@ def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
                 titles[path] = (start, heading[0])
     documents: dict[str, list[str]] = {}
     ancestors: dict[tuple[str, ...], list[str]] = {}
-    lengths = [0, 0, 0, 0]
+    lengths = [0] * len(weights)
     found: list[tuple[dict, tuple[list[str], ...], set[str]]] = []
     frequency: dict[str, int] = {}
     for row in sections:
@@ -1581,13 +1652,17 @@ def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
         above = ancestors.get(parts[:-1])
         if above is None:
             above = ancestors[parts[:-1]] = tokenize(" ".join(parts[:-1]))
-        fields = (tokenize(parts[-1]) if parts else [], above,
-                  tokenize(str(row.get("lead") or "")), document)
+        fields: tuple[list[str], ...] = (tokenize(parts[-1]) if parts else [], above,
+                                         tokenize(str(row.get("lead") or "")), document)
+        if body:
+            # Each stored term once: an identifier and its parts are stored
+            # side by side and tokenize to the same words.
+            fields += (list(dict.fromkeys(tokenize(" ".join(body.get(str(row.get("id")))
+                                                               or [])))),)
         for i, field in enumerate(fields):
             lengths[i] += len(field)
         present = wanted.intersection(fields[0]).union(
-            wanted.intersection(fields[1]), wanted.intersection(fields[2]),
-            wanted.intersection(fields[3]))
+            *(wanted.intersection(field) for field in fields[1:]))
         if present:
             found.append((row, fields, present))
             for term in present:
@@ -1599,12 +1674,12 @@ def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
     total = sum(idf.values()) or 1.0
     scored: list[tuple[float, dict]] = []
     for row, fields, present in found:
-        norms = [1.0 - DOC_FIELD_B[i] + DOC_FIELD_B[i] * len(fields[i]) / average[i]
-                 for i in range(4)]
+        norms = [1.0 - bs[i] + bs[i] * len(fields[i]) / average[i]
+                 for i in range(len(weights))]
         score = 0.0
         for term in present:
-            weighted = sum(DOC_FIELD_WEIGHT[i] * fields[i].count(term) / norms[i]
-                           for i in range(4))
+            weighted = sum(weights[i] * fields[i].count(term) / norms[i]
+                           for i in range(len(weights)))
             score += idf[term] * weighted * (BM25_K1 + 1.0) / (weighted + BM25_K1)
         score *= (sum(idf[term] for term in present) / total) ** DOC_COVERAGE
         scored.append((round(score, 3), row))
@@ -1622,6 +1697,22 @@ def _doc_rank(sections: list[dict], words: str) -> list[tuple[float, dict]]:
     return first + later
 
 
+def _body_terms(graph: Graph) -> dict[str, list[str]]:
+    """{section id: its stored body terms} from the staged snapshot, read
+    directly and never through the `index` tool, so no answer can print one;
+    `{}` from a served graph (the tool does not page them) or a snapshot
+    without the layer: doc-search then ranks exactly as before body terms. A
+    store fault is said, never an empty layer."""
+    snapshot = getattr(getattr(graph, "server", None), "snapshot", None)
+    if not isinstance(snapshot, Snapshot):
+        return {}
+    try:
+        return snapshot.body_terms()
+    except SnapshotError as exc:
+        raise Unavailable(f"the sections' body terms could not be read: {str(exc)[:200]}") \
+            from None
+
+
 def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: Emit,
                 note: Emit) -> int:
     words = " ".join(args.words)
@@ -1629,8 +1720,11 @@ def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: 
     if not wanted:
         raise Usage("doc-search takes words the index's tokenizer keeps (not only stopwords)")
     block, keys = _layer(graph, "sections")
-    sections, _ = _all_rows(graph, "sections", keys, SEARCH_FIELDS)
-    scored = _doc_rank(sections, words)
+    body = _body_terms(graph)
+    # A section's id joins it to its terms; without terms it is not asked for.
+    sections, _ = _all_rows(graph, "sections", keys,
+                            SEARCH_FIELDS + (("id",) if body and SEARCH_FIELDS else ()))
+    scored = _doc_rank(sections, words, body)
     rows = []
     for score, row in scored:
         first, last = _span(row)
@@ -1639,7 +1733,9 @@ def _doc_search(graph: Graph, args: argparse.Namespace, argv: list[str], write: 
                      f"{_title(row)}  score {score}" + (f"  {lead}" if lead else "")
                      + _stale(row)))
     empty = (f"unknown: no heading or lead holds {words!r} at `{_sha(block)}`; a section "
-             "may say it in its body, which this search does not read")
+             "may say it in its body, which this search does not read") if not body else (
+        f"unknown: no heading, lead or stored body term holds {words!r} at `{_sha(block)}`; "
+        "a section may say it in its body in words its few stored terms leave out")
     return _doc_page(write, note, [header(block), _frame(block, "this repository's documents")],
                      _rows_shown(rows), argv, args.offset, args.limit, [], empty)
 

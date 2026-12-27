@@ -279,7 +279,7 @@ class SpendMixin:
         "the pin is not among them", not "anything else is": the CLI also
         reports the small model it runs for its own housekeeping beside the
         one it was told to run, and that is not a substitution. A `[...]`
-        context suffix (`claude-opus-5-5[1m]`) is the same model.
+        context suffix (`claude-opus-5-6[1m]`) is the same model.
         """
         pinned = self.cfg.model
         if not pinned or not isinstance(models, list) or not models:

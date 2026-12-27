@@ -529,7 +529,7 @@ def validate_resource_class_override(
 class UnknownModelClass(ValidationFailed):
     """422 `unknown_model_class`: the name is not one of `MODEL_CLASSES`.
 
-    A model ID sent as a class (`"claude-opus-5-5"`) lands here too: a class
+    A model ID sent as a class (`"claude-opus-5-6"`) lands here too: a class
     is a name from the frozen vocabulary, never an ID (invariant 10)."""
 
     code = "unknown_model_class"

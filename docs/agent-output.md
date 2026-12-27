@@ -626,6 +626,14 @@ context, so a long session costs roughly the square of its length, and
   ceiling record and to `swap_path` on the account channel. The worker copies
   `swap_path` to the run the swap started (`result_summary.runs[].swap_path`,
   next to `after_swap` and `reread`), so the scorecard can count each path.
+* **The CLI is told the account switch is intended.** Every claude-code
+  start carries `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (`claude_code.ACCOUNT_SWITCH_ENV`),
+  because from 2.1.341 `claude -p` stops before a `--resume` under another
+  account or key, and the swap and every other resume here may run on a pool
+  account other than the session's first -- the platform's own rotation within
+  the accounts the tenant may use; it is the variable and not
+  `--allow-account-switch` because an older CLI ignores an unknown variable but
+  refuses an unknown flag.
 * **The record.** `result_summary.runner.output.context_ceiling` holds the
   limits, the fresh sessions started, and one entry per stop: where it
   happened (`turn_boundary` or `resume`), why (`context_tokens` or
@@ -886,7 +894,7 @@ Two differences were choices.
 | `$SWARM_ARTIFACTS_DIR` | `/workspace/<attempt>/artifacts`, named in the prompt line | the same |
 | staged `input_from` files | in `work/`, so a relative name finds them | in `work/`, named in the prompt by absolute path |
 | `./artifacts` | `work/artifacts`, a link to `$SWARM_ARTIFACTS_DIR` | `work/repo/artifacts`, the same link, hidden from git; `work/artifacts` stays too |
-| `--model` (claude-code) | the execution's `MODEL`: the pin of the step's model class, `claude-opus-5-5` unless the step names another | the same |
+| `--model` (claude-code) | the execution's `MODEL`: the pin of the step's model class, `claude-opus-5-6` unless the step names another | the same |
 
 **The agent starts in the checkout.** Locally, Claude Code starts in the
 repository and loads its `CLAUDE.md` by itself. Here it started in `work/` with
@@ -937,9 +945,9 @@ also name a **model class**, one of four classes from the frozen
 
 | class | pinned ID | meant for |
 |---|---|---|
-| `opus` | `claude-opus-5-5` | the default: coding and implementation |
+| `opus` | `claude-opus-5-6` (from `claude-opus-5-5`, owner 2026-12-23, made 2026-12-26) | the default: coding and implementation |
 | `fable` | `claude-fable-5-2` (from `claude-fable-5-1`, owner 2026-11-23) | planning |
-| `sonnet` | `claude-sonnet-5-5` | summarising, reformatting |
+| `sonnet` | `claude-sonnet-5-6` (from `claude-sonnet-5-5`, owner 2026-12-25, made 2026-12-26) | summarising, reformatting |
 | `haiku` | `claude-haiku-5-5` | classifying, extracting |
 
 How a step gets its model, and what refuses it:

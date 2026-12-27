@@ -25,8 +25,10 @@ import ast
 import importlib.util
 import json
 import math
+import multiprocessing
 import re
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -553,9 +555,9 @@ def test_namesakes_keep_their_names_across_builds_and_unrelated_files(ov, namesa
 
 # --- this repository, built by the real extractor and writer -----------------
 
-@pytest.fixture(scope="module")
-def this_repository(ov, shards) -> dict:
-    """This checkout's rows as the index run makes them, and its overview."""
+def _index_this_repository() -> dict:
+    """This checkout's rows as the index run makes them, and its overview's map."""
+    ov, shards = _load("repo_index_overview", OVERVIEW), _load("repo_graph_shards", WRITER)
     extractor = _load("repo_index_extract", EXTRACTOR)
     facts = extractor.extract(REPO_ROOT, extractor.Budget())
     graph = json.loads(extractor.dumps(extractor.graph_document(facts)))
@@ -565,7 +567,21 @@ def this_repository(ov, shards) -> dict:
     sections = {name: index.get(name) or [] for name in shards.DOCUMENT_SECTIONS}
     result = ov.render(repo=REPO, graph=graph, index=sections, context=context["layers"],
                        markdown=markdown["rows"])
-    return {"graph": graph, "map": _pages(result)["*"]}
+    return {"graph": {name: graph[name] for name in ("communities", "files")},
+            "map": _pages(result)["*"]}
+
+
+@pytest.fixture(scope="module")
+def this_repository() -> dict:
+    """`_index_this_repository`, run in a child process (2026-12-27).
+
+    It takes about 90 s. scripts/changed-guards.sh has faulthandler dump every
+    thread's stack at 60 s, and on Python 3.11 that dump reads the frames of
+    running threads without the GIL: it crashed the xdist worker here. While
+    the child works, this process only waits, so its frames hold still.
+    """
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        return pool.submit(_index_this_repository).result()
 
 
 def test_every_community_name_of_this_repository_is_a_path_in_its_tree(ov,

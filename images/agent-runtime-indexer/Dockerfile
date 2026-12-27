@@ -62,20 +62,26 @@ ARG BASE_IMAGE
 # ---------------------------------------------------------------------------
 FROM ${MIRROR_DOCKER_HUB}/library/${PYTHON_IMAGE} AS languageservers
 
-# Go 1.27.4 (the newest stable on https://go.dev/dl/?mode=json on 2026-11-20,
-# whose sha256 for go1.27.4.linux-amd64.tar.gz this is, recomputed over the
-# download). Raised from 1.27.3, whose standard library carries CVE-2026-97054
-# (net/http MaxBytesReader on HTTP/1 servers, fixed in 1.26.11 / 1.27.4), as
+# Go 1.27.5 (the newest stable on https://go.dev/dl/?mode=json on 2026-12-24,
+# whose sha256 for go1.27.5.linux-amd64.tar.gz this is, recomputed over the
+# download). Raised from 1.27.4, whose standard library carries CVE-2026-97044,
+# -97048, -97049, -97050 and -97053 (published after the scan of 2026-12-09;
+# fixed in 1.27.5, all but -97050 also in 1.26.12): `trivy rootfs` over the
+# unpacked 1.27.4 tree found all five in each of its ten binaries (bin/go,
+# bin/gofmt and the eight in pkg/tool/linux_amd64) and in the gopls and
+# terraform-ls it linked; over the 1.27.5 tree and both servers rebuilt with
+# it, 2026-12-24 (trivy 0.77.0, DB of 2026-12-24 07:22Z, fixable HIGH and
+# CRITICAL): clean. Before that, 1.27.3 carried CVE-2026-97054 (net/http
+# MaxBytesReader on HTTP/1 servers, fixed in 1.26.11 / 1.27.4), as
 # 1.27.1 carried CVE-2026-78667, CVE-2026-78669 and CVE-2026-97031 (fixed in
 # 1.27.2) and CVE-2026-111943 (fixed in 1.27.3), in the toolchain this image
 # ships and in the gopls and terraform-ls it links: both are compiled below
 # with this toolchain, so the bump fixes them too and nothing here is accepted
-# in .trivyignore.yaml. `trivy rootfs` over the unpacked 1.27.4 tree
-# (bin/go, bin/gofmt, pkg/tool/linux_amd64/*), 2026-11-20: clean. gopls needs the
+# in .trivyignore.yaml. gopls needs the
 # toolchain at run time, not only to build: it loads packages through
 # `go list`, so the runtime stage carries /usr/local/go too.
-ARG GO_VERSION=1.27.4
-ARG GO_SHA256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 # gopls 0.23.0 (2026-07-07, proxy.golang.org's @latest on 2026-10-05) and
 # terraform-ls 0.39.0 (checkpoint-api.hashicorp.com's current_version on
 # 2026-10-05) are both COMPILED HERE from their module source, not taken as
@@ -138,12 +144,24 @@ ARG X_TEXT_VERSION=0.42.0
 # passing them to terraform-ls would now downgrade it (and x/tools 0.52.0
 # with it) instead of raising it. Every `go` line is 1.26.8 or older (the
 # module's own), under GO_VERSION.
+#
+# x/net 0.65.0 (2026-12-24): terraform-ls's x/net v0.62.0 carries CVE-2026-97044
+# (HIGH, fixed in x/net 0.64.0 as in the standard library). 0.65.0 is the
+# newest on proxy.golang.org (@v/list, 2026-12-24), and its go.mod requires
+# x/crypto 0.61.0 and x/text 0.45.0, and x/text 0.45.0 requires x/mod 0.43.0
+# (and x/tools 0.53.0), so those are terraform-ls's pins: `go get` with the old
+# ones fails ("x/net@v0.65.0 requires x/crypto@v0.61.0, not
+# x/crypto@v0.58.0"; "x/text@v0.45.0 requires x/mod@v0.43.0, not
+# x/mod@v0.42.0"). terraform-ls's x/tools moves 0.52.0 -> 0.53.0 with them; it
+# uses x/tools' public API and builds. gopls links no x/net (`go version -m`), so
+# its X_MOD_VERSION / X_TEXT_VERSION stay. Every `go` line is 1.26.8 or older,
+# under GO_VERSION; the rebuilt terraform-ls scans clean.
 ARG TERRAFORM_LS_VERSION=0.39.1
 ARG TERRAFORM_LS_SHA256=346fb271323ec8e0606ecfbfac459582e1011ba60a88666bde467c1af5ccbafd
-ARG TERRAFORM_LS_X_MOD_VERSION=0.42.0
-ARG TERRAFORM_LS_X_TEXT_VERSION=0.43.0
-ARG X_CRYPTO_VERSION=0.58.0
-ARG X_NET_VERSION=0.62.0
+ARG TERRAFORM_LS_X_MOD_VERSION=0.43.0
+ARG TERRAFORM_LS_X_TEXT_VERSION=0.45.0
+ARG X_CRYPTO_VERSION=0.61.0
+ARG X_NET_VERSION=0.65.0
 
 # EVERY DOWNLOAD HERE RETRIES (2026-10-14, PR 1281's flake table): `curl -fsSL
 # --retry 5 --retry-all-errors --retry-connrefused`, 1+2+4+8+16 s of backoff at

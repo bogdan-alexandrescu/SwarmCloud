@@ -200,6 +200,9 @@ holds the target's last path part or symbol name in plain text. **The design's
 edge bar needs a person's verdicts; RESULTS.md reports it as neither met nor
 missed until a person fills `person_verdict`.**
 
+`agent_verdict` (`right` or `wrong`) and `agent_reason` (one sentence) were added after `automated_check` and filled for every row by an independent agent, on the owner's decision of 2026-12-10, from the document text and the target alone.
+`person_verdict` stays for the owner's 30-row spot check of the agent's verdicts.
+
 ## 8. Outputs
 
 Committed: `run.py`, `answers-layer.jsonl`, `answers-baseline.jsonl`,

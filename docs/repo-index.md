@@ -604,12 +604,81 @@ propagates and drops nothing. A manifest from before parts has no `#` key,
 and it reads exactly as before.
 
 **The two remaining drop rules.** The layer's 32 MiB cap and the 256 MiB
-commit ceiling still drop whole groups, in the design's order: heuristic edges,
-then all edges, then sections. Each dropped group is named in
+commit ceiling still drop whole groups, in the design's order: the sections'
+body terms (since 2026-12-08), the names index (since 2026-12-27), heuristic
+edges, then all edges, then sections. Each dropped group is named in
 `markdown.truncated`, and the ceiling's drops also go in the top-level
 `truncated`. A `markdown:shard:<layer>/<key>` entry now appears only in a
 manifest written before this change. Such a base makes the next run rebuild
 the layer in full, because a base with `truncated` is never built on.
+
+**The sections' body terms (2026-12-08).** Each section's few distinctive
+body terms are stored as their own layer, `section_terms`. It holds one
+`{id, terms}` row per section, keyed and split into parts as `sections` is,
+under a sixth manifest key, `markdown_terms_shards`, with a `markdown_terms`
+block beside it. They are single tokens, never text. They come from
+`repo_index_markdown._body_terms`, which uses the section's own lines,
+lower-cased words and identifiers, and identifiers whole and split. In a fence
+only identifiers count, at half weight. Stop words are dropped, and so are
+these credential shapes: a token, or a whitespace-delimited word as written
+(`+`, `/` and `=` kept, so a base64 value is not cut into short pieces), that
+holds 16 or more hex digits, 20 or more base64 characters with a letter and a
+digit, `+` or `=`, or one of the shared redaction rules' provider prefixes (mirrored and
+held equal by a test); every line of a PEM block, `-----BEGIN` to `-----END`,
+fenced or not; and the rest of a line after a credential keyword and `:` or
+`=`, an Authorization header or a `Bearer` scheme. The shared rules' line
+check, which drops every token of a line it flags, runs only where
+`swarm_redaction` is installed; the indexer image does not install it, so in
+production these shape checks are the whole filter. A lead is stored empty
+without that check, because a sentence can hold a shape no token check sees;
+a term is one token that passed every check above, so terms are still stored.
+A secret under those lengths, or a run of only letters, `/`, `_` and `-`,
+with no known prefix and after no keyword, is not recognised. They are ranked by TF-IDF over the
+build's sections, with ties broken by the term. The cap is 16 terms and 192
+bytes per section. The key is not `markdown_shards` because an older image's
+checker refuses an unknown layer there. Under its own key, an older reader
+ignores it. The worker's reader exposes the layer as `Snapshot.body_terms()`
+under the same rules as every markdown layer: a symlinked or unreadable part
+makes the layer absent, a store fault propagates, and a missing layer is
+`{}`, never an error. The `index` tool does not serve the layer, so no answer
+prints a term. On this repository it adds 441,898 stored bytes (2,005,388
+raw) to the markdown layer's 2,488,595 (22,124,587 raw), 17.8 percent.
+
+**The names index (2026-12-27).** A name in inline code that no indexed symbol
+answers to, such as a module constant or a function a design only proposes,
+makes no edge. Its sections are kept as a text index instead: the
+`section_names` layer, one `{name, section}` row per name and section. It is
+keyed and split into parts by the section's document, as the body terms are,
+under a seventh manifest key, `markdown_names_shards`, with a `markdown_names`
+block beside it that holds the row count and the caps. It adds no node and no
+edge.
+
+* **What is a name.** A bare identifier of six characters or more, a dotted
+  name, or the part after `path::`. A trailing `()` is ignored. Inline code
+  that resolves to a file or a directory, or that holds anything else (a
+  space, `=`), gives none, and neither do fenced blocks, plain prose or
+  changelogs. A name that one or several symbols answer to is never stored:
+  `docs-for` answers it from the graph.
+* **What is never stored.** Only the name is kept, with no line and no prose.
+  The inline code must come whole through the filter the body terms use (one
+  function, `_checked_lines`), so a PEM block, a base64 value, a long hex
+  value, a provider prefix and whatever follows a credential keyword give no
+  name. The limits of that filter, stated above, apply here too.
+* **The caps**, constants in `repo_index_markdown.py`: 50 sections per name
+  (`MAX_NAME_SECTIONS`, the first in path and line order), 80 characters per
+  name (`MAX_NAME_CHARS`) and 100,000 rows per repository (`MAX_NAME_ROWS`; a
+  name that does not fit goes whole). The rows each cap cut are counted in
+  `markdown.dropped`, as `markdown:names:sections`, `markdown:names:chars` and
+  `markdown:names:rows`. They are not in `markdown.truncated`, so the next
+  run may still build on such a base.
+* **How it is read.** `Snapshot.text_names()` gives `{name: [section id]}`
+  under the body terms' rules: `{}` for an index from before it, a dropped
+  layer or an unreadable part, never an error. The `index` tool does not serve
+  it.
+
+On this repository it holds 21,285 rows for about 8,040 names and adds 267,772
+stored bytes (4,055,924 raw). The section cap cut 326 rows, and the other two
+cut none.
 
 **The write is resumable (revised 2026-10-06, lane IX1).** Blobs go up
 first, the manifest last. A blob already at its content-addressed path is
@@ -1380,6 +1449,24 @@ and read no section at all (1.04 times). A file subject
 (`apps/agent-worker/agent_worker/graphmcp/snapshot.py`) takes 1.43 s, against
 2.12 s on origin/main.
 
+**When the name is not an indexed symbol (2026-12-27).** `docs-for` falls back
+to the names index ("The names index" above). It lists the sections whose
+inline code holds the name, in the usual rows and pages, each labelled:
+
+    docs/a.md:3-9  Doc > Gate  text match: `GATE_SLOTS` appears in a code span; it is not an indexed symbol
+
+Such a row says the text is there, not that the graph links the two. It has no
+confidence, and it never stands beside an edge: a name with a symbol or any
+edge, a hidden weak one included, answers exactly as it did before. A dotted
+name that ends with the one asked for also matches, as
+`secretrelease.GATE_SLOTS` does for `GATE_SLOTS`, when the name has six
+characters or more. The label prints the name as the section writes it. Whole
+matches come first, then path and line order. A name at the 50-section cap adds
+`not shown: any section past the 50 the index keeps for one name`. The exit code
+is 0, as for any answer with rows. A name with no text match either is UNKNOWN
+(exit 4), as before. The index is read from the staged snapshot only, so a
+served graph has no fallback.
+
 **`doc-search`** ranks a section by BM25F over what its row already stores,
 with no body text: its own heading (weight 1), the headings above it,
 including the document's title (1), its 200-character lead (1.5), and its
@@ -1390,6 +1477,48 @@ word ranks under one that matches several. The first ten rows hold at most
 three sections of one document (`DOC_FIRST_PER_DOCUMENT`,
 `DOC_DIVERSE_ROWS`); the document's other sections follow in score order on
 later rows and pages, so every match is still reachable.
+
+**Body terms (2026-12-08).** When the index has the `section_terms` layer,
+`doc-search` adds the section's stored body terms as a fifth field, with
+weight 0.5 (`DOC_BODY_WEIGHT`) and `b` 0.75. That is below a heading's 1, so
+a heading that names the question still wins a tie, and above nothing, so a
+section whose body explains the question is found when no heading names it.
+The layer is read from the staged snapshot only, and a term is never printed.
+Without the layer, from an older index, a served graph, or a ceiling that
+dropped it, the four fields rank exactly as before. The unknown answer says
+which search ran: "no heading or lead" without terms, and "no heading, lead
+or stored body term" with them.
+
+On the development set (now 64 questions, 26 of them added for this change:
+sections whose body, not their heading, answers the question), on a real index
+of this repository built with the real indexer (the tree without
+`benchmarks/document-layer`), first-three hits are:
+
+| ranking | the first 38 | the 26 added | all 64 |
+|---|---|---|---|
+| origin/main (61bc233) | 15 | 9 | 24 |
+| with body terms | 19 | 20 | 39 |
+
+A review found that one of the 26 added rows targeted a benchmark gold
+section (docs/design/failure-review.md, heading line 64). It was replaced by a
+question on docs/design/graph-answer-cache.md, heading line 483, and the old
+target joined `BENCHMARK_TARGETS`, so no development row may use it again. The
+replacement was chosen without reading the benchmark, so as with the earlier
+ten, the stored list guards only against the targets the reviews named; it does
+not show that no other added row is a benchmark target. The numbers above were
+measured again after the replacement and after the extractor's credential
+checks were tightened (2026-12-08); before, the table read 19, 19 and 38.
+
+The per-document limit and the coverage scaling were judged again on the 64,
+one constant at a time, on that index. Three sections per document scores 39,
+and so do 2, 4 and 10, so the limit stays at 3. A document's fourth section
+follows the first ten rows in score order, on later rows. A coverage exponent
+of 0.5 scores 39, 1.0 also scores 39, 0.25 scores 37 and 0 scores 38. It stays
+at 0.5, which keeps long questions from favouring rows that match only
+filler words. A body weight of 0.5 scores 39, 0.75 and 1.0 also score 39, and
+0.3 scores 36. It stays at 0.5, the lowest of the best, below the heading.
+Medians of three runs on the index before the replacement, before and after: `doc-search` 2.06 s and 2.49 s
+(1.21 times), `docs-for` 1.76 s and 1.70 s, and `section` 1.33 s and 1.32 s.
 
 The constants were judged on a development set of 38 questions over this
 repository's docs (`tests/unit/worker/graph_lookup_doc_devset.jsonl`). Its
