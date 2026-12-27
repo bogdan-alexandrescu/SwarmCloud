@@ -17,7 +17,6 @@ import { Routed } from './screenroute'
 import type { CascadeEnv } from './cssgate'
 import { painted, resolveColour } from './marks'
 import { contrast } from './spaceprobe'
-import { HISTORY_VIEW_KEY } from '../ScheduleHistoryTimeline'
 
 const WAIT = { timeout: 4000 }
 const WIDE: CascadeEnv = { width: 1440 }
@@ -163,7 +162,6 @@ function media({ phone = false, narrow = false }: { phone?: boolean; narrow?: bo
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-  window.localStorage.removeItem(HISTORY_VIEW_KEY)
 })
 
 // ---------------------------------------------------------------------------
@@ -185,8 +183,7 @@ describe('the schedules list at 1440 (V166, V167)', () => {
 describe("one schedule's sheet (V168, V171, V239, V242, V243)", () => {
   it('V168: lets a firing’s partial cost wrap in its cell instead of clipping it and scrolling the table', async () => {
     // MUTATION: `.sc-spend { white-space: nowrap }` back.
-    // The firings' table, behind the History tab's toggle since archived issue 1109.
-    window.localStorage.setItem(HISTORY_VIEW_KEY, 'table')
+    // The firings' table is the sheet's default view (`?firings=` absent).
     await mountSchedules('schedule=sch_a', schedulesRoutes())
     const row = await waitFor(() => {
       const el = document.querySelector<HTMLElement>('tr[data-firing="sch_a:1"]')

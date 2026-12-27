@@ -46,7 +46,7 @@ import { tokenCount } from './measure'
 import { Absent, Mark, UtilRow, type MarkKind } from './primitives'
 import { checkpointsLine, checkpointsSay, type CheckpointCount } from './CheckpointsPane'
 import { useCheckpointListing, useRead, type CheckpointListing } from './RunFiles'
-import { prefillTask } from './submitPrefill'
+import { prefillTask, taskPrefillAddress } from './submitPrefill'
 import { Screen, timeAgo, type ScreenReading } from './Shell'
 import { StagedInputs } from './StagedInputs'
 import { StopRun } from './StopRun'
@@ -1156,7 +1156,7 @@ function RunAgain({ task }: { task: Task }) {
   return (
     <ButtonLink
       size="sm"
-      href={addressToPath('work/new')}
+      href={addressToPath(taskPrefillAddress({ profile: task.runner_profile, repositoryUrl: task.repository_url ?? '' }))}
       data-run-again=""
       title={`Open Submit with ${task.runner_profile}, this agent's prompt and its repository filled in.`}
       onClick={() => prefillTask({ profile: task.runner_profile, prompt, repositoryUrl: task.repository_url ?? '' })}

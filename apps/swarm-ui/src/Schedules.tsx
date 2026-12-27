@@ -22,7 +22,7 @@
  * run, a task, a workflow -- and is listed in Work like any other; this
  * screen lists the thing that makes it, and links each firing to its work.
  */
-import { Fragment, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { Fragment, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { AllTenantsSchedules } from './AdminSchedules'
 import {
   deleteSchedule,
@@ -47,7 +47,8 @@ import type { RepoRecord } from './RepositoriesData'
 import { Button, Dialog, EmptyState, Segmented, Tag, buttonClass } from './components'
 import { Info } from './AccountsVerdict'
 import { APPROVALS_ADDRESS, APPROVAL_KIND, approvalAddress } from './approvalPaths'
-import { ScheduleDetail, detailTabOf } from './ScheduleDetail'
+import { DETAIL_TABS, ScheduleDetail, detailTabOf } from './ScheduleDetail'
+import { pageOf } from './ScheduleHistoryTimeline'
 import { NewSchedule } from './ScheduleEdit'
 import { servedTier } from './ScheduleTemplates'
 import { useRoleGate } from './roleGate'
@@ -57,11 +58,12 @@ import { useNow } from './useNow'
 import { InApp } from './InApp'
 import { InfoTip } from './InfoTip'
 import { ALL_TENANTS_SCHEDULES, NEW_SCHEDULE, SCHEDULES_ADDRESS, scheduleAddress } from './schedulePaths'
+import { LinkNotice, RouteParamsContext } from './routeParam'
 import { rememberScheduleNames } from './scheduleNames'
 import { ScheduleSources, SourcesSwitch, proposesOf } from './ScheduleSources'
 import './styles/schedules.css'
 import './styles/automate-landing.css'
-import { readParam } from './routeParams'
+import { readParam, refusedPairs, writeRouteParam } from './routeParams'
 import './styles/automate-cards.css'
 
 export { InApp } from './InApp'
@@ -648,6 +650,16 @@ const FILTERS: readonly { key: Exclude<Filter, 'all'>; label: string; words: rea
   { key: 'never_fired', label: 'Never fired', words: ['never_fired'] },
 ]
 
+/**
+ * THE LIST'S STATE WORD AS THE ADDRESS CARRIES IT (`?state=paused`, issue
+ * 524 row 1): a filter's key, read strictly; null for none and for a value
+ * that is no filter word (which the page names, 'Ignored state=<x>').
+ */
+export function filterOf(raw: string | null): Exclude<Filter, 'all'> | null {
+  const hit = FILTERS.find((f) => f.key === raw)
+  return hit === undefined ? null : hit.key
+}
+
 /** An outcome's mark; a word the tick may add later is drawn as itself, unmarked by tone. */
 const OUTCOME_TONE: Readonly<Record<string, string>> = { succeeded: 'ok', failed: 'bad', partial: 'warn', skipped: 'info' }
 
@@ -767,7 +779,7 @@ function Outcome({ outcome }: { outcome: string | null }) {
   )
 }
 
-function ScheduleCard({ s, names, mine, go, open, now }: { s: Listed; names: ReadonlyMap<string, string> | null; mine: ApprovalItem[]; go: (to: string) => void; open: string | null; now: number }) {
+function ScheduleCard({ s, names, mine, go, open, now, state }: { s: Listed; names: ReadonlyMap<string, string> | null; mine: ApprovalItem[]; go: (to: string) => void; open: string | null; now: number; state: string | null }) {
   const ask = s.state_word === undefined ? undefined : ASKS[s.state_word]
   const lastAt = s.last_firing === null ? null : s.last_firing.ended_at ?? s.last_firing.slot
   return (
@@ -807,7 +819,7 @@ function ScheduleCard({ s, names, mine, go, open, now }: { s: Listed; names: Rea
             <Outcome outcome={s.last_firing.outcome} /> {lastAt !== null && <span title={localTime(lastAt)}>{timeAgo(lastAt, now)}</span>}
           </span>
         )}
-        <InApp go={go} to={scheduleAddress(s.schedule_id)} className={`acd-manage ${buttonClass({ kind: 'secondary', size: 'sm' })}`} current={s.schedule_id === open}>
+        <InApp go={go} to={scheduleAddress(s.schedule_id, { state })} className={`acd-manage ${buttonClass({ kind: 'secondary', size: 'sm' })}`} current={s.schedule_id === open}>
           Manage
         </InApp>
       </div>
@@ -816,7 +828,7 @@ function ScheduleCard({ s, names, mine, go, open, now }: { s: Listed; names: Rea
 }
 
 /** The card grid, the ones that ask for something first, then by name as the API lists them. */
-function ScheduleCards({ rows, names, inbox, go, open }: { rows: Listed[]; names: ReadonlyMap<string, string> | null; inbox: ApprovalItem[] | null; go: (to: string) => void; open: string | null }) {
+function ScheduleCards({ rows, names, inbox, go, open, state }: { rows: Listed[]; names: ReadonlyMap<string, string> | null; inbox: ApprovalItem[] | null; go: (to: string) => void; open: string | null; state: string | null }) {
   const now = useNow()
   const grid = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -830,7 +842,7 @@ function ScheduleCards({ rows, names, inbox, go, open }: { rows: Listed[]; names
   return (
     <div className="acd-grid" ref={grid}>
       {sorted.map((s) => (
-        <ScheduleCard key={s.schedule_id} s={s} names={names} mine={itemsOf(inbox, s.schedule_id)} go={go} open={open} now={now} />
+        <ScheduleCard key={s.schedule_id} s={s} names={names} mine={itemsOf(inbox, s.schedule_id)} go={go} open={open} now={now} state={state} />
       ))}
     </div>
   )
@@ -1023,8 +1035,7 @@ interface Landing {
   notServed: boolean
 }
 
-function SchedulesBody({ d, go, scopeSwitch, open }: { d: Landing; go: (to: string) => void; scopeSwitch: ReactNode; open: string | null }) {
-  const [filter, setFilter] = useState<Filter>('all')
+function SchedulesBody({ d, go, scopeSwitch, open, filter, setFilter }: { d: Landing; go: (to: string) => void; scopeSwitch: ReactNode; open: string | null } & ListFilter) {
   const rows = d.schedules
   useEffect(() => rememberScheduleNames(rows), [rows])
   const repos = d.repos
@@ -1079,7 +1090,7 @@ function SchedulesBody({ d, go, scopeSwitch, open }: { d: Landing; go: (to: stri
         <span className="acd-grow" />
         {newSchedule}
       </div>
-      <ScheduleCards rows={shown} names={names} inbox={inbox.items} go={go} open={open} />
+      <ScheduleCards rows={shown} names={names} inbox={inbox.items} go={go} open={open} state={filter === 'all' ? null : filter} />
     </div>
   )
 }
@@ -1150,53 +1161,104 @@ async function loadListAndRepos(): Promise<Result<Landing>> {
   return { ...list, data: { schedules: served.schedules, tenant_id: served.tenant_id, summary: served.summary ?? null, repos, inbox, notServed: false } }
 }
 
+/** The list's state filter and its writer, handed from the screen to the list wherever it is drawn. */
+interface ListFilter {
+  filter: Filter
+  setFilter: (f: Filter) => void
+}
+
+/** A `page=` or `hpage=` value the pagers take: a positive integer. */
+const isPage = (raw: string) => pageOf(raw) !== null
+
 export function SchedulesScreen({ view, go }: { view: string | null; go: (to: string) => void }) {
-  const scheduleId = scheduleOf(view)
-  if (scheduleId === NEW_SCHEDULE) return <NewSchedule go={go} type={scheduleTypeOf(readParam('automate/schedules', view, 'type'))} />
+  // THE ROUTE IS THE ONE SOURCE (issue 524): the view App's router holds,
+  // read through the context; a screen mounted on its own reads its prop.
+  const route = useContext(RouteParamsContext)
+  const here = route === null ? view : route.view
+  // THE LIST'S STATE WORD IS THE ROUTE'S (row 1): written in place (a filter
+  // is not a page), kept when a schedule opens (the card's link carries it)
+  // and on a reload (paths.ts keeps it beside the id). With no router, the
+  // screen's own state, so the filter still works.
+  const [localFilter, setLocalFilter] = useState<Filter>('all')
+  const routed = filterOf(readParam('automate/schedules', here, 'state'))
+  const filter: Filter = route === null ? localFilter : routed ?? 'all'
+  const setFilter = (f: Filter) => {
+    if (route === null) return setLocalFilter(f)
+    const next = writeRouteParam('automate/schedules', here, 'state', f === 'all' ? null : f)
+    if (next !== (here ?? '').replace(/^\?/, '')) route.onView(next, { push: false })
+  }
+  const listState = filter === 'all' ? null : filter
+  const scheduleId = scheduleOf(here)
+  if (scheduleId === NEW_SCHEDULE) return <NewSchedule go={go} type={scheduleTypeOf(readParam('automate/schedules', here, 'type'))} />
   if (scheduleId !== null) {
-    const tab = readParam('automate/schedules', view, 'tab')
-    if (readParam('automate/schedules', view, 'edit')) return <ScheduleDetail scheduleId={scheduleId} go={go} tab={detailTabOf(tab)} editing />
+    const tab = readParam('automate/schedules', here, 'tab')
+    // WHAT THE SHEET WILL NOT TAKE IS SAID ONCE (row 6): a tab it has not,
+    // a page that is no positive integer, a state that is no filter word.
+    const refused = refusedPairs(
+      here,
+      {
+        state: (raw) => filterOf(raw) !== null,
+        tab: (raw) => (DETAIL_TABS as readonly string[]).includes(raw),
+        firings: (raw) => raw === 'table' || raw === 'timeline',
+        page: isPage,
+        hpage: isPage,
+      },
+      'automate/schedules',
+    )
+    const notice = refused.length === 0 ? null : <LinkNotice notice={{ kind: 'ignored', pairs: refused }} />
+    if (readParam('automate/schedules', here, 'edit')) {
+      return (
+        <>
+          {notice}
+          <ScheduleDetail scheduleId={scheduleId} go={go} tab={detailTabOf(tab)} listState={listState} editing />
+        </>
+      )
+    }
     // ONE SCHEDULE OPENS IN A SIDE SHEET OVER THE LIST (frame A2): the list
     // stays drawn and in view on the left at desktop width; on a phone the
-    // sheet is the page (automate-sheet.css).
+    // sheet is the page (automate-sheet.css). The list drawn under it is
+    // filtered by the same state word.
     return (
       <div className="as-over" data-sheet={scheduleId}>
         <div className="as-under">
-          <ScheduleListScreen go={go} scopeSwitch={null} open={scheduleId} />
+          <ScheduleListScreen go={go} scopeSwitch={null} open={scheduleId} filter={filter} setFilter={setFilter} />
         </div>
-        <ScheduleDetail scheduleId={scheduleId} go={go} tab={detailTabOf(tab)} />
+        <ScheduleDetail scheduleId={scheduleId} go={go} tab={detailTabOf(tab)} listState={listState} notice={notice} />
       </div>
     )
   }
-  return <ScheduleLists scope={scopeOf(view)} proposes={proposesOf(view)} go={go} />
+  // A state word that is no filter is said once over the list (row 1).
+  const listRefused = refusedPairs(here, { state: (raw) => filterOf(raw) !== null }, 'automate/schedules')
+  return <ScheduleLists scope={scopeOf(here)} proposes={proposesOf(here)} go={go} refused={listRefused} filter={filter} setFilter={setFilter} />
 }
 
-function ScheduleLists({ scope, proposes, go }: { scope: Scope; proposes: boolean; go: (to: string) => void }) {
+function ScheduleLists({ scope, proposes, go, refused, filter, setFilter }: { scope: Scope; proposes: boolean; go: (to: string) => void; refused: Array<[string, string]> } & ListFilter) {
   // WHICH LIST, AND WHETHER THE SWITCH IS DRAWN. Only an admin sees "Mine |
   // All tenants". A non-admin following a `?scope=all` link gets their own
-  // list and no switch -- the admin read is never made for them. While the
-  // session is read, a `?scope=all` page waits rather than reading the admin
-  // list for someone who may not be one; if the session read fails, it reads
-  // it anyway and the API decides. (A comment here, not above: the nav
-  // heading test follows SchedulesScreen's final `return <X />` only when
-  // nothing stands between it and the next declaration.)
+  // list and no switch -- the admin read is never made for them -- and one
+  // notice, 'Ignored scope=all' (issue 524 row 8: a silent fallback reads as
+  // "there are no other tenants"). While the session is read, a `?scope=all`
+  // page waits rather than reading the admin list for someone who may not be
+  // one; if the session read fails, it reads it anyway and the API decides.
   const admin = useSessionAdmin()
   const scopeSwitch = admin === true ? <ScopeSwitch scope={scope} go={go} /> : null
   if (scope === 'all' && admin === null) return <PageHead title="Schedules" />
   if (scope === 'all' && admin !== false) return <AllTenantsSchedules go={go} scopeSwitch={scopeSwitch} />
+  const pairs: Array<[string, string]> = scope === 'all' ? [['scope', 'all'], ...refused] : refused
+  const notice = pairs.length === 0 ? null : <LinkNotice notice={{ kind: 'ignored', pairs }} />
   // `?proposes=1`: the workspace's schedules that propose (ScheduleSources.tsx).
-  if (proposes) return <ScheduleSources go={go} />
-  return <ScheduleListScreen go={go} scopeSwitch={scopeSwitch} />
+  if (proposes) return <>{notice}<ScheduleSources go={go} /></>
+  return <>{notice}<ScheduleListScreen go={go} scopeSwitch={scopeSwitch} filter={filter} setFilter={setFilter} /></>
 }
 
-function ScheduleListScreen({ go, scopeSwitch, open = null }: { go: (to: string) => void; scopeSwitch: ReactNode; open?: string | null }) {
+function ScheduleListScreen({ go, scopeSwitch, open = null, filter, setFilter }: { go: (to: string) => void; scopeSwitch: ReactNode; open?: string | null } & ListFilter) {
   return (
     <Screen
       title="Schedules"
       load={loadListAndRepos}
       summary={(d) => (d.notServed ? 'schedules: — not served by this deployment' : `${pluralise(d.schedules.length, 'schedule')} · workspace ${d.tenant_id}`)}
     >
-      {(d) => <SchedulesBody d={d} go={go} scopeSwitch={scopeSwitch} open={open} />}
+      {(d) => <SchedulesBody d={d} go={go} scopeSwitch={scopeSwitch} open={open} filter={filter} setFilter={setFilter} />}
     </Screen>
   )
 }

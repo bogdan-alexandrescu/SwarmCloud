@@ -27,7 +27,7 @@ import json
 import sys
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -336,12 +336,12 @@ def test_swarm_apis_readers_accept_the_manifest_with_its_document_layer(shards, 
     raw = store.get(shards_manifest_key("one"))
     repograph.parse_manifest(raw, tenant_id=TENANT, repo_id=REPO_ID, commit_sha=_sha("one"))
     manifest = json.loads(raw)
-    assert set(territory._index_table(SimpleNamespace(manifest=manifest))) == set(
+    assert set(territory._index_table(cast(Any, SimpleNamespace(manifest=manifest)))) == set(
         territory.INDEX_LAYERS)
     broken = json.loads(raw)
     broken["index_shards"]["document"] = broken["document_shards"]["document"]
     with pytest.raises(territory.InvalidGraph):
-        territory._index_table(SimpleNamespace(manifest=broken))
+        territory._index_table(cast(Any, SimpleNamespace(manifest=broken)))
 
 
 def test_the_sweep_keeps_every_document_blob(shards, tmp_path):
@@ -694,7 +694,7 @@ def test_swarm_apis_readers_accept_a_manifest_with_an_overview(shards, tmp_path)
     raw = store.get(shards_manifest_key("one"))
     assert json.loads(raw)["markdown_shards"]["overview"]
     repograph.parse_manifest(raw, tenant_id=TENANT, repo_id=REPO_ID, commit_sha=_sha("one"))
-    territory._index_table(SimpleNamespace(manifest=json.loads(raw)))
+    territory._index_table(cast(Any, SimpleNamespace(manifest=json.loads(raw))))
     swept = shards.sweep(store, tenant_id=TENANT, repo_id=REPO_ID, grace=timedelta(0))
     assert swept["deleted"] == 0, swept
     assert shards.read_markdown(store, tenant_id=TENANT, repo_id=REPO_ID,

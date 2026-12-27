@@ -186,7 +186,7 @@ describe('QA-032: a row is not a button around another button', () => {
       // MUTATION: put the copy button back inside the element that opens the row.
       expect(el.querySelector('button, [tabindex], a[href], input, select')).toBeNull()
     }
-    const open = within(first).getByRole('button', { name: opener(a.id) })
+    const open = within(first).getByRole('link', { name: opener(a.id) })
     const copy = within(first).getByRole('button', { name: `Copy task id ${a.id}` })
     expect(open.contains(copy)).toBe(false)
     // MUTATION: drop the keyboard from the open button -- a click (which is
@@ -195,7 +195,7 @@ describe('QA-032: a row is not a button around another button', () => {
     fireEvent.click(open)
     expect(opened).toEqual([a.id])
     // Live lists the newer submission first, so `b` is the top row.
-    const top = within(rowEl(b.id)).getByRole('button', { name: opener(b.id) })
+    const top = within(rowEl(b.id)).getByRole('link', { name: opener(b.id) })
     top.focus()
     fireEvent.keyDown(top, { key: 'ArrowDown' })
     expect(document.activeElement).toBe(open)

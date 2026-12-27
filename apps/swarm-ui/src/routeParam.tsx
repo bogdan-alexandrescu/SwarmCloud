@@ -90,6 +90,22 @@ export function useRouteParam<T>(name: string, opts: RouteParamOptions<T>): [T, 
 }
 
 /**
+ * `useRouteParam` for a component also drawn where no route is (issue 522:
+ * the checkpoint browser, the Logs pane): inside a RouteParamsProvider the
+ * key is the route's, as `useRouteParam` reads and writes it; with none it is
+ * the component's own state, which starts at the fallback, so the control
+ * still works.
+ */
+export function useRouteParamOrLocal<T>(name: string, opts: RouteParamOptions<T>): [T, (value: T | null) => void] {
+  const ctx = useContext(RouteParamsContext)
+  const routed = useRouteParam(name, opts)
+  const fallback = opts.fallback
+  const [local, setLocal] = useState<T>(fallback)
+  const setOwn = useCallback((next: T | null) => setLocal(next === null ? fallback : next), [fallback])
+  return ctx === null ? [local, setOwn] : routed
+}
+
+/**
  * THE ONE LINK NOTICE: 'Ignored x=y' or '<Thing> in this link not found.',
  * drawn as the Pools and Pool limits link notices are (`warn-text`, a status).
  * Its notice is the one given, else the provider's.
@@ -117,4 +133,27 @@ export function LinkNotice({ notice, onDismiss }: Readonly<{ notice?: LinkNotice
       </Button>
     </div>
   )
+}
+
+/**
+ * SEVERAL KEYS OF THE ROUTE IN ONE WRITE (issue 526): `write(patch, push)`
+ * sets each key of `patch` (null or '' removes it) and hands the router ONE
+ * new view, so an interaction that moves several keys is one history step or
+ * one in-place replace, never one per key. `view` is the route's query; with
+ * no provider it is '' and `write` does nothing.
+ */
+export function useRouteWrite(): { view: string; write: (patch: Readonly<Record<string, string | null>>, push: boolean) => void } {
+  const ctx = useContext(RouteParamsContext)
+  const view = ctx?.view ?? ''
+  const onView = ctx?.onView
+  const write = useCallback(
+    (patch: Readonly<Record<string, string | null>>, push: boolean) => {
+      if (onView === undefined) return
+      let next = view
+      for (const [k, v] of Object.entries(patch)) next = writeRaw(next, k, v === '' ? null : v)
+      if (next !== view) onView(next, { push })
+    },
+    [onView, view],
+  )
+  return { view, write }
 }

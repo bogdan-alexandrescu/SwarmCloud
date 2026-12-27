@@ -18,10 +18,11 @@
  * THE SERVER MUST SERVE index.html FOR EVERY PATH. images/swarm-ui/nginx.conf
  * already does (`try_files $uri $uri/ /index.html`); `/v1/*` never reaches it.
  */
-import { AGENT_TABS, RECENT_STATES, agentList, agentListQuery, listFlags, parseAgentList, type AgentList, type AgentTab, type RecentState } from './agentlist'
+import { AGENT_TABS, RECENT_STATES, agentList, agentListQuery, listFlags, parseAgentList, withoutListAddress, type AgentList, type AgentTab, type RecentState } from './agentlist'
 import { HELP, HELP_GROUPS, HELP_ROUTE, type TopicId } from './help'
-import { decodeSegment, type LinkNoticeData } from './routeParams'
-import { isWorkspaceScoped, linkWorkspace, withWorkspace, workspaceIn } from './workspaceAddress'
+import { RESERVED_KEYS, decodeSegment, splitQuery, type LinkNoticeData } from './routeParams'
+import { workspacePartRefused } from './workspacePaths'
+import { WORKSPACE_KEY, isWorkspaceScoped, linkWorkspace, withWorkspace, workspaceIn } from './workspaceAddress'
 
 /** The non-section addresses this file knows by name. */
 /**
@@ -30,6 +31,12 @@ import { isWorkspaceScoped, linkWorkspace, withWorkspace, workspaceIn } from './
  * when the item was opened from the board (plans-pipeline §2.1).
  */
 const APPROVAL_PATH_KEYS: readonly string[] = ['kind', 'from', 'source', 'state', 'waits']
+// THE KEYS ONE SCHEDULE'S PATH KEEPS beside its id (issue 524): its tab, the
+// list's state filter drawn under the sheet, and the Firings view and both
+// pagers, so a reload or a link lands on the same view. The editor
+// (`/edit`) keeps only the tab and the list's filter.
+const SCHEDULE_PATH_KEYS: readonly string[] = ['tab', 'state', 'firings', 'page', 'hpage']
+const SCHEDULE_EDIT_PATH_KEYS: readonly string[] = ['tab', 'state']
 
 export const SUBMIT_ADDRESS = 'submit'
 /**
@@ -54,6 +61,28 @@ const OLD_API_READS_PATHS: readonly string[] = ['/reference', '/api-reads']
  */
 export const GITHUB_CALLBACK_ADDRESS = 'onboarding/github/callback'
 export const GITHUB_CALLBACK_PATH = '/onboarding/github/callback'
+
+/** The callback's `code`, `state` and `error` as the address carried them, each null when absent. */
+export interface GitHubCallbackParams {
+  readonly code: string | null
+  readonly state: string | null
+  readonly error: string | null
+}
+
+/**
+ * THE CALLBACK'S QUERY, READ BY APP AS IT FIRST RENDERS (issue 526), before
+ * its normalise effect rewrites the bar to the bare path: a page that mounts
+ * later (behind a takeover, after a suspension) is handed what the link
+ * carried instead of reading a bar already scrubbed. Null on any other path,
+ * so no other page's `code` or `state` is ever held. Never logged.
+ */
+export function githubCallbackFrom(pathname: string, search: string): GitHubCallbackParams | null {
+  let path = pathname
+  while (path.endsWith('/')) path = path.slice(0, -1)
+  if (path !== GITHUB_CALLBACK_PATH) return null
+  const q = new URLSearchParams(search)
+  return { code: q.get('code'), state: q.get('state'), error: q.get('error') }
+}
 
 /**
  * ADMIN › SETUP'S ONE-TIME LINK (DAYONE-SETUP-UI-5B; part of archived issue 2688): swarm-api
@@ -169,25 +198,74 @@ export function secretsLinkView(query: string): string {
     kept.set(key, v)
     return v
   }
-  const scope = take('scope', (v) => v === 'workspace' || v === 'personal' || v === 'repository')
-  const repo = scope === 'repository' ? take('repo', (v) => SECRETS_ID.test(v)) : null
-  const dest = repo !== null ? take('dest', (v) => v === 'agents' || v === 'actions') : null
+  // Add a secret's sheet and its step (issue 526), when no form is named.
+  const takeAdd = () => {
+    if (take('add', SECRETS_SHAPES.add) === null) return false
+    take('step', SECRETS_SHAPES.step)
+    return true
+  }
+  const scope = take('scope', SECRETS_SHAPES.scope)
+  const repo = scope === 'repository' ? take('repo', SECRETS_SHAPES.repo) : null
+  const dest = repo !== null ? take('dest', SECRETS_SHAPES.dest) : null
   if (dest === 'actions') {
-    take('name', (v) => SECRETS_NAME.test(v))
-    take('env', (v) => v.length <= 255)
+    const named = take('name', SECRETS_SHAPES.name) !== null
+    take('env', SECRETS_SHAPES.env)
+    if (!named) takeAdd()
     return kept.toString()
   }
-  const action = take('action', (v) => v === 'add' || v === 'rotate')
-  if (action === 'rotate') take('name', (v) => SECRETS_NAME.test(v))
+  const action = take('action', SECRETS_SHAPES.action)
+  if (action === 'rotate') take('name', SECRETS_SHAPES.name)
   let form = action !== null
   if (action === null && scope !== 'repository') {
-    form = take('runner_key', (v) => SECRETS_ID.test(v)) !== null || take('key', (v) => v === 'typesafe') !== null
+    form = take('runner_key', SECRETS_SHAPES.runner_key) !== null || take('key', SECRETS_SHAPES.key) !== null
   }
-  if (!form && take('add', (v) => v === 'secret') !== null) take('consumer', (v) => SECRETS_CONSUMER.test(v))
+  if (!form && takeAdd()) take('consumer', SECRETS_SHAPES.consumer)
   // Browser logins, the page's second tab (GA-MOVE-VIEWS), only when nothing
   // else is named: a scope, a link's form or an add is on the first tab.
   if (kept.toString() === '' && given.get('view') === SECRETS_LOGINS_VIEW) return `view=${SECRETS_LOGINS_VIEW}`
   return kept.toString()
+}
+
+/** Add a secret's wizard step, 1 to 4 (`step`, issue 526); null for any other. */
+export function secretsWizardStep(raw: string): number | null {
+  return /^[1-4]$/.test(raw) ? Number(raw) : null
+}
+
+/** Each key `secretsLinkView` keeps, and the shape its value must have. */
+const SECRETS_SHAPES = {
+  scope: (v) => v === 'workspace' || v === 'personal' || v === 'repository',
+  repo: (v) => SECRETS_ID.test(v),
+  dest: (v) => v === 'agents' || v === 'actions',
+  name: (v) => SECRETS_NAME.test(v),
+  env: (v) => v.length <= 255,
+  action: (v) => v === 'add' || v === 'rotate',
+  runner_key: (v) => SECRETS_ID.test(v),
+  key: (v) => v === 'typesafe',
+  add: (v) => v === 'secret',
+  step: (v) => secretsWizardStep(v) !== null,
+  consumer: (v) => SECRETS_CONSUMER.test(v),
+  view: (v) => v === SECRETS_LOGINS_VIEW,
+} as const satisfies Readonly<Record<string, (v: string) => boolean>>
+
+/**
+ * THE KEYS OF A SECRETS-PAGE QUERY THAT WERE REFUSED (issue 526): a key the
+ * page does not take, or one of its keys with a value of the wrong shape, so
+ * the page says 'Ignored <key>' once instead of opening its default silently.
+ * KEYS ONLY, NEVER A VALUE: the query may be a one-time link's, whose name
+ * and token must never be shown or written, so the notice names the key
+ * alone (`ignored-keys`). The link's token `t`, every other reserved
+ * sign-in key and the workspace (`workspaceAddress.ts`) are never named. A known key dropped only because another
+ * key's form leaves it out (an add link's `name`) is not refused.
+ */
+export function secretsLinkRefused(query: string): LinkNoticeData | undefined {
+  const keys: string[] = []
+  for (const [k, v] of new URLSearchParams(query)) {
+    if (v === '' || RESERVED_KEYS.includes(k) || k === WORKSPACE_KEY || keys.includes(k)) continue
+    const shapes: Readonly<Record<string, (v: string) => boolean>> = SECRETS_SHAPES
+    const shape = Object.prototype.hasOwnProperty.call(shapes, k) ? shapes[k] : undefined
+    if (shape === undefined || !shape(v)) keys.push(k)
+  }
+  return keys.length === 0 ? undefined : { kind: 'ignored-keys', keys }
 }
 
 /** A catalogue consumer's name, `<kind>:<name>` (`mcp:kb`, `profile:claude-code`); the page checks it against the catalogue. */
@@ -244,8 +322,11 @@ const QA_LINK_PATH = /^\/qa-targets\/[^/]+\/(credential|challenge-bypass)$/
  * targets, as Config proposal E's S9b draws its breadcrumb, so its address
  * rides on that tab's query as `qarun=<id>`, the way a repository does.
  */
-export function qaRunAddress(groupId: string): string {
-  return `config/repositories?${new URLSearchParams({ qarun: groupId }).toString()}`
+export function qaRunAddress(groupId: string, env: string | null = null): string {
+  // The environment picked on the page rides beside it (`?env=`, issue 523).
+  const q = new URLSearchParams({ qarun: groupId })
+  if (env !== null && env !== '') q.set('env', env)
+  return `config/repositories?${q.toString()}`
 }
 
 /** The scopes a key link may name; anything else is dropped, not guessed at. */
@@ -491,6 +572,13 @@ export function workspacePagePathTenant(path: string): string | null | undefined
  */
 const PLUGIN_PAGE_SECTIONS: readonly string[] = ['admin', 'config']
 
+/** A plugin page's `?tab=` (issue 526), the one key its address carries; '' for Add plugin or none. */
+function pluginTabQuery(page: string, query: string): string {
+  if (page === 'add') return ''
+  const tab = new URLSearchParams(query).get('tab')
+  return tab === null || tab === '' ? '' : `?${new URLSearchParams({ tab }).toString()}`
+}
+
 /** A plugin page's segments (`admin`, `plugins`, `<add or id>`), or null for anything else. */
 function pluginPageSegments(seg: readonly string[]): [string, string] | null {
   const [section, tab, page] = seg
@@ -575,6 +663,12 @@ const WORK_TAB_PATHS: Readonly<Record<string, string>> = {
 const GROUP_IDS: readonly string[] = HELP_GROUPS.map((g) => g.id)
 
 /** The Help group a topic is drawn under, or null for a topic this build lacks. */
+/** Help's search as the query it rides in (`?q=lease`, issue 526), or '' for none. */
+export function helpSearchQuery(query: string): string {
+  const q = new URLSearchParams(query.replace(/^\?/, '')).get('q')
+  return q === null || q === '' ? '' : `?${new URLSearchParams({ q }).toString()}`
+}
+
 export function helpGroupOf(topic: string): string | null {
   const t = (HELP as Readonly<Record<string, { group: string } | undefined>>)[topic as TopicId]
   return t === undefined ? null : t.group
@@ -614,6 +708,20 @@ export function agentListSearch(list: AgentList): string {
   return q.toString()
 }
 
+/**
+ * THE AGENTS ROUTE'S VIEW off a path's query (issue 522): every key but the
+ * list address's own (state and toggles) and the reserved sign-in and
+ * one-time link keys, in the order written. The same on the list and on an
+ * open agent's pane (agentRoute.tsx).
+ */
+export function agentRouteView(query: string): string {
+  return splitQuery('work/running', withoutListAddress(query)).kept
+}
+
+function joinQuery(...parts: string[]): string {
+  return parts.filter((p) => p !== '').join('&')
+}
+
 /** The list a path's query names, with the tab the path carries. */
 function listFromQuery(tab: AgentTab, query: string): AgentList {
   const state = new URLSearchParams(query).get('state')
@@ -646,7 +754,12 @@ export const REPO_TABS: readonly string[] = ['graph', 'impact', 'test-map', 'hot
  * tab opens on, and the Graph view and symbol search a Test map row opens
  * (`view=tests&q=<directory>`, QA G4-09).
  */
-const REPO_TAB_QUERY: readonly string[] = ['pr', 'view', 'q']
+const REPO_TAB_QUERY: readonly string[] = [
+  'pr', 'view', 'q',
+  // Impact's asked commit; the Graph's picked module and symbol, its view
+  // options and drawing; the Test map's path lookup (issue 526 rows 15-24).
+  'commit', 'node', 'symbol', 'colour', 'cluster', 'open', 'depth', 'dir', 'heat', 'hide', 'zoom', 'drawing', 'path',
+]
 
 /**
  * The path for an address. `agentTab` is the list an open agent sits in
@@ -767,15 +880,17 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
   const seg = bare.split('/')
 
   // One agent: `work/task/<id>[/<pane>]` -> `/agents/<tab>/<id>[/<pane>]`.
+  // Its view (the Agents route's query, issue 522) rides after it.
   if (seg[0] === 'work' && seg[1] === 'task' && seg.length > 2) {
-    return `/agents/${agentTab}/${seg.slice(2).join('/')}`
+    return withQuery(`/agents/${agentTab}/${seg.slice(2).join('/')}`, agentRouteView(query))
   }
   // The agent list: `work/running/recent/failed?group=wf` ->
   // `/agents/recent?state=failed&group=wf`.
   if (seg[0] === 'work' && seg[1] === 'running' && isAgentTab(seg[2])) {
     const list = parseAgentList(seg.slice(2), query)
     if (list === null) return seg[3] === undefined ? `/agents/${seg[2]}` : `/agents/${seg[2]}?state=${seg[3]}`
-    const search = agentListSearch(list)
+    // The list's own query, then the route's view (issue 522).
+    const search = joinQuery(agentListSearch(list), agentRouteView(query))
     return search === '' ? `/agents/${list.tab}` : `/agents/${list.tab}?${search}`
   }
   // One workflow rides on the list's query as `wf=<id>`; the rest is its filters.
@@ -823,8 +938,12 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
       // New schedule's preselected type rides as `?type=` (a starter card's Use).
       const type = id === 'new' ? scheduleTypeOf(q.get('type')) : null
       if (type !== null) return `${base}?${new URLSearchParams({ type }).toString()}`
-      const tab = q.get('tab')
-      return tab === null || tab === '' ? base : `${base}?${new URLSearchParams({ tab }).toString()}`
+      const kept = new URLSearchParams()
+      for (const k of q.get('edit') === '1' ? SCHEDULE_EDIT_PATH_KEYS : SCHEDULE_PATH_KEYS) {
+        const v = q.get(k)
+        if (v !== null && v !== '') kept.set(k, v)
+      }
+      return kept.toString() === '' ? base : `${base}?${kept.toString()}`
     }
   }
   // One inbox item rides on the page's query as `approval=<id>`: `/automate/approvals/<id>`,
@@ -848,7 +967,11 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
   if (bare === 'config/repositories' && query !== '') {
     const q = new URLSearchParams(query)
     const qarun = q.get('qarun')
-    if (qarun !== null && qarun !== '') return `/qa-runs/${encodeURIComponent(qarun)}`
+    if (qarun !== null && qarun !== '') {
+      const env = q.get('env')
+      const base = `/qa-runs/${encodeURIComponent(qarun)}`
+      return env === null || env === '' ? base : `${base}?${new URLSearchParams({ env }).toString()}`
+    }
     const page = q.get('page')
     const repo = q.get('repo')
     // Register keeps the repository a dashed card picked (REPOS-FOLLOWUPS), so
@@ -858,23 +981,26 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
     if (page === 'permissions') return `${REPOSITORIES_PATH}/tokens/permissions`
     if (repo !== null && repo !== '') {
       const tab = q.get('tab')
-      const base = `${REPOSITORIES_PATH}/${encodeURIComponent(repo)}`
-      if (tab === null || !REPO_TABS.includes(tab)) return base
+      const repoBase = `${REPOSITORIES_PATH}/${encodeURIComponent(repo)}`
+      const base = tab === null || !REPO_TABS.includes(tab) ? repoBase : `${repoBase}/${tab}`
       const rest = new URLSearchParams()
       for (const k of REPO_TAB_QUERY) {
         const v = q.get(k)
         if (v !== null) rest.set(k, v)
       }
-      return rest.toString() === '' ? `${base}/${tab}` : `${base}/${tab}?${rest.toString()}`
+      // A query kept from a bad tab rides on the repository itself (issue 526 row 14).
+      return rest.toString() === '' ? base : `${base}?${rest.toString()}`
     }
   }
   // Help: a topic lands at its group's page, scrolled to it; a group is a page.
   if (seg[0] === HELP_ROUTE && seg.length > 1) {
     const tail = seg.slice(1).join('/')
-    if (GROUP_IDS.includes(tail)) return `/help/${tail}`
+    // The search (`?q=`, issue 526) rides before the topic's fragment.
+    const q = helpSearchQuery(query)
+    if (GROUP_IDS.includes(tail)) return `/help/${tail}${q}`
     const group = helpGroupOf(tail)
     // An unknown topic keeps its name, so the page can say which was asked for.
-    return group === null ? `/help/${tail}` : `/help/${group}#${tail}`
+    return group === null ? `/help/${tail}${q}` : `/help/${group}${q}#${tail}`
   }
   if (bare === GITHUB_CALLBACK_ADDRESS) return GITHUB_CALLBACK_PATH
   // The secrets page keeps its action and name and nothing else, so an
@@ -891,13 +1017,16 @@ function pathOf(address: string, agentTab: AgentTab): string | null {
     return tab === null || tab === 'people' ? base : `${base}?tab=${tab}`
   }
   // The workspace in hand's page, not yet named: only its tab rides along.
+  // The list itself keeps its A to Z order (`?order=name`, issue 527).
   if (bare === WORKSPACES_ADDRESS && query !== '') {
     const tab = workspaceTabIn(query)
-    return tab === null ? WORKSPACES_PATH : `${WORKSPACES_PATH}?tab=${tab}`
+    if (tab !== null) return `${WORKSPACES_PATH}?tab=${tab}`
+    return new URLSearchParams(query).get('order') === 'name' ? `${WORKSPACES_PATH}?order=name` : WORKSPACES_PATH
   }
-  // A plugin catalogue's pages: the segment is already encoded in the address.
+  // A plugin catalogue's pages: the segment is already encoded in the address;
+  // a plugin page's tab rides after it (issue 526).
   const pluginPage = pluginPageSegments(seg)
-  if (pluginPage !== null) return `/${pluginPage[0]}/plugins/${pluginPage[1]}`
+  if (pluginPage !== null) return `/${pluginPage[0]}/plugins/${pluginPage[1]}${pluginTabQuery(pluginPage[1], query)}`
   // Workspace Settings' Workspace setup part is a path of its own.
   if (bare === 'config/workspace' && new URLSearchParams(query).get('part') === 'setup') return WORKSPACE_SETUP_PATH
   const fixed = FIXED[bare]
@@ -957,24 +1086,26 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     if (isAgentTab(tab)) {
       const rest = seg.slice(2)
       const list = listFromQuery(tab, query)
+      // THE ROUTE'S VIEW (issue 522): every other key the query names -- the
+      // list's filters, the pane's own keys, the theater
+      // (`/agents/<tab>/<id>/browser?theater=1`, live-browser.md §6) and the
+      // workflow it follows -- rides on the address after the list's.
+      const view = agentRouteView(query)
       if (rest.length > 0) {
         const named = list.state !== null || agentListQuery(list) !== ''
-        // THE THEATER RIDES ON THE BROWSER TAB'S QUERY (live-browser.md §6):
-        // the graph card, the hand-off banner and a shared link open
-        // `/agents/<tab>/<id>/browser?theater=1`. The rest of the query is
-        // the list's, read above.
-        const theater = rest[rest.length - 1] === 'browser' && new URLSearchParams(query).get('theater') === '1'
         const address = `work/task/${rest.join('/')}`
-        return { address: theater ? `${address}?theater=1` : address, agentTab: tab, ...(named ? { list } : {}) }
+        return { address: view === '' ? address : `${address}?${view}`, agentTab: tab, ...(named ? { list } : {}) }
       }
-      // The state is kept as written, as it always was: a misspelt one lands
-      // on the plain list through `parseAgentList`, not here.
+      // The state is kept as written, as it always was: a misspelt one opens
+      // Recent with its notice through `parseAgentList`, not here.
       const state = new URLSearchParams(query).get('state')
-      const flags = agentListQuery(list)
+      const flags = joinQuery(agentListQuery(list), view)
       const at = state === null || tab !== 'recent' ? `work/running/${tab}` : `work/running/${tab}/${state}`
       return plain(flags === '' ? at : `${at}?${flags}`)
     }
-    return seg.length === 1 ? plain('work/running') : null
+    if (seg.length !== 1) return null
+    const view = agentRouteView(query)
+    return plain(view === '' ? 'work/running' : `work/running?${view}`)
   }
 
   if (seg[0] === 'workflows' && seg.length >= 2) {
@@ -983,13 +1114,20 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     // `addressToPath` took them off: the two stay exact inverses.
     const last = seg[seg.length - 1] ?? ''
     const pane = seg.length >= 3 && WORKFLOW_PANES.includes(last) ? last : null
-    const idSegs = pane === null ? seg.slice(1) : seg.slice(1, -1)
+    // A LAST SEGMENT THAT IS NO PANE (`/workflows/wf_1/bogus`, issue 523) is a
+    // bad pane, not part of the id: the address writes an id's slash as %2F,
+    // one segment, so a raw extra segment never named a workflow. It opens the
+    // workflow's Graph, saying which pane was ignored, rather than 'no such
+    // workflow' for `wf_1/bogus`.
+    const badPane = pane === null && seg.length >= 3 ? last : null
+    const idSegs = pane === null && badPane === null ? seg.slice(1) : seg.slice(1, -1)
     const wf = decodeSegment(idSegs.join('/'))
     if (wf === null) return notFound('work/workflows', 'Workflow')
     const params = new URLSearchParams({ wf })
     if (pane !== null) params.append('tab', pane)
     for (const [k, v] of new URLSearchParams(query)) if (k !== 'wf' && (pane === null || k !== 'tab')) params.append(k, v)
-    return plain(`work/workflows?${params.toString()}`)
+    const address = `work/workflows?${params.toString()}`
+    return badPane === null ? plain(address) : { address, agentTab: null, notice: { kind: 'ignored', pairs: [['tab', badPane]] } }
   }
 
   if (seg[0] === 'runs' && seg.length >= 2) {
@@ -1015,11 +1153,18 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     const schedule = decodeSegment(seg[2])
     if (schedule === null) return notFound('automate/schedules', 'Schedule')
     const q = new URLSearchParams({ schedule })
-    const type = seg[2] === 'new' && seg.length === 3 ? scheduleTypeOf(new URLSearchParams(query).get('type')) : null
+    const given = new URLSearchParams(query)
+    const rawType = seg[2] === 'new' && seg.length === 3 ? given.get('type') : null
+    const type = scheduleTypeOf(rawType)
     if (type !== null) q.set('type', type)
-    const tab = new URLSearchParams(query).get('tab')
-    if (tab !== null && tab !== '') q.set('tab', tab)
+    for (const k of seg.length === 4 ? SCHEDULE_EDIT_PATH_KEYS : SCHEDULE_PATH_KEYS) {
+      const v = given.get(k)
+      if (v !== null && v !== '') q.set(k, v)
+    }
     if (seg.length === 4) q.set('edit', '1')
+    // A `?type=` that cannot be a type's name is dropped, and the link says so
+    // (issue 524 row 7): the form starts on its first usable type.
+    if (rawType !== null && rawType !== '' && type === null) return notFound(`automate/schedules?${q.toString()}`, 'Schedule type')
     return plain(`automate/schedules?${q.toString()}`)
   }
 
@@ -1041,7 +1186,7 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
 
   if (seg[0] === 'qa-runs' && seg.length === 2 && seg[1] !== '') {
     const group = decodeSegment(seg[1]!)
-    return group === null ? notFound(QA_LINK_ADDRESS, 'QA run') : plain(qaRunAddress(group))
+    return group === null ? notFound(QA_LINK_ADDRESS, 'QA run') : plain(qaRunAddress(group, new URLSearchParams(query).get('env')))
   }
 
   // A repository's pages: `/config/repositories/<id>/...`, and the same tail
@@ -1057,20 +1202,23 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
     const repo = decodeSegment(repoTail[0] ?? '')
     if (repo === null) return notFound('config/repositories', 'Repository')
     const tab = repoTail[1]
-    if (tab === undefined || !REPO_TABS.includes(tab)) return at({ repo })
     const extra: Record<string, string> = {}
     const given = new URLSearchParams(query)
     for (const k of REPO_TAB_QUERY) {
       const v = given.get(k)
       if (v !== null) extra[k] = v
     }
+    if (tab === undefined || tab === '' || tab === 'overview') return at({ repo, ...extra })
+    // A TAB THIS PAGE DOES NOT HAVE (issue 526 row 14) opens Overview, says
+    // so once, and keeps the query the link carried.
+    if (!REPO_TABS.includes(tab)) return { ...at({ repo, ...extra }), notice: { kind: 'ignored', pairs: [['tab', tab]] } }
     return at({ repo, tab, ...extra })
   }
 
   if (seg[0] === 'help' && seg.length >= 2) {
     const topic = hash.replace(/^#/, '')
-    // `/help/<group>#<topic>` names the topic; `/help/<group>` the page.
-    return plain(topic !== '' ? `${HELP_ROUTE}/${topic}` : `${HELP_ROUTE}/${seg.slice(1).join('/')}`)
+    // `/help/<group>#<topic>` names the topic; `/help/<group>` the page; the search rides after it.
+    return plain((topic !== '' ? `${HELP_ROUTE}/${topic}` : `${HELP_ROUTE}/${seg.slice(1).join('/')}`) + helpSearchQuery(query))
   }
 
   // The callback's query (`code`, `state`, `error`) is dropped HERE, so the
@@ -1086,12 +1234,18 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   // on the path the API mints and on the page's own.
   if (path === SECRETS_LINK_PATH || path === CONFIG_SECRETS_PATH) {
     const view = secretsLinkView(query)
-    return plain(view === '' ? CONFIG_SECRETS_ADDRESS : `${CONFIG_SECRETS_ADDRESS}?${view}`)
+    const at = plain(view === '' ? CONFIG_SECRETS_ADDRESS : `${CONFIG_SECRETS_ADDRESS}?${view}`)
+    // A refused key is said once, by name only (`secretsLinkRefused`).
+    const notice = secretsLinkRefused(query)
+    return notice === undefined ? at : { ...at, notice }
   }
   // One workspace's page: the tenant segment kept as written, its tab kept.
+  // A tab the page does not have is kept too, so the route says it once
+  // ('Ignored tab=x', issue 527) before the bar is written without it.
   if (seg[0] === 'admin' && seg[1] === 'workspaces' && seg.length === 3 && seg[2] !== '') {
-    const tab = workspaceTabIn(query)
-    return plain(tab === null || tab === 'people' ? `${WORKSPACES_ADDRESS}/${seg[2]}` : `${WORKSPACES_ADDRESS}/${seg[2]}?tab=${tab}`)
+    const raw = new URLSearchParams(query).get('tab')
+    const tab = workspaceTabIn(query) ?? (raw === null || raw === '' ? null : raw)
+    return plain(tab === null || tab === 'people' ? `${WORKSPACES_ADDRESS}/${seg[2]}` : `${WORKSPACES_ADDRESS}/${seg[2]}?${new URLSearchParams({ tab }).toString()}`)
   }
   // A plugin catalogue's pages, the segment kept as written. Config's one-time
   // settings link drops its field and token here and lands on Config › Plugins.
@@ -1099,7 +1253,7 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   if (pluginPage !== null) {
     const link = new URLSearchParams(query)
     if (pluginPage[0] === 'config' && (link.get('t') ?? '') !== '') return plain('config/plugins')
-    return plain(`${pluginPage[0]}/plugins/${pluginPage[1]}`)
+    return plain(`${pluginPage[0]}/plugins/${pluginPage[1]}${pluginTabQuery(pluginPage[1], query)}`)
   }
   // People and roles' and Workspace Settings' paths, old and new, open the
   // selected workspace's page (`movedToWorkspacePage`).
@@ -1109,7 +1263,10 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   const oldConfig = OLD_CONFIG_PATHS[path]
   if (oldConfig !== undefined) {
     const to = query === '' || oldConfig.includes('?') ? oldConfig : `${oldConfig}?${query}`
-    return plain(movedToWorkspacePage(to) ?? to)
+    // Workspace Settings' unknown `part` opens Settings, said once (issue 526).
+    const badPart = oldConfig === 'config/workspace' ? workspacePartRefused(query) : null
+    const at = plain(movedToWorkspacePage(to) ?? to)
+    return badPart === null ? at : { ...at, notice: { kind: 'ignored', pairs: [badPart] } }
   }
 
   // THE QA CREDENTIAL LINK'S TOKEN (`t`) AND TARGET ARE DROPPED HERE: the route
@@ -1137,7 +1294,10 @@ export function pathToAddress(pathname: string, search = '', hash = ''): PathRou
   }
   if (fixed === undefined) return null
   const to = query === '' ? fixed : `${fixed}?${query}`
-  return plain(movedToWorkspacePage(to) ?? to)
+  // Workspace Settings' unknown `part` opens Settings, said once (issue 526).
+  const badPart = fixed === 'config/workspace' ? workspacePartRefused(query) : null
+  const at = plain(movedToWorkspacePage(to) ?? to)
+  return badPart === null ? at : { ...at, notice: { kind: 'ignored', pairs: [badPart] } }
 }
 
 /**

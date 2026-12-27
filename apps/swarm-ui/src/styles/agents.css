@@ -24,7 +24,13 @@
   margin-bottom: var(--ctl-s2);
   background: var(--bg);
 }
-.ag-list-tabs > button {
+.ag-list-tabs > [role='tab'] {
+  /* A link since issue 522: centred as the button it was, the word and its
+     count a space apart (a flex item drops the trailing space), no underline. */
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
   min-height: 32px;
   padding: 0 2px;
   border: 0;
@@ -35,9 +41,9 @@
   font: 500 var(--t-body)/var(--lh-body) var(--font);
   cursor: pointer;
 }
-.ag-list-tabs > button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--sk-ac); font-weight: 600; }
-.ag-list-tabs > button:hover { color: var(--text); }
-.ag-list-tabs > button:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.ag-list-tabs > [role='tab'][aria-selected='true'] { color: var(--text); border-bottom-color: var(--sk-ac); font-weight: 600; }
+.ag-list-tabs > [role='tab']:hover { color: var(--text); }
+.ag-list-tabs > [role='tab']:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
 .ag-list-tabs .badge { color: var(--text-faint); font-variant-numeric: tabular-nums; margin-inline-start: 2px; }
 
 /* --- the list header: « [, find, profile -------------------------------- */
@@ -1214,6 +1220,7 @@
    (`flex-basis: 100%`, `white-space: normal`, components.css): at 390 that
    dropped `not counted` under `Artifacts`. */
 .c-tabs.ag-split-tabs > button > em,
+.c-tabs.ag-split-tabs > a > em,
 .ag-tabs-menu > .c-menu-item > em {
   flex: none;
   padding: 0 6px;

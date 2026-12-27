@@ -43,6 +43,8 @@ import {
 import { useNow } from './useNow'
 import { Button, Segmented, ToneMark } from './components'
 import { Trace } from './trace/Trace'
+import { LinkNotice, useRouteParamOrLocal } from './routeParam'
+import type { LinkNoticeData } from './routeParams'
 
 /**
  * THE LOGS TAB (owner decision 2026-10-04; replaces viewers.html pick A's
@@ -324,10 +326,30 @@ function AttemptFact({ row, ordinal }: { row: AttemptRow; ordinal: number }) {
   )
 }
 
+/** The one notice for an attempt number in the link that the task does not have (issue 522, row 13). */
+const ATTEMPT_NOT_FOUND: LinkNoticeData = { kind: 'not-found', thing: 'Attempt' }
+
 export function AgentLogs({ task }: { task: Task }) {
-  const [view, setView] = useState<LogView>(() => defaultView(task.runner_profile))
-  const [attemptId, setAttemptId] = useState<string | null>(null)
-  const [needle, setNeedle] = useState('')
+  // THE STREAM, THE ATTEMPT, THE SEARCH AND THE WINDOW ARE THE ROUTE'S
+  // (issue 522, rows 13 and 14): `agent.stream` and `agent.attempt` (the
+  // attempt's number, oldest first, as the reader sees it) are history
+  // entries, so a link opens one attempt's log and Back undoes a pick;
+  // `agent.q` and `agent.from=start` are written in place. Drawn where no
+  // route is, each is this pane's own state. A different agent is a new
+  // mount (`key={taskId}`), and the route drops a pane's keys with its agent.
+  const [view, setView] = useRouteParamOrLocal<LogView>('stream', {
+    prefix: 'agent',
+    fallback: defaultView(task.runner_profile),
+    parse: (raw) => (LOG_VIEWS.some((v) => v.id === raw) ? (raw as LogView) : null),
+  })
+  const [attemptNo, setAttemptNo] = useRouteParamOrLocal<number | null>('attempt', {
+    prefix: 'agent',
+    fallback: null,
+    parse: (raw) => (/^[1-9]\d*$/.test(raw) ? Number(raw) : null),
+  })
+  // The same key, written in place: an attempt the task does not have is taken out of the bar.
+  const [, dropAttempt] = useRouteParamOrLocal<number | null>('attempt', { prefix: 'agent', fallback: null, history: 'replace' })
+  const [needle, setNeedle] = useRouteParamOrLocal<string>('q', { prefix: 'agent', fallback: '' })
   // WRAPPED BY DEFAULT ON A PHONE (QA1 overview-agents-38, 2026-10-28): at
   // 390 every raw stream-json line on stdout needed a sideways scroll inside
   // the log box. The phone opens wrapped; Wrap and W still turn it off.
@@ -344,21 +366,24 @@ export function AgentLogs({ task }: { task: Task }) {
   const finished = TERMINAL_STATES.has(task.state)
   // A finished transcript is read from its newest window unless the reader
   // asks for its first (BT-018, `readTranscriptWindow`).
-  const [fromStart, setFromStart] = useState(false)
+  const [fromStart, setFromStart] = useRouteParamOrLocal<boolean>('from', {
+    prefix: 'agent',
+    fallback: false,
+    parse: (raw) => (raw === 'start' ? true : null),
+    format: (b) => (b ? 'start' : ''),
+  })
 
   // A different agent opened in the same split starts over: its own default
-  // stream, its latest attempt, nothing searched.
+  // stream, its latest attempt, nothing searched. Those are the route's
+  // (above), which drops a pane's keys when its agent changes; the line
+  // jumped to is this pane's own.
   const taskId = task.id
   const seenTask = useRef(taskId)
   useEffect(() => {
     if (seenTask.current === taskId) return
     seenTask.current = taskId
-    setView(defaultView(task.runner_profile))
-    setAttemptId(null)
-    setNeedle('')
     setCurrent(null)
-    setFromStart(false)
-  }, [taskId, task.runner_profile])
+  }, [taskId])
 
   // THE ATTEMPTS, FOR THE PICKER. Re-read when the task's own count moves, so
   // a new attempt appears without reopening the agent.
@@ -376,6 +401,28 @@ export function AgentLogs({ task }: { task: Task }) {
   // `current_generation`, by id, and says its generation; before they are
   // read, or when no attempt carries that generation yet, it is "latest".
   const currentRow = attemptRows?.find((a) => a.generation === task.current_generation) ?? null
+  // The attempt the address names, by its number among the task's attempts,
+  // oldest first. Until the attempts are read it is not known which one that
+  // is, so nothing is read for it (`waiting`); one the task does not have
+  // reads as the latest, says so once, and leaves the address.
+  const ordered = useMemo(
+    () => (attemptRows === null ? null : [...attemptRows].sort((a, b) => a.created_at.localeCompare(b.created_at))),
+    [attemptRows],
+  )
+  const namedRow = attemptNo === null || ordered === null ? null : ordered[attemptNo - 1] ?? null
+  const missing = attemptNo !== null && ordered !== null && namedRow === null
+  const waiting = attemptNo !== null && ordered === null && attempts.state.status === 'loading'
+  const [attemptMissed, setAttemptMissed] = useState(false)
+  useEffect(() => {
+    if (!missing) return
+    setAttemptMissed(true)
+    dropAttempt(null)
+  }, [missing, dropAttempt])
+  const attemptId = namedRow?.attempt_id ?? null
+  const setAttemptId = (id: string | null) => {
+    const row = id === null ? null : ordered?.find((a) => a.attempt_id === id) ?? null
+    setAttemptNo(row === null || ordered === null ? null : ordered.indexOf(row) + 1)
+  }
   const readId = attemptId ?? currentRow?.attempt_id ?? null
   const picked = attemptRows?.find((a) => a.attempt_id === readId) ?? null
   const latestRunning = attemptId === null && !finished
@@ -397,8 +444,12 @@ export function AgentLogs({ task }: { task: Task }) {
     if (place === null) setPlace(root.current?.closest('.ag-split-pane') != null ? 'pane' : 'other')
   }, [place])
   const traced = view === 'transcript' && place === 'pane'
-  const readKey = `${readId ?? 'latest'}:${fromStart ? 'start' : 'end'}:${place === null ? 'placing' : traced ? 'trace' : 'streams'}:${tick}`
-  const held = useRead<LogFeed, boolean>(() => readFeed(task, readId, fromStart, place === null || traced), taskId, readKey, fromStart)
+  // Until the attempts name the one the address asks for, nothing is read for it.
+  let readFor = 'streams'
+  if (waiting) readFor = 'naming'
+  else if (traced) readFor = 'trace'
+  const readKey = `${readId ?? 'latest'}:${fromStart ? 'start' : 'end'}:${place === null ? 'placing' : readFor}:${tick}`
+  const held = useRead<LogFeed, boolean>(() => readFeed(task, readId, fromStart, place === null || traced || waiting), taskId, readKey, fromStart)
   // ONLY A READ OF THE PICKED ATTEMPT IS ITS LOG. `useRead` keeps the last
   // answer on screen until the next lands, which for a new pick is the
   // previous attempt's -- so that one is "reading", never shown as this one.
@@ -407,7 +458,7 @@ export function AgentLogs({ task }: { task: Task }) {
   // A read made while the trace was on screen holds no stream (`readFeed`'s
   // `traced`: both answers still `loading`), so a stream view never draws it,
   // nor is paused on it; it waits, "reading", for its own.
-  const placeholder = place === null || traced
+  const placeholder = place === null || traced || waiting
   const latest =
     landed !== null && landed.attemptId === readId && held.asked === fromStart && (placeholder || landed.logs.status !== 'loading') ? landed : null
   const latestAt = latest !== null && held.state.status === 'ok' ? held.state.fetchedAt : null
@@ -722,6 +773,7 @@ export function AgentLogs({ task }: { task: Task }) {
   }, [])
 
   const pausedAt = frozen === null ? null : clockTime(new Date(frozen.at).toISOString(), clock)
+  const missedNotice = attemptMissed && <LinkNotice notice={ATTEMPT_NOT_FOUND} onDismiss={() => setAttemptMissed(false)} />
   const unreadNote = attemptsUnread && (
     <span className="ctl-sub ag-logs-unread">
       <Mark kind="unread" say="The attempt list did not load, so only the latest attempt can be picked." />{' '}
@@ -803,7 +855,7 @@ export function AgentLogs({ task }: { task: Task }) {
     <label className="ag-logs-attempt">
       <span className="ag-logs-attempt-k">Attempt</span>
       <select
-        value={attemptId ?? ''}
+        value={attemptId === null || attemptId === currentRow?.attempt_id ? '' : attemptId}
         onChange={(e) => {
           setAttemptId(e.target.value === '' ? null : e.target.value)
           setCurrent(null)
@@ -826,7 +878,7 @@ export function AgentLogs({ task }: { task: Task }) {
   // THE OTHER END OF A FINISHED TRANSCRIPT (BT-018): it opens on its newest
   // window, whose `earlier steps are not in this window` is answered here.
   const windowPick = finished && view === 'transcript' && (fromStart || transcriptRead?.window_starts_mid_stream === true) && (
-    <Button size="sm" onClick={() => setFromStart((f) => !f)}>
+    <Button size="sm" onClick={() => setFromStart(!fromStart)}>
       {fromStart ? 'Read the newest window' : 'Read from the first window'}
     </Button>
   )
@@ -860,6 +912,7 @@ export function AgentLogs({ task }: { task: Task }) {
           <>
             {attemptPicker}
             {unreadNote}
+            {missedNotice}
           </>
         }
       />
@@ -872,6 +925,7 @@ export function AgentLogs({ task }: { task: Task }) {
             is never scrolled or spilled (D13's hidden streams); the search
             gives way; then Follow, Error, the attempt picker and Wrap, which
             move into More while the row overflows. */}
+        {missedNotice}
         <div ref={bar} className={`ag-logs-bar${spill >= BAR_SPILL.row ? ' is-wrap' : ''}`} data-spill={spill}>
           <Segmented
             label="Which log"

@@ -20,7 +20,7 @@
  * (§6.2): no firing is a fact about the schedule, and a zero would read as a
  * count of something that ran.
  */
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   loadMe,
   loadPeople,
@@ -39,7 +39,7 @@ import {
   type ScheduleFiring,
   type ScheduleTypeRow,
 } from './api'
-import { Button, CIcon, Dialog } from './components'
+import { Button, CIcon, Dialog, buttonClass } from './components'
 import { WarnGlyph } from './components/glyphs'
 import type { ApiError, Result } from './fetch'
 import { usd } from './measure'
@@ -48,10 +48,12 @@ import { Absent, Mark } from './primitives'
 import { addressToPath } from './paths'
 import { dayWords, EditSchedule, HARD_STOPS, plainValue } from './ScheduleEdit'
 import { gapWords } from './ScheduleTemplates'
-import { HistoryTimeline, workAddress } from './ScheduleHistoryTimeline'
+import { HistoryTimeline, pageOf, workAddress } from './ScheduleHistoryTimeline'
 import { AskWord, DryRunChip, STATE_WORD, STATE_WORD_SAID, Said, ScheduleActions, SpendFigure, localTime, sheetClosed, slashBreaks, untilWords, type ActNotice, type StateWord } from './Schedules'
 import { InApp } from './InApp'
-import { SCHEDULES_ADDRESS, scheduleAddress } from './schedulePaths'
+import { listAddress, scheduleAddress } from './schedulePaths'
+import { RouteParamsContext, useRouteParamOrLocal } from './routeParam'
+import { writeRouteParam } from './routeParams'
 import { APPROVALS_ADDRESS } from './approvalPaths'
 import { Info } from './AccountsVerdict'
 import { InfoTip } from './InfoTip'
@@ -66,7 +68,12 @@ export type DetailTab = 'history' | 'budget' | 'gate' | 'settings' | 'audit'
 /** The tabs, in the order drawn; the first is the page's default and carries no `tab=`. */
 export const DETAIL_TABS: readonly DetailTab[] = ['history', 'budget', 'gate', 'settings', 'audit']
 
-/** A `tab=` value as a tab, or History for anything else (AUT-11). */
+/**
+ * A `tab=` value as a tab, or History for anything else (AUT-11). Anything
+ * else is also named once by the page, 'Ignored tab=<x>' (SchedulesScreen,
+ * issue 524 row 6); Settings and Audit open their fold, Gate and Budget bring
+ * their section into view.
+ */
 export function detailTabOf(v: string | null): DetailTab {
   return DETAIL_TABS.includes(v as DetailTab) ? (v as DetailTab) : 'history'
 }
@@ -1124,7 +1131,7 @@ function Sec({ name, title, sub, children }: { name: string; title: string; sub?
   const id = useId()
   return (
     <section className="as-sec acd-panel" data-sec={name} aria-labelledby={id}>
-      <h3 id={id}>
+      <h3 id={id} tabIndex={-1}>
         {title}
         {sub !== undefined && <small>{sub}</small>}
       </h3>
@@ -1248,8 +1255,13 @@ function Cadence({ s, word }: { s: Schedule; word: StateWord | undefined }) {
 }
 
 function Firings({ s, firings, go }: { s: Schedule; firings: ServedFiring[]; go: (to: string) => void }) {
-  const [page, setPage] = useState(0)
-  const [view, setView] = useState<'table' | 'timeline'>('table')
+  // THE VIEW AND THE TABLE'S PAGE ARE THE ROUTE'S (`?firings=timeline`,
+  // `?page=2`, 1-based; issue 524 row 3), written in place; the timeline's
+  // own page is `?hpage=`, kept when the view toggles.
+  const [view, setView] = useRouteParamOrLocal<'table' | 'timeline'>('firings', { fallback: 'table', history: 'replace' })
+  const [page1, setPage1] = useRouteParamOrLocal<number>('page', { parse: pageOf, fallback: 1, history: 'replace' })
+  const page = page1 - 1
+  const setPage = (at0: number) => setPage1(at0 + 1)
   const now = useNow()
   if (firings.length === 0 && s.last_firing !== null) {
     // FIRED, BUT NOT SERVED (QA2 automate2-02): an empty list beside a
@@ -1472,25 +1484,37 @@ function SheetBody({
   reread,
   notice,
   onDone,
+  listState,
 }: {
   schedule: Schedule & { state_word?: StateWord }
   firings: ServedFiring[]
   go: (to: string) => void
   fold: Fold | null
+  listState: string | null
   reread: () => void
   notice: ActNotice | null
   onDone: (notice: ActNotice) => void
 }) {
   const type = useTypeRow(s.type)
   const now = useNow()
-  // THE FOLD IS IN THE ADDRESS (AUT-11): a reload, Back and a pasted link land with it open.
-  const toggle = (f: Fold) => go(scheduleAddress(s.schedule_id, fold === f ? {} : { tab: f }))
+  // THE FOLD IS IN THE ADDRESS (AUT-11): a reload, Back and a pasted link
+  // land with it open. Under the router it is written into the route as it
+  // is, so the list's filter and the Firings view and pages stay.
+  const route = useContext(RouteParamsContext)
+  const toggle = (f: Fold) => {
+    const tab = fold === f ? null : f
+    if (route === null) return go(scheduleAddress(s.schedule_id, { ...(tab === null ? {} : { tab }), state: listState }))
+    route.onView(writeRouteParam('automate/schedules', route.view, 'tab', tab), { push: true })
+  }
   const edited = s.updated_at && s.updated_by ? `; edited ${timeAgo(s.updated_at, now)} by ${s.updated_by}` : ''
   return (
     <>
       <div className="as-acts" data-testid="as-acts">
-        <ScheduleActions s={s} onDone={onDone} onDeleted={() => go(SCHEDULES_ADDRESS)} />
-        <Button onClick={() => go(scheduleAddress(s.schedule_id, { edit: true }))}>Edit</Button>
+        <ScheduleActions s={s} onDone={onDone} onDeleted={() => go(listAddress(listState))} />
+        {/* A LINK (issue 524 row 9): the editor opens in a new tab too. */}
+        <InApp go={go} to={scheduleAddress(s.schedule_id, { edit: true, state: listState })} className={buttonClass({})}>
+          Edit
+        </InApp>
       </div>
       <Said notice={notice} />
       <Sec name="what" title="What it does">
@@ -1562,7 +1586,24 @@ type Read = Result<{ schedule: Schedule & { state_word?: StateWord }; firings: S
  * Escape and the close button go back to the list; on a phone the sheet is
  * the page and `‹ Schedules` goes back (frame A7b).
  */
-function ScheduleSheet({ scheduleId, go, fold }: { scheduleId: string; go: (to: string) => void; fold: Fold | null }) {
+function ScheduleSheet({
+  scheduleId,
+  go,
+  fold,
+  bring,
+  listState,
+  notice: linkNotice,
+}: {
+  scheduleId: string
+  go: (to: string) => void
+  fold: Fold | null
+  /** The always-drawn section a `tab=gate` or `tab=budget` link brings into view once the sheet has read. */
+  bring: 'gate' | 'spend' | null
+  /** The list's state word, kept on the way back to the list. */
+  listState: string | null
+  /** What the link named that the sheet will not take, said once in its head. */
+  notice: ReactNode
+}) {
   const [r, setR] = useState<Read>({ status: 'loading', since: Date.now() })
   const [round, setRound] = useState(0)
   const [notice, setNotice] = useState<ActNotice | null>(null)
@@ -1594,10 +1635,30 @@ function ScheduleSheet({ scheduleId, go, fold }: { scheduleId: string; go: (to: 
     el.scrollTop = 0
     if (!el.contains(document.activeElement)) el.querySelector<HTMLElement>('.as-head h1')?.focus({ preventScroll: true })
   }, [scheduleId])
-  // CLOSED, IT HANDS FOCUS BACK TO ITS ROW in the list (`sheetClosed`).
+  // GATE AND BUDGET ARE ALWAYS DRAWN, so their tab brings them into view
+  // (issue 524 row 6): once the sheet has read, the section scrolls into
+  // view and its heading takes focus, once per schedule (the sheet is keyed
+  // by it) and tab, so a re-read does not pull the page back.
+  const loaded = r.status === 'ok' || r.status === 'stale'
+  const brought = useRef<string | null>(null)
+  useEffect(() => {
+    if (bring === null) {
+      brought.current = null
+      return
+    }
+    if (!loaded || brought.current === bring) return
+    const sec = sheet.current?.querySelector<HTMLElement>(`[data-sec="${bring}"]`)
+    if (sec === null || sec === undefined) return
+    brought.current = bring
+    if (typeof sec.scrollIntoView === 'function') sec.scrollIntoView({ block: 'start' })
+    sec.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true })
+  }, [loaded, bring])
+  // CLOSED, IT HANDS FOCUS BACK TO ITS ROW in the list (`sheetClosed`), to
+  // the list as it was filtered.
+  const back = listAddress(listState)
   const close = () => {
     sheetClosed(scheduleId)
-    go(SCHEDULES_ADDRESS)
+    go(back)
   }
   const closeRef = useRef(close)
   closeRef.current = close
@@ -1619,7 +1680,7 @@ function ScheduleSheet({ scheduleId, go, fold }: { scheduleId: string; go: (to: 
   // aria-modal is not set.
   return (
     <aside className="as-sheet" ref={sheet} role="dialog" aria-labelledby={headingId} data-schedule={scheduleId}>
-      <InApp go={go} to={SCHEDULES_ADDRESS} className="as-back" onGo={() => sheetClosed(scheduleId)}>
+      <InApp go={go} to={back} className="as-back" onGo={() => sheetClosed(scheduleId)}>
         ‹ Schedules
       </InApp>
       <div className="as-head">
@@ -1628,6 +1689,7 @@ function ScheduleSheet({ scheduleId, go, fold }: { scheduleId: string; go: (to: 
           <h1 id={headingId} title={title} tabIndex={-1}>
             {title}
           </h1>
+          {linkNotice}
           {s !== null && !gone && (
             <p className="as-meta" data-testid="as-meta">
               {/* The word only where the schedule asks for something (the cards pick). */}
@@ -1664,6 +1726,7 @@ function ScheduleSheet({ scheduleId, go, fold }: { scheduleId: string; go: (to: 
           firings={(r as Extract<Read, { data: unknown }>).data.firings}
           go={go}
           fold={fold}
+          listState={listState}
           reread={() => setRound((n) => n + 1)}
           notice={notice}
           onDone={(n) => {
@@ -1677,12 +1740,12 @@ function ScheduleSheet({ scheduleId, go, fold }: { scheduleId: string; go: (to: 
 }
 
 /** The editor's page (`edit=1`): the A3 form, drawn on its own page as before this sheet. */
-function EditPage({ scheduleId, go, tab }: { scheduleId: string; go: (to: string) => void; tab: DetailTab }) {
+function EditPage({ scheduleId, go, tab, listState }: { scheduleId: string; go: (to: string) => void; tab: DetailTab; listState: string | null }) {
   // A local, not a literal: the page is headed by the schedule's own name.
   const [name, setName] = useState<string | null>(null)
   const pageTitle = name ?? scheduleId
   const [round, setRound] = useState(0)
-  const back = scheduleAddress(scheduleId, { tab })
+  const back = scheduleAddress(scheduleId, { tab, state: listState })
   return (
     <div className="sc-detail">
       <InApp go={go} to={back} className="sc-back">‹ {pageTitle}</InApp>
@@ -1716,14 +1779,35 @@ export function ScheduleDetail({
   go,
   tab = 'history',
   editing = false,
+  listState = null,
+  notice = null,
 }: {
   scheduleId: string
   go: (to: string) => void
-  /** The fold the address names (`tab=settings` or `tab=audit`); any other tab opens none. */
+  /** The tab the address names: `settings` or `audit` opens its fold, `gate` or `budget` brings its section into view. */
   tab?: DetailTab
   /** The address names the editor (`/automate/schedules/<id>/edit`). */
   editing?: boolean
+  /** The list's state word (`?state=`), kept on every way back to the list. */
+  listState?: string | null
+  /** The link notice to say in the sheet's head. */
+  notice?: ReactNode
 }) {
-  if (editing) return <EditPage scheduleId={scheduleId} go={go} tab={tab} />
-  return <ScheduleSheet scheduleId={scheduleId} go={go} fold={tab === 'settings' || tab === 'audit' ? tab : null} />
+  if (editing) return <EditPage scheduleId={scheduleId} go={go} tab={tab} listState={listState} />
+  const BRING: Partial<Record<DetailTab, 'gate' | 'spend'>> = { gate: 'gate', budget: 'spend' }
+  // KEYED BY ITS SCHEDULE (issue 524 row 2): its read, its notice, its
+  // "deleted" flag and what it has seen start afresh for each schedule, so
+  // switching from one to another never draws the first's name while the
+  // second is read, nor reads the second's 404 as a deletion.
+  return (
+    <ScheduleSheet
+      key={scheduleId}
+      scheduleId={scheduleId}
+      go={go}
+      fold={tab === 'settings' || tab === 'audit' ? tab : null}
+      bring={BRING[tab] ?? null}
+      listState={listState}
+      notice={notice}
+    />
+  )
 }

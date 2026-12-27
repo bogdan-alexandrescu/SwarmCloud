@@ -300,7 +300,8 @@ describe('the matrix: which step changed which file', () => {
     const onAt = vi.fn()
     render(<Tab steps={THREE} tasks={THREE_TASKS} onAt={onAt} start={{ step: null, file: 'src/app/two.ts' }} />)
     await sourcesAre(['implement'])
-    fireEvent.click(within(table()).getByRole('button', { name: 'src/app/one.ts' }))
+    // A link now (issue 523 row 5): a plain click still opens it in place.
+    fireEvent.click(within(table()).getByRole('link', { name: 'src/app/one.ts' }))
     expect(onAt).toHaveBeenLastCalledWith({ step: null, file: 'src/app/one.ts' })
     await sourcesAre(['implement', 'fix'])
     const meta = screen.getByRole('note', { name: 'Where these hunks come from' })

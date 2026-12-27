@@ -14,7 +14,8 @@
 //   QA12-13 a replay said nothing on the stage, the strip and the pill still
 //           read live, and the recordings list was read once.
 //   QA12-15 `.ctl-btn` had no CSS at all.
-//   QA12-16 opening by ⤢ or `T` did not put `?theater=1` in the address.
+//   QA12-16 opening by ⤢ or `T` did not put `?theater=1` in the address
+//           (issue 522: written through the route, pushed; Esc replaces).
 //   QA12-23 "check the strip" was never ticked, even with the strip green.
 //   QA12-24 the device outline ignored rotate; OTHER LIVE rows had no id.
 //   QA12-05 while you hold control, the top flag reads "You are in control".
@@ -44,7 +45,7 @@ vi.stubEnv('VITE_LIVE', '1')
 const { TheaterButton, TheaterHost, RECORDINGS_POLL_MS } = await import('../Theater')
 type TheaterSession = import('../Theater').TheaterSession
 type TheaterHandoff = import('../Theater').TheaterHandoff
-const { browserTabPath } = await import('../LiveThumb')
+const { RouteParamsProvider } = await import('../routeParam')
 
 const TENANT = 'eng'
 const TASK = 'task_8cf26eb6e1f94e85adf8'
@@ -431,36 +432,64 @@ describe('QA12-15: the theater’s buttons are styled', () => {
   })
 })
 
-describe('QA12-16: the address follows the theater', () => {
-  it('⤢ and T put ?theater=1 on the Browser tab’s address; Esc takes it off; the rest of the query stays', async () => {
+describe('QA12-16: the address follows the theater (through the route, issue 522)', () => {
+  function Routed({ view: initial, writes }: Readonly<{ view: string; writes: Array<{ view: string; push: boolean }> }>) {
+    const [view, setView] = useState(initial)
+    return (
+      <RouteParamsProvider
+        value={{
+          routeKey: 'work/running',
+          view,
+          notice: null,
+          onView: (next, opts) => {
+            writes.push({ view: next, push: opts.push })
+            setView(next)
+          },
+        }}
+      >
+        <Tab initiallyOpen={false} />
+      </RouteParamsProvider>
+    )
+  }
+
+  it('⤢ and T push theater=1 into the route; Esc replaces, taking theater and wf off; the list’s keys stay', async () => {
     stubFetch(answer)
-    window.history.replaceState(null, '', `${browserTabPath(TASK)}?wf=wf_1`)
-    render(<Tab initiallyOpen={false} />)
+    const writes: Array<{ view: string; push: boolean }> = []
+    render(<Routed view="wf=wf_1&profile=p" writes={writes} />)
     await flush()
     fireEvent.click(screen.getByRole('button', { name: 'Open theater (T)' }))
     await flush()
-    let q = new URLSearchParams(window.location.search)
+    let q = new URLSearchParams(writes[writes.length - 1]?.view)
+    expect(writes[writes.length - 1]?.push).toBe(true)
     expect(q.get('theater')).toBe('1')
     expect(q.get('wf')).toBe('wf_1')
-    expect(window.location.pathname).toBe(browserTabPath(TASK))
 
     fireEvent.keyDown(dialog(), { key: 'Escape' })
-    q = new URLSearchParams(window.location.search)
+    await flush()
+    q = new URLSearchParams(writes[writes.length - 1]?.view)
+    expect(writes[writes.length - 1]?.push).toBe(false)
     expect(q.get('theater')).toBeNull()
-    expect(q.get('wf')).toBe('wf_1')
+    expect(q.get('wf')).toBeNull()
+    expect(q.get('profile')).toBe('p')
 
     fireEvent.keyDown(document.body, { key: 't' })
     await flush()
     expect(screen.getByRole('dialog')).toBeTruthy()
-    expect(new URLSearchParams(window.location.search).get('theater')).toBe('1')
+    expect(writes[writes.length - 1]?.push).toBe(true)
+    expect(new URLSearchParams(writes[writes.length - 1]?.view).get('theater')).toBe('1')
   })
 
-  it('a page that is not a Browser tab’s address is left alone', async () => {
+  it('outside a route the theater opens and closes without touching the address', async () => {
     stubFetch(answer)
     window.history.replaceState(null, '', '/workflows/wf_1')
-    render(<Tab />)
+    render(<Tab initiallyOpen={false} />)
     await flush()
+    fireEvent.click(screen.getByRole('button', { name: 'Open theater (T)' }))
+    await flush()
+    expect(screen.getByRole('dialog')).toBeTruthy()
     expect(window.location.search).toBe('')
+    fireEvent.keyDown(dialog(), { key: 'Escape' })
+    expect(window.location.pathname).toBe('/workflows/wf_1')
   })
 })
 

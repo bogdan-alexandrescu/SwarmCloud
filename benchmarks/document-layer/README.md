@@ -1,20 +1,32 @@
 # Document layer: the question set, the gold answers and the offline scorer
 
-This is the first half of the **Measurement** lane of
+This directory holds both halves of the **Measurement** lane of
 [the document-layer design](../../docs/design/document-layer.md), section "How
 it will be measured before it is turned on". The design requires the questions
-and the bars to exist **before the extractor's first run**, so this directory
-holds only:
+and the bars to exist **before the extractor's first run**; the first half
+committed them, and the second half ran the layer against them:
 
 * `questions.jsonl`: the question set with gold answers and tempting wrong
-  answers;
+  answers (first half, unchanged);
 * `score.py`: a pure offline scorer (standard library only) that checks the
-  set, verifies its pointers against a commit and scores a file of answers;
+  set, verifies its pointers against a commit and scores a file of answers
+  (first half, unchanged);
+* [`METHOD.md`](METHOD.md): how each bar is computed, committed before the
+  first run;
+* `run.py`: the harness. One command,
+  `python3 benchmarks/document-layer/run.py`, builds the real index at the gold
+  commit, answers every question through the real `swarm-lookup`, runs the
+  grep-and-read baseline and `score.py`, and writes every file below;
+* [`RESULTS.md`](RESULTS.md): the numbers, bar by bar, and every miss written
+  up;
+* the run's outputs: `answers-layer.jsonl`, `answers-baseline.jsonl`,
+  `score-layer.txt`, `score-layer.json`, `score-baseline.txt`, `build.json`,
+  `lookups.jsonl`, `diagnosis.json` and `edge-sample.tsv` (300 edges for a
+  person to judge);
 * this README.
 
-It holds **no results**. Nothing here ran the extractor, a lookup subcommand,
-the context pack or a model. The run, and its numbers, are the lane's second
-half, once the lookup and the pack exist.
+The sections below are the first half's and describe the question set and the
+scorer as they were written, before any run.
 
 Gold commit: `9b2d6f9d18f362830bc6cb330908dcf541237b2e`
 

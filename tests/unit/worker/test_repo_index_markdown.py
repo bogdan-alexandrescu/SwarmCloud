@@ -575,6 +575,163 @@ def test_bare_paths_in_prose_need_a_slash_and_must_exist(md):
     assert got == [("apps/api", "bare-path", 0.8), ("apps/api/main.py", "bare-path", 0.8)]
 
 
+# --- edges: suffixes and tails (the first recall measurement's misses) ----------------
+
+#: Shaped like this repository: the measured mentions name these files by a
+#: suffix, never by the full path.
+WORKER = "apps/agent-worker/agent_worker"
+SUFFIX_FILES = (
+    f"{WORKER}/cf_access.py", f"{WORKER}/livegate/qatarget.py", f"{WORKER}/livegate/tabs.py",
+    f"{WORKER}/mergeslot.py", f"{WORKER}/secretrelease.py", f"{WORKER}/accountpool.py",
+    "apps/swarm-api/swarm_api/publishtopr.py",
+    # Near misses a suffix must not reach: another qatarget*, a test of cf_access.
+    "apps/swarm-api/swarm_api/qatargets.py", "tests/unit/worker/test_cf_access_gate.py",
+)
+SUFFIX_SYMBOLS = [
+    f"{WORKER}/mergeslot.py#MergeSlots.wake",
+    f"{WORKER}/mergeslot.py#FirestoreMergeSlots.wake",
+    f"{WORKER}/mergeslot.py#RemoteMergeSlots.wake",
+    f"{WORKER}/secretrelease.py#GATE_SLOTS",
+    f"{WORKER}/accountpool.py#AccountPoolMixin._lease_account",
+    f"{WORKER}/accountpool.py#AccountPoolMixin._reject_account",
+    f"{WORKER}/livegate/tabs.py#Tabs.Pool.claim",
+    f"{WORKER}/livegate/qatarget.py#QaTarget.Pool.claim",
+    f"{WORKER}/livegate/qatarget.py#QaTarget.Origins.MAX_ORIGINS",
+]
+
+
+def _suffix_tree(line: str, *extra: str) -> dict[str, bytes | None]:
+    files: dict[str, bytes | None] = {"docs/d.md": f"# D\n{line}\n".encode()}
+    files.update({path: b"" for path in SUFFIX_FILES + extra})
+    return files
+
+
+def _got(result: dict[str, Any]) -> list[tuple[str, str, str, float]]:
+    return sorted((e["kind"], e["to"], e["evidence"], e["confidence"]) for e in result["edges"])
+
+
+@pytest.mark.parametrize("code, expected", [
+    ("`agent_worker/cf_access.py`",
+     [("names_file", f"{WORKER}/cf_access.py", "code-path-suffix", 0.75)]),
+    ("`livegate/qatarget.py`",
+     [("names_file", f"{WORKER}/livegate/qatarget.py", "code-path-suffix", 0.75)]),
+    ("`swarm_api/publishtopr.py`",
+     [("names_file", "apps/swarm-api/swarm_api/publishtopr.py", "code-path-suffix", 0.75)]),
+    ("`livegate/tabs.py`",
+     [("names_file", f"{WORKER}/livegate/tabs.py", "code-path-suffix", 0.75)]),
+    ("`livegate/tabs.py:40`",
+     [("names_file", f"{WORKER}/livegate/tabs.py", "code-path-suffix", 0.75)]),
+    # A suffix path with a symbol: the file by its suffix, the symbol by its own kind.
+    ("`agent_worker/accountpool.py::AccountPoolMixin._lease_account`",
+     [("names_file", f"{WORKER}/accountpool.py", "code-path-suffix", 0.75),
+      ("names_symbol", f"{WORKER}/accountpool.py#AccountPoolMixin._lease_account",
+       "code-path-symbol", 0.75)]),
+    # The tail of a qualname inside the named file.
+    ("`agent_worker/accountpool.py::_lease_account`",
+     [("names_file", f"{WORKER}/accountpool.py", "code-path-suffix", 0.75),
+      ("names_symbol", f"{WORKER}/accountpool.py#AccountPoolMixin._lease_account",
+       "code-path-symbol", 0.75)]),
+    # A unique basename as the path, then the member: no basename file edge is
+    # added (code-basename reaches no further than before), only the symbol.
+    ("`accountpool.py::AccountPoolMixin._reject_account`",
+     [("names_symbol", f"{WORKER}/accountpool.py#AccountPoolMixin._reject_account",
+       "code-path-symbol", 0.75)]),
+    # The full path keeps its code-path edge; the member is added beside it.
+    (f"`{WORKER}/mergeslot.py::FirestoreMergeSlots.wake`",
+     [("names_symbol", f"{WORKER}/mergeslot.py#FirestoreMergeSlots.wake", "code-symbol-id",
+       0.95)]),
+    (f"`{WORKER}/livegate/tabs.py::Pool.claim`",
+     [("names_file", f"{WORKER}/livegate/tabs.py", "code-path", 0.95),
+      ("names_symbol", f"{WORKER}/livegate/tabs.py#Tabs.Pool.claim", "code-path-symbol",
+       0.75)]),
+    # Module-qualified names from a package in the repository: an exact
+    # qualified key already, so the existing rung answers, unchanged.
+    ("`mergeslot.FirestoreMergeSlots.wake`",
+     [("names_symbol", f"{WORKER}/mergeslot.py#FirestoreMergeSlots.wake", "code-qualname",
+       0.75)]),
+    ("`secretrelease.GATE_SLOTS`",
+     [("names_symbol", f"{WORKER}/secretrelease.py#GATE_SLOTS", "code-qualname", 0.75)]),
+    # A tail of a qualname that no qualified key equals, a constant included.
+    ("`Origins.MAX_ORIGINS`",
+     [("names_symbol", f"{WORKER}/livegate/qatarget.py#QaTarget.Origins.MAX_ORIGINS",
+       "code-qualname-tail", 0.6)]),
+    ("`Tabs.Pool.claim`",
+     [("names_symbol", f"{WORKER}/livegate/tabs.py#Tabs.Pool.claim", "code-qualname", 0.75)]),
+    # Still nothing: a suffix of a different name, a directory suffix, a climb out.
+    ("`swarm_api/qatarget.py`", []),
+    ("`livegate/`", []),
+    ("`../livegate/tabs.py`", []),
+    ("`agent_worker/nothing.py`", []),
+])
+def test_suffix_paths_member_names_and_qualname_tails(md, code, expected):
+    result = _run(md, _suffix_tree(f"Read {code} first."), symbols=SUFFIX_SYMBOLS)
+    assert _got(result) == sorted(expected)
+    assert all(e["from"] == "docs/d.md#d" and e["line"] == 2 for e in result["edges"])
+    assert _by_id(result)["docs/d.md#d"]["counts"]["ambiguous"] == 0
+
+
+def test_a_constant_the_symbol_table_lacks_makes_no_edge(md):
+    # This repository's graph indexes no Python module constant, so
+    # `secretrelease.GATE_SLOTS` names nothing the layer can point at.
+    symbols = [s for s in SUFFIX_SYMBOLS if not s.endswith("#GATE_SLOTS")]
+    result = _run(md, _suffix_tree("Read `secretrelease.GATE_SLOTS` first."), symbols=symbols)
+    assert result["edges"] == []
+    assert _by_id(result)["docs/d.md#d"]["counts"]["ambiguous"] == 0
+
+
+def test_an_ambiguous_suffix_or_tail_makes_no_edge_and_is_counted(md):
+    line = ("`livegate/tabs.py` `livegate/tabs.py::Tabs.Pool.claim` `Pool.claim` `wake` "
+            f"`{WORKER}/mergeslot.py::wake`")
+    files = _suffix_tree(line, "apps/swarm-mcp/swarm_mcp/livegate/tabs.py")
+    result = _run(md, files, symbols=SUFFIX_SYMBOLS)
+    # Only the full path's own code-path edge: every new shape here has two answers.
+    assert _got(result) == [("names_file", f"{WORKER}/mergeslot.py", "code-path", 0.95)]
+    row = _by_id(result)["docs/d.md#d"]
+    assert row["counts"]["ambiguous"] == 4  # `wake` is under 6 characters: no name at all
+    assert row["ambiguous"] == ["livegate/tabs.py", "livegate/tabs.py::Tabs.Pool.claim",
+                                "Pool.claim", f"{WORKER}/mergeslot.py::wake"]
+
+
+def test_an_exact_path_keeps_its_exact_kind(md):
+    result = _run(md, _suffix_tree(f"Read `{WORKER}/livegate/qatarget.py` and "
+                                   f"`{WORKER}/cf_access.py:12` first."),
+                  symbols=SUFFIX_SYMBOLS)
+    assert _got(result) == [
+        ("names_file", f"{WORKER}/cf_access.py", "code-path", 0.95),
+        ("names_file", f"{WORKER}/livegate/qatarget.py", "code-path", 0.95)]
+
+
+def test_prose_is_not_widened_to_suffixes(md):
+    result = _run(md, _suffix_tree("See livegate/qatarget.py and agent_worker/cf_access.py."),
+                  symbols=SUFFIX_SYMBOLS)
+    assert result["edges"] == []
+
+
+def test_fenced_code_still_makes_no_edge_with_the_new_rungs(md):
+    mentions = ["`agent_worker/cf_access.py`", "`livegate/qatarget.py`",
+                "`swarm_api/publishtopr.py`", "`livegate/tabs.py`",
+                "`mergeslot.FirestoreMergeSlots.wake`", "`secretrelease.GATE_SLOTS`",
+                "`agent_worker/accountpool.py::AccountPoolMixin._lease_account`",
+                "`Origins.MAX_ORIGINS`", "livegate/qatarget.py"]
+    body = "\n".join(mentions)
+    for fence in ("```", "~~~~"):
+        text = f"# D\n{fence}\n{body}\n{fence}\n"
+        result = _run(md, _suffix_tree("x") | {"docs/d.md": text.encode()},
+                      symbols=SUFFIX_SYMBOLS)
+        assert result["edges"] == []
+        assert _by_id(result)["docs/d.md#d"]["counts"]["ambiguous"] == 0
+
+
+def test_the_suffix_lookup_needs_two_whole_segments(md):
+    index = md.PathIndex(["a/b/c.py", "x/b/c.py", "a/qb/d.py", "e/f.py"])
+    assert index.suffix("b/c.py") == ["a/b/c.py", "x/b/c.py"]
+    assert index.suffix("a/b/c.py") == []  # the whole path is resolve's, not a suffix
+    assert index.suffix("b/d.py") == []  # `qb` is not `b`: a whole segment only
+    assert index.suffix("qb/d.py") == ["a/qb/d.py"]
+    assert index.suffix("c.py") == [] and index.suffix("e/f.py") == []
+    assert index.suffix("./b/../c.py") == [] and index.suffix("b//c.py") == []
+
+
 def test_tables_are_prose_for_edges(md):
     line = "| `apps/api/main.py` | [util](../apps/api/util.py) |\n|---|---|\n| apps/other/x.py | x |"
     result = _run(md, _code_tree(line))
@@ -735,7 +892,7 @@ def test_the_same_input_gives_identical_rows_in_identical_order(md):
         (s["path"], s["lines"][0]) for s in first["sections"])
     keys = [(e["to"], e["from"], e["line"], e["kind"], e["evidence"]) for e in first["edges"]]
     assert keys == sorted(keys)
-    assert set(first) == {"sections", "edges", "truncated", "dropped"}
+    assert set(first) == {"sections", "edges", "terms", "names", "truncated", "dropped"}
     for edge in first["edges"]:
         assert set(edge) == {"kind", "from", "to", "line", "evidence", "confidence"}
 
@@ -776,3 +933,240 @@ def test_the_history_miner_resolves_through_the_shared_resolver(md):
     assert index.resolve("b/c.md", "docs/a.md", modules=False) == (
         "docs/b/c.md", "file", "relative")
     assert index.resolve("swarm_api.refusals", "x", modules=False) is None
+
+
+# --- body terms (added 2026-12-08, after the document layer's third measurement) ---
+
+#: Filler sections, so a term of one section is rare across the build.
+_FILLER = "".join(f"## Filler {n}\n\nOrdinary prose number {n} about nothing much.\n\n"
+                  for n in range(12))
+
+
+def _terms(result: dict[str, Any]) -> dict[str, list[str]]:
+    return {row["id"]: row["terms"] for row in result["terms"]}
+
+
+def test_body_terms_come_from_the_sections_own_body_and_keep_identifiers_whole(md):
+    doc = ("# Tools\n\n## Resolving kubectl\n\n"
+           "Every script calls `kubectl_bin` from scripts/lib/common.sh, and "
+           "swarm_redaction.rules masks the rest.\n\n"
+           "## Fenced\n\nPlainword.\n\n```bash\nrun echo apply_manifest\n```\n\n"
+           "### Child\n\nThe child talks about tapioca.\n\n" + _FILLER)
+    terms = _terms(_run(md, {"docs/tools.md": doc.encode()}))
+    parent = terms["docs/tools.md#tools/resolving-kubectl"]
+    for term in ("kubectl_bin", "kubectl", "bin", "scripts/lib/common.sh", "common",
+                 "swarm_redaction.rules", "redaction"):
+        assert term in parent, (term, parent)
+    # A fence's plain words do not count; only its identifiers do, whole and split.
+    fenced = terms["docs/tools.md#tools/fenced"]
+    assert {"apply_manifest", "apply", "manifest", "plainword"} <= set(fenced), fenced
+    assert "echo" not in fenced and "run" not in fenced
+    # A sub-section's words are its own, not its parent's.
+    assert "tapioca" not in parent
+    assert "tapioca" in terms["docs/tools.md#tools/fenced/child"]
+    # The heading's own words are not body.
+    assert "resolving" not in parent
+
+
+def test_body_terms_are_deterministic_ranked_and_capped(md):
+    words = " ".join(f"word{chr(97 + a)}{chr(97 + b)}" for a in range(26) for b in range(26))
+    doc = f"# Big\n\n## Many\n\n{words}\n\nwordaa wordaa wordab.\n\n" + _FILLER
+    files = {"docs/big.md": doc.encode(), "docs/other.md": (
+        "# Other\n\n## Shares\n\nwordab and wordac again.\n").encode()}
+    first, second = _run(md, files), _run(md, dict(reversed(list(files.items()))))
+    assert first["terms"] == second["terms"]
+    many = _terms(first)["docs/big.md#big/many"]
+    assert len(many) <= md.MAX_BODY_TERMS
+    assert sum(len(t.encode()) + 1 for t in many) <= md.MAX_BODY_TERM_BYTES
+    # Said twice here and nowhere else: first; twice here and once elsewhere:
+    # second; once here and once elsewhere: under every term only here. Ties
+    # go by the term.
+    assert many[:2] == ["wordaa", "wordab"], many
+    assert many[2:] == sorted(many[2:]) and "wordac" not in many
+    # Every row is one section's, in the sections' order.
+    ids = [row["id"] for row in first["sections"]]
+    assert [row["id"] for row in first["terms"]] == [i for i in ids if i in _terms(first)]
+
+
+def _secrets_now() -> dict[str, str]:
+    """Credential-shaped values built at runtime, never one literal."""
+    import base64
+    import secrets as random_secrets
+    hexes = random_secrets.token_hex(20)
+    standard = base64.b64encode(random_secrets.token_bytes(30)).decode()
+    pem = base64.b64encode(random_secrets.token_bytes(144)).decode()
+    return {
+        "hex": hexes,
+        "base64": random_secrets.token_urlsafe(24) + "Q9",
+        # Standard base64 with `+`, `/` and `=` inside, each piece under 20.
+        "standard": standard[:12] + "+" + standard[12:24] + "/" + standard[24:36] + "=" + "==",
+        "pem1": pem[:64], "pem2": pem[64:128], "pem3": pem[128:],
+        "bearer": "tk" + random_secrets.token_hex(4),
+        "github": "gh" + "p_" + random_secrets.token_hex(12),
+        "aws": "AK" + "IA" + random_secrets.token_hex(8).upper(),
+        "google": "AI" + "za" + random_secrets.token_hex(12),
+        "assigned": "hunter" + random_secrets.token_hex(2),
+    }
+
+
+@pytest.mark.parametrize("withhold", ["none", "never"])
+def test_a_credential_shaped_token_in_a_body_is_never_stored(md, withhold):
+    shaped = _secrets_now()
+    marker = "PRIVATE " + "KEY-----"
+    begin, end = "-----BEGIN " + marker, "-----END " + marker
+    doc = ("# Keys\n\n## Rotation\n\n"
+           f"The old value {shaped['hex']} and {shaped['base64']} went.\n"
+           f"A pasted `{shaped['github']}` and {shaped['aws']} and {shaped['google']}.\n"
+           f"password = {shaped['assigned']} is wrong.\n"
+           f"A standard value {shaped['standard']} went too.\n"
+           f"Authorization: Bearer {shaped['bearer']}\n\n"
+           f"```\nexport API_TOKEN={shaped['hex']}\n```\n\n"
+           f"{begin}\n{shaped['pem1']}\n{shaped['pem2']}\n{shaped['pem3']}\n{end}\n\n"
+           f"```\n{begin}\n{shaped['pem2']}\n{shaped['pem1']}\n{end}\n```\n\n"
+           "Rotation happens weekly.\n\n"
+           + _FILLER)
+    result = md.extract({"docs/keys.md": doc.encode()},
+                        withhold=None if withhold == "none" else _never)
+    stored = [t for row in result["terms"] for t in row["terms"]]
+    for name, value in shaped.items():
+        pieces = {value[i:i + 6].lower() for i in range(len(value) - 5)}
+        assert not [t for t in stored if any(p in t for p in pieces)], name
+    assert "rotation" in stored or "weekly" in stored, stored
+
+
+def test_a_line_the_credential_check_flags_gives_no_term(md):
+    doc = "# Notes\n\n## Odd\n\nplainword here.\nflaggedword: here.\n\n" + _FILLER
+    result = md.extract({"docs/notes.md": doc.encode()},
+                        withhold=lambda text: "flaggedword" in text)
+    terms = _terms(result)["docs/notes.md#notes/odd"]
+    assert "plainword" in terms and "flaggedword" not in terms
+
+
+def test_the_secret_prefixes_mirror_the_shared_redaction_rules(md):
+    """Every single-token provider rule of swarm_redaction.rules.RULES is in
+    BODY_SECRET_PREFIXES and no other: the rules the extractor's image does not
+    install, held equal here. Each shape is flagged by both."""
+    rules = pytest.importorskip("swarm_redaction.rules")
+    line_rules = {"private_key_block", "http_authorization", "http_authorization_scheme",
+                  "key_value_assignment"}
+    names = {rule.name for rule in rules.RULES} - line_rules
+    assert names == {name for name, _prefix in md.BODY_SECRET_PREFIXES}
+    import secrets as random_secrets
+    tail = random_secrets.token_hex(12)
+    samples = {"openai_key": "sk-" + "proj-" + tail, "google_oauth_access_token": "ya29." + tail,
+               "jwt": "ey" + "J" + tail + tail, "google_api_key": "AI" + "za" + tail,
+               "github_token": "gh" + "p_" + tail, "github_pat": "github" + "_pat_" + tail,
+               "slack_token": "xo" + "xb-" + tail, "aws_access_key_id": "AK" + "IA" + tail.upper()}
+    assert set(samples) == names
+    for name, sample in samples.items():
+        assert rules.redact(f"value {sample}").count > 0, name
+        assert md._secret_shaped(sample), name
+
+
+# --- names that are not symbols (added 2026-12-27, "Cause B") ------------------------
+
+def _named(result: dict[str, Any]) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    for row in result["names"]:
+        assert set(row) == {"name", "section"}
+        found.setdefault(row["name"], []).append(row["section"])
+    return found
+
+
+def test_a_name_that_is_no_symbol_is_indexed_with_its_sections(md):
+    doc = ("# Slots\n\n## Gate\n\nThe gate holds `GATE_SLOTS` and `GATE_SLOTS` again.\n\n"
+           "## Proposal\n\nExport `transactional_snapshot()`, as `pkg.core.known_symbol` is; "
+           "see `pkg/core.py::MAX_ORIGINS`.\n\n"
+           "## Heading `GATE_SLOTS`\n\nText.\n\n"
+           "## Not names\n\n`GATE_SLOTS = 3`, `short`, `a b`, `pkg/core.py`, plain OTHER_SLOTS.\n\n"
+           "```\nFENCED_SLOTS\n```\n")
+    files = {"docs/slots.md": doc.encode(), "pkg/core.py": b"def known_symbol():\n    pass\n"}
+    result = _run(md, files, symbols=["pkg/core.py#known_symbol"])
+    assert _named(result) == {
+        "GATE_SLOTS": ["docs/slots.md#slots/gate", "docs/slots.md#slots/heading-gate_slots"],
+        "transactional_snapshot": ["docs/slots.md#slots/proposal"],
+        "MAX_ORIGINS": ["docs/slots.md#slots/proposal"]}
+    # No node and no edge comes of one.
+    assert not [e for e in result["edges"] if "SLOTS" in e["to"] or "ORIGINS" in e["to"]]
+
+
+def test_a_name_that_is_a_symbol_is_not_in_the_names_index(md):
+    doc = (b"# S\n\n`known_symbol`, `Outer.Inner.run`, `Inner.run`, `twice_named` and "
+           b"`docs/gone.md::known_symbol`.\n")
+    symbols = ["a.py#known_symbol", "a.py#Outer.Inner.run", "a.py#twice_named",
+               "b.py#twice_named"]
+    files = {"docs/s.md": doc, "a.py": b"", "b.py": b""}
+    assert _run(md, files, symbols=symbols)["names"] == []
+    # The same doc with no symbol indexed: every one of them is a text name.
+    assert set(_named(_run(md, files))) == {"known_symbol", "Outer.Inner.run", "Inner.run",
+                                            "twice_named"}
+
+
+def test_a_changelog_gives_no_names(md):
+    assert _run(md, {"CHANGELOG.md": b"# 1\n\n`GATE_SLOTS` went.\n"})["names"] == []
+
+
+@pytest.mark.parametrize("withhold", ["none", "never"])
+def test_a_credential_in_a_code_span_is_never_in_the_names_index(md, withhold):
+    import secrets as random_secrets
+    shaped = _secrets_now()
+    # A letter first, so each is shaped like an identifier and only the
+    # credential rules can refuse it.
+    hexes = "a" + random_secrets.token_hex(20)
+    base64_like = "Q" + random_secrets.token_hex(3) + "xyz" * 5 + "9Zk"
+    pem_name = "Pem" + "".join(random_secrets.choice("ghijkmnp") for _ in range(12))
+    marker = "PRIVATE " + "KEY-----"
+    begin, end = "-----BEGIN " + marker, "-----END " + marker
+    doc = ("# Keys\n\n## Rotation\n\n"
+           f"`{hexes}` and `{base64_like}`; `{shaped['github']}`, `{shaped['aws']}`, "
+           f"`{shaped['google']}`.\n"
+           f"password = `{shaped['assigned']}` is wrong.\n"
+           f"`password`: `{shaped['assigned']}` too.\n"
+           f"- **Password**: `{shaped['assigned']}`\n"
+           f"*password* = `{shaped['assigned']}`\n"
+           f"Authorization: Bearer `{shaped['bearer']}`\n\n"
+           f"{begin}\n`{pem_name}`\n{end}\n\n"
+           f"`{begin} {pem_name} {end}`\n\nThen `GATE_SLOTS`.\n")
+    result = md.extract({"docs/keys.md": doc.encode()},
+                        withhold=None if withhold == "none" else _never)
+    assert set(_named(result)) == {"GATE_SLOTS", "password"}
+
+
+def test_a_line_the_credential_check_flags_gives_no_name(md):
+    doc = b"# N\n\n`plain_name` here.\nflagged: `other_name`.\n"
+    result = md.extract({"docs/n.md": doc}, withhold=lambda text: "flagged" in text)
+    assert set(_named(result)) == {"plain_name"}
+
+
+def test_each_cap_of_the_names_index_drops_and_counts(md, monkeypatch):
+    sections = "".join(f"## S{n}\n\n`popular_name` and `own_name_{n}`.\n\n" for n in range(4))
+    doc = ("# Caps\n\n" + sections + "## Long\n\n`" + "long_name" * 4 + "`\n").encode()
+    files = {"docs/caps.md": doc}
+    full = _run(md, files)
+    assert len(full["names"]) == 9 and full["dropped"] == {}
+
+    monkeypatch.setattr(md, "MAX_NAME_SECTIONS", 3)
+    result = _run(md, files)
+    # The first in stored order are kept.
+    assert _named(result)["popular_name"] == [f"docs/caps.md#caps/s{n}" for n in range(3)]
+    assert result["dropped"] == {"markdown:names:sections": 1}
+    # Not in `truncated`: the next run may still be built on this base.
+    assert result["truncated"] == []
+
+    monkeypatch.setattr(md, "MAX_NAME_CHARS", 20)
+    result = _run(md, files)
+    assert "long_name" * 4 not in _named(result)
+    assert result["dropped"] == {"markdown:names:chars": 1, "markdown:names:sections": 1}
+
+    monkeypatch.setattr(md, "MAX_NAME_ROWS", 5)
+    result = _run(md, files)
+    # A name that does not fit goes whole: `popular_name` has 3 rows, 1 is free.
+    assert set(_named(result)) == {f"own_name_{n}" for n in range(4)}
+    assert result["dropped"] == {"markdown:names:chars": 1, "markdown:names:rows": 3,
+                                 "markdown:names:sections": 1}
+
+
+def test_the_names_index_is_the_same_whatever_order_the_tree_is_given_in(md):
+    files = {f"docs/{n}.md": b"# T\n\n`shared_name` and `other_name`.\n" for n in "cab"}
+    assert _run(md, files)["names"] == _run(md, dict(sorted(files.items())))["names"]
+    assert _named(_run(md, files))["shared_name"] == [f"docs/{n}.md#t" for n in "abc"]

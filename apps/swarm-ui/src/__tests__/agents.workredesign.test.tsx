@@ -168,7 +168,7 @@ describe('the list is the left pane of the docked inspector', () => {
     const open = vi.fn()
     await land([BROWSER], null, open)
     const dock = screen.getByRole('complementary', { name: 'Live browsers' })
-    fireEvent.click(within(dock).getByRole('button', { name: /Book the demo/ }))
+    fireEvent.click(within(dock).getByRole('link', { name: /Book the demo/ }))
     expect(open).toHaveBeenCalledWith(BROWSER.id)
   })
 

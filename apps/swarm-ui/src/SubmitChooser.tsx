@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type MouseEvent } from 'react'
 import { agentName } from './agentlist'
 import { loadMe, loadRuns, loadTasks, loadWorkflows } from './api'
-import { Button, Chip, NamedMark } from './components'
+import { Button, Chip, NamedMark, buttonClass } from './components'
 import { Dash } from './components/Chip'
 import type { Result } from './fetch'
 import { HelpCard } from './HelpCard'
@@ -90,6 +90,29 @@ function IssueGlyph() {
   )
 }
 
+/**
+ * A CHOICE IS A LINK DRAWN AS A BUTTON (issue 523): it opens a page, so it has
+ * an href a reader can cmd-click or copy. A plain left click goes in the app
+ * (`go`, no reload); a click with a modifier is left to the browser. Its key
+ * stays announced (`aria-keyshortcuts`) beside the visible cap.
+ */
+function ChoiceLink({ to, go, kind, children }: Readonly<{ to: string; go: (to: string) => void; kind?: 'primary'; children: string }>) {
+  return (
+    <a
+      href={addressToPath(to)}
+      className={buttonClass({ kind })}
+      aria-keyshortcuts={CAP[to]}
+      onClick={(e: MouseEvent) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+        e.preventDefault()
+        go(to)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
+
 export function SubmitChooser({ go }: { go: (to: string) => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -134,9 +157,9 @@ export function SubmitChooser({ go }: { go: (to: string) => void }) {
             <InfoTip about="starting an agent" tip="One agent, one runner. It lands ready or parked and costs nothing until the scheduler admits it." />
           </h2>
           <span className="sb-row">
-            <Button kind="primary" aria-keyshortcuts={CAP[TASK_FORM]} onClick={() => go(TASK_FORM)}>
+            <ChoiceLink kind="primary" to={TASK_FORM} go={go}>
               Start an agent
-            </Button>
+            </ChoiceLink>
             {CAP[TASK_FORM] !== undefined && <kbd className="sb-kbd">{CAP[TASK_FORM]}</kbd>}
           </span>
         </div>
@@ -146,9 +169,9 @@ export function SubmitChooser({ go }: { go: (to: string) => void }) {
             <InfoTip about="submitting a workflow" tip="Steps in stages that hand work to each other, opening one PR or one per step." />
           </h2>
           <span className="sb-row">
-            <Button aria-keyshortcuts={CAP[WORKFLOW_FORM]} onClick={() => go(WORKFLOW_FORM)}>
+            <ChoiceLink to={WORKFLOW_FORM} go={go}>
               Start a workflow
-            </Button>
+            </ChoiceLink>
             {CAP[WORKFLOW_FORM] !== undefined && <kbd className="sb-kbd">{CAP[WORKFLOW_FORM]}</kbd>}
           </span>
         </div>
@@ -158,9 +181,9 @@ export function SubmitChooser({ go }: { go: (to: string) => void }) {
             <InfoTip about="starting from an issue" tip="Name an issue. A planner reads it and writes a plan; once the plan is approved it runs as a workflow." />
           </h2>
           <span className="sb-row">
-            <Button aria-keyshortcuts={CAP[ISSUE_FORM]} onClick={() => go(ISSUE_FORM)}>
+            <ChoiceLink to={ISSUE_FORM} go={go}>
               Start from an issue
-            </Button>
+            </ChoiceLink>
             {CAP[ISSUE_FORM] !== undefined && <kbd className="sb-kbd">{CAP[ISSUE_FORM]}</kbd>}
           </span>
         </div>

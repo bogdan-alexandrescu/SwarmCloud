@@ -992,18 +992,25 @@ def _context() -> dict:
         "meta": {"available": True, "reason": None}}
 
 
+def _no_terms(markdown: dict) -> dict:
+    """The rows as an extractor from before body terms and names gave them."""
+    return {**markdown, "rows": {**markdown["rows"], "terms": [], "names": []}}
+
+
 def _heuristic_free(markdown: dict, shards: Any) -> dict:
-    rows = markdown["rows"]
+    rows = _no_terms(markdown)["rows"]
     return {**markdown, "rows": {**rows, "edges": [
         e for e in rows["edges"] if e["confidence"] >= shards.MARKDOWN_HEURISTIC]}}
 
 
 def test_over_the_ceiling_the_markdown_groups_go_first_in_the_designs_order(shards):
     document = _md_graph("one", MD_TREE)
-    markdown = _md_rows(shards, MD_TREE)
+    # The body terms' place in the order is held by the tests after these.
+    markdown = _no_terms(_md_rows(shards, MD_TREE))
     assert any(e["confidence"] < shards.MARKDOWN_HEURISTIC for e in markdown["rows"]["edges"])
     assert [name for name, _ in shards.MARKDOWN_DROP] == [
-        "markdown:heuristic", "markdown:edges", "markdown:sections"]
+        "markdown:terms", "markdown:names", "markdown:heuristic", "markdown:edges",
+        "markdown:sections"]
 
     def stored(md: dict | None, **kwargs: Any) -> tuple[dict, int]:
         _key, raw, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
@@ -1041,24 +1048,243 @@ def test_over_the_ceiling_the_markdown_groups_go_first_in_the_designs_order(shar
     assert "cannot_push" in manifest["context_shards"]
 
 
-def test_one_shard_over_its_cap_keeps_its_first_rows_and_says_so(shards, monkeypatch):
-    markdown = _md_rows(shards, MD_TREE)
-    docs = [r for r in markdown["rows"]["sections"] if r["path"].startswith("docs/")]
-    shard_cap = len(shards.canonical(_sorted(shards, "sections", docs)[0])) + 1
-    monkeypatch.setattr(shards, "MAX_MARKDOWN_SHARD_BYTES", shard_cap)
-    _key, raw, blobs = shards.build(_md_graph("one", MD_TREE), tenant_id=TENANT,
-                                    repo_id=REPO_ID, markdown=markdown)
-    manifest = json.loads(raw)
-    name = "markdown:shard:sections/docs"
-    assert name in manifest["markdown"]["truncated"]
-    assert manifest["markdown"]["dropped"][name] == len(docs) - 1
-    entry = manifest["markdown_shards"]["sections"]["docs"]
-    rows = shards.decode_shard(blobs[entry["blob"].split(":", 1)[1]])
-    assert rows == _sorted(shards, "sections", docs)[:1]
+def test_over_the_ceiling_an_empty_markdown_group_is_not_named(shards):
+    # Without heuristic edges, the heuristic group is empty: dropping it cuts
+    # nothing, so `truncated` must not name it; the edges group that does go
+    # is named.
+    document = _md_graph("one", MD_TREE)
+    markdown = _heuristic_free(_md_rows(shards, MD_TREE), shards)
+    assert markdown["rows"]["edges"]
+
+    def stored(**kwargs: Any) -> tuple[dict, int]:
+        _key, raw, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
+                                        context=_context(), markdown=markdown, **kwargs)
+        return json.loads(raw), sum(len(b) for b in blobs.values())
+
+    full, total = stored()
+    assert "markdown:heuristic" not in full["truncated"]
+    manifest, cut = stored(max_commit_bytes=total - 1)
+    assert cut < total
+    assert "markdown:edges" in manifest["truncated"]
+    assert "markdown:edges" in manifest["markdown"]["truncated"]
+    assert "markdown:heuristic" not in manifest["truncated"]
+    assert "markdown:heuristic" not in manifest["markdown"]["truncated"]
+    assert "markdown:sections" not in manifest["truncated"]
+    assert "doc_edges" not in manifest["markdown_shards"]
+
+
+# --- a directory over the shard cap is split, never cut ---------------------------
+
+def _big_tree(documents: int = 40, parts: int = 100, extra: dict | None = None
+              ) -> dict[str, bytes]:
+    """MD_TREE with `documents` more docs in docs/, each of `parts` sections naming
+    `src/alpha_module.py` and `alpha_entry`: docs/'s sections, and the edges into
+    src/ and out of docs/, are each over the real 1 MiB shard cap."""
+    tree = dict(MD_TREE)
+    for number in range(documents):
+        body = "".join(f"## Part {part}\n\nPart {part} of doc {number} explains "
+                       f"`src/alpha_module.py` and `alpha_entry` in some detail.\n\n"
+                       for part in range(parts))
+        tree[f"docs/doc_{number:03d}.md"] = f"# Doc {number}\n\n{body}".encode()
+    tree.update(extra or {})
+    return tree
+
+
+def _parts_of(manifest: dict, layer: str, key: str) -> list[str]:
+    """The manifest keys of `key`'s parts, in part order, as the writer names them."""
+    table = manifest["markdown_shards"][layer]
+    names = [name for name in table if name == key or name.startswith(key + "#")]
+    return sorted(names, key=lambda name: 1 if name == key else int(name.rsplit("#", 1)[1]))
+
+
+def _document(layer: str, row: dict) -> str:
+    field = {"sections": "path", "doc_edges": "to", "doc_out": "from"}[layer]
+    return str(row[field]).split("#", 1)[0]
+
+
+def _assert_split_by_document(shards: Any, manifest: dict, by_shard: dict, layer: str,
+                              names: list[str]) -> None:
+    """Each part within the cap; the parts in document path order; a document in
+    more than one part only when it alone is over the cap, and then sharing
+    none of them."""
+    order: list[str] = []
+    holders: dict[str, list[str]] = {}
+    for name in names:
+        assert manifest["markdown_shards"][layer][name]["raw_bytes"] <= \
+            shards.MAX_MARKDOWN_SHARD_BYTES, (layer, name)
+        for row in by_shard[(layer, name)]:
+            document = _document(layer, row)
+            if not order or order[-1] != document:
+                order.append(document)
+            if name not in holders.setdefault(document, []):
+                holders[document].append(name)
+    assert order == sorted(set(order)), (layer, "a document's rows are not contiguous")
+    for document, held in holders.items():
+        if len(held) == 1:
+            continue
+        rows = [r for name in held for r in by_shard[(layer, name)]]
+        assert sum(len(shards.canonical(r)) + 1 for r in rows) > \
+            shards.MAX_MARKDOWN_SHARD_BYTES, (layer, document)
+        assert {_document(layer, r) for r in rows} == {document}, (layer, document)
+
+
+def test_a_directory_over_the_shard_cap_is_split_and_loses_no_row(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    tree = _big_tree()
+    rows = _md_rows(shards, tree)["rows"]
+    _md_write(shards, store, "one", tree)
+    manifest = _md_manifest(store, "one")
+    # Nothing was cut: no shard cut is named, and no group either.
+    assert manifest["markdown"]["truncated"] == [] and manifest["truncated"] == []
+    assert manifest["markdown"]["dropped"] == {}
+    assert manifest["markdown"]["counts"]["sections"] == len(rows["sections"])
+    assert manifest["markdown"]["counts"]["doc_edges"] == len(rows["edges"])
+    assert manifest["markdown"]["counts"]["doc_out"] == len(rows["edges"])
+    by_shard = _rows_by_shard(shards, store, "one")
+    for layer, key in (("sections", "docs"), ("doc_edges", "src"), ("doc_out", "docs")):
+        names = _parts_of(manifest, layer, key)
+        assert len(names) >= 2, (layer, names)
+        assert names == [key] + [f"{key}#{n}" for n in range(2, len(names) + 1)]
+        _assert_split_by_document(shards, manifest, by_shard, layer, names)
+    # Every row reads back through the writer's reader: the layer, and each doc's.
+    assert _md_read(shards, store, "one", "sections") == _sorted(
+        shards, "sections", rows["sections"])
+    for layer in ("doc_edges", "doc_out"):
+        assert _sorted(shards, layer, _md_read(shards, store, "one", layer)) == \
+            _sorted(shards, layer, rows["edges"])
+    last = "docs/doc_039.md"
+    assert last not in {r["path"] for r in by_shard[("sections", "docs")]}
+    assert _md_read(shards, store, "one", "sections", last) == [
+        r for r in _sorted(shards, "sections", rows["sections"]) if r["path"] == last]
+    into = _md_read(shards, store, "one", "doc_edges", "src/alpha_module.py")
+    assert _sorted(shards, "doc_edges", into) == _sorted(shards, "doc_edges", [
+        e for e in rows["edges"] if e["to"].split("#")[0] == "src/alpha_module.py"])
+
+
+def test_the_split_is_the_same_on_every_build(shards, tmp_path):
+    tree = _big_tree()
+    built = [shards.build(_md_graph("one", tree), tenant_id=TENANT, repo_id=REPO_ID,
+                          markdown=_md_rows(shards, tree)) for _ in range(2)]
+    assert built[0][1] == built[1][1]
+    assert built[0][2] == built[1][2]
+    assert any("#" in key for key in json.loads(built[0][1])["markdown_shards"]["sections"])
+
+
+def test_one_document_over_the_cap_alone_runs_over_parts_of_its_own(shards, tmp_path):
+    # docs/doc_000.md alone is over 1 MiB of sections; the docs before and
+    # after it share no part with it.
+    tree = _big_tree(documents=3, parts=40,
+                     extra={"docs/doc_001.md": _big_tree(1, 3200)["docs/doc_000.md"]})
+    store = shards.LocalStore(str(tmp_path))
+    rows = _md_rows(shards, tree)["rows"]
+    alone = [r for r in rows["sections"] if r["path"] == "docs/doc_001.md"]
+    assert sum(len(shards.canonical(r)) + 1 for r in alone) > shards.MAX_MARKDOWN_SHARD_BYTES
+    _md_write(shards, store, "one", tree)
+    manifest = _md_manifest(store, "one")
+    by_shard = _rows_by_shard(shards, store, "one")
+    holding = [name for name in _parts_of(manifest, "sections", "docs")
+               if any(r["path"] == "docs/doc_001.md" for r in by_shard[("sections", name)])]
+    assert len(holding) >= 2
+    for name in holding:
+        assert {r["path"] for r in by_shard[("sections", name)]} == {"docs/doc_001.md"}
+        assert manifest["markdown_shards"]["sections"][name]["raw_bytes"] <= \
+            shards.MAX_MARKDOWN_SHARD_BYTES
+    # Its rows, in stored order across its parts, are the doc's whole.
+    assert [r for name in holding for r in by_shard[("sections", name)]] == \
+        _sorted(shards, "sections", alone)
+    assert _md_read(shards, store, "one", "sections", "docs/doc_001.md") == \
+        _sorted(shards, "sections", alone)
+    assert manifest["markdown"]["truncated"] == []
+
+
+def test_an_incremental_build_over_split_shards_re_resolves(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    tree = _big_tree()
+    _md_write(shards, store, "one", tree)
+    # The first doc grows (moving every later part boundary) and stops naming
+    # `alpha_entry`; another names the readme.
+    grown = tree["docs/doc_000.md"].replace(b"`alpha_entry`", b"`beta_module.py`") + \
+        b"".join(b"## Extra %d\n\nMore about `src/alpha_module.py`.\n\n" % n
+                 for n in range(300))
+    head = {**tree, "docs/doc_000.md": grown,
+            "docs/doc_020.md": tree["docs/doc_020.md"] + b"\nSee [the readme](../README.md).\n"}
+    report = _md_write(shards, store, "two", head, base_commit="one")
+    manifest = _md_manifest(store, "two")
+    assert manifest["markdown"]["rebuilt"] == "incremental"
+    assert manifest["markdown"]["truncated"] == []
+    assert report["markdown_shards_rewritten"] > 0
+    full = _md_rows(shards, head)["rows"]
+    assert _md_read(shards, store, "two", "sections") == _sorted(
+        shards, "sections", full["sections"])
+    for layer in ("doc_edges", "doc_out"):
+        assert _sorted(shards, layer, _md_read(shards, store, "two", layer)) == \
+            _sorted(shards, layer, full["edges"])
+    out = _md_read(shards, store, "two", "doc_out", "docs/doc_000.md")
+    assert not [e for e in out if e["to"] == "src/alpha_module.py#alpha_entry"]
+    assert [e for e in out if e["to"] == "src/beta_module.py"]
+    assert _md_read(shards, store, "two", "sections", "docs/doc_000.md") == [
+        r for r in _sorted(shards, "sections", full["sections"])
+        if r["path"] == "docs/doc_000.md"]
+
+
+def test_a_reader_from_before_parts_still_reads_the_first(shards, tmp_path):
+    """The rule a reader from before parts follows (the key `module_of(path)`
+    alone, or every key in order): it still finds the first part under the key,
+    and reading every key still reads every row."""
+    store = shards.LocalStore(str(tmp_path))
+    tree = _big_tree()
+    rows = _md_rows(shards, tree)["rows"]
+    _md_write(shards, store, "one", tree)
+    manifest = _md_manifest(store, "one")
+    by_shard = _rows_by_shard(shards, store, "one")
+    first = by_shard[("sections", "docs")]
+    assert first and all(r["path"].startswith("docs/") for r in first)
+    every = [r for key in sorted(manifest["markdown_shards"]["sections"])
+             for r in by_shard[("sections", key)]]
+    assert _sorted(shards, "sections", every) == _sorted(shards, "sections", rows["sections"])
+    # The sweep's and the checker's rules hold every part: none is unreferenced.
+    referenced = shards.referenced_blobs(manifest)
+    for layer in ("sections", "doc_edges", "doc_out"):
+        for entry in manifest["markdown_shards"][layer].values():
+            assert entry["blob"].split(":", 1)[1] in referenced
+
+
+def test_a_manifest_with_no_split_key_reads_as_before(shards, tmp_path):
+    store = shards.LocalStore(str(tmp_path))
+    _md_write(shards, store, "one", MD_TREE)
+    manifest = _md_manifest(store, "one")
+    assert not [key for layer in manifest["markdown_shards"].values() for key in layer
+                if "#" in key]
+    assert shards.shard_parts(manifest["markdown_shards"]["sections"]) == {
+        key: [key] for key in sorted(manifest["markdown_shards"]["sections"])}
+
+
+def test_over_the_ceiling_split_shards_go_in_the_designs_order(shards):
+    tree = _big_tree()
+    document = _md_graph("one", tree)
+    markdown = _md_rows(shards, tree)
+
+    def stored(**kwargs: Any) -> tuple[dict, int]:
+        _key, raw, blobs = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
+                                        context=_context(), markdown=markdown, **kwargs)
+        return json.loads(raw), sum(len(b) for b in blobs.values())
+
+    full, total = stored()
+    assert full["truncated"] == [] and full["markdown"]["truncated"] == []
+    manifest, cut = stored(max_commit_bytes=total - 1)
+    assert cut < total
+    # The first group that held rows goes, and is named; nothing is named a
+    # shard cut, and the sections are all still there.
+    held = [name for level, (name, _what) in enumerate(shards.MARKDOWN_DROP)
+            if shards._markdown_group_rows(markdown["rows"], level)]
+    assert held[0] in manifest["truncated"] and held[0] in manifest["markdown"]["truncated"]
+    assert not [t for t in manifest["markdown"]["truncated"] if t.startswith("markdown:shard")]
+    assert manifest["markdown"]["counts"]["sections"] == len(markdown["rows"]["sections"])
+    assert "markdown:sections" not in manifest["truncated"]
 
 
 def test_the_layer_over_its_byte_cap_drops_heuristic_edges_first(shards, monkeypatch):
-    markdown = _md_rows(shards, MD_TREE)
+    markdown = _no_terms(_md_rows(shards, MD_TREE))
     document = _md_graph("one", MD_TREE)
     _key, raw, _ = shards.build(document, tenant_id=TENANT, repo_id=REPO_ID,
                                 markdown=_heuristic_free(markdown, shards))
@@ -1286,3 +1512,159 @@ def test_the_self_test_renders_the_overview(shards, capsys, monkeypatch):
     monkeypatch.setattr(shards, "_overview_module", counted)
     assert shards.main(["--self-test"]) == 0
     assert calls
+
+
+# --- the sections' body terms (added 2026-12-08) -----------------------------------
+
+def _built(shards: Any, markdown: dict, **kwargs: Any) -> tuple[dict, dict[str, bytes]]:
+    _key, raw, blobs = shards.build(_md_graph("one", MD_TREE), tenant_id=TENANT,
+                                    repo_id=REPO_ID, context=_context(), markdown=markdown,
+                                    **kwargs)
+    return json.loads(raw), dict(blobs)
+
+
+def _terms_rows(shards: Any, manifest: dict, blobs: dict[str, bytes]) -> list[dict]:
+    table = manifest[shards.TERMS_KEY].get(shards.TERMS_LAYER) or {}
+    return [row for entry in table.values()
+            for row in shards.decode_shard(blobs[entry["blob"].split(":", 1)[1]])]
+
+
+def test_body_terms_are_stored_under_their_own_key_beside_the_markdown_layers(shards):
+    markdown = _md_rows(shards, MD_TREE)
+    terms = markdown["rows"]["terms"]
+    assert terms and all(set(row) == {"id", "terms"} for row in terms)
+    manifest, blobs = _built(shards, markdown)
+    assert _canon(_terms_rows(shards, manifest, blobs)) == _canon(terms)
+    assert manifest["markdown_terms"]["rows"] == len(terms)
+    # NOT under markdown_shards: a checker from before the terms, which refuses
+    # any layer it does not know there, still accepts the manifest.
+    assert set(manifest["markdown_shards"]) <= {"sections", "doc_edges", "doc_out", "overview"}
+    shards._markdown_shards(manifest)
+    # The sweep names their blobs, so it never deletes them under a live manifest.
+    named = {entry["blob"].split(":", 1)[1]
+             for entry in manifest[shards.TERMS_KEY][shards.TERMS_LAYER].values()}
+    assert named and named <= shards.referenced_blobs(manifest)
+    bad = {**manifest, shards.TERMS_KEY: {"other": {}}}
+    with pytest.raises(ValueError):
+        shards.referenced_blobs(bad)
+
+
+def _canon(rows: list[dict]) -> list[str]:
+    return sorted(json.dumps(row, sort_keys=True) for row in rows)
+
+
+def test_over_the_ceiling_body_terms_go_before_any_edge_or_section(shards):
+    markdown = _md_rows(shards, MD_TREE)
+    full, blobs = _built(shards, markdown)
+    total = sum(len(b) for b in blobs.values())
+    manifest, cut = _built(shards, markdown, max_commit_bytes=total - 1)
+    assert sum(len(b) for b in cut.values()) < total
+    assert "markdown:terms" in manifest["truncated"]
+    assert "markdown:terms" in manifest["markdown"]["truncated"]
+    for later in ("markdown:heuristic", "markdown:edges", "markdown:sections"):
+        assert later not in manifest["truncated"], later
+    assert manifest[shards.TERMS_KEY] == {} and manifest["markdown_terms"]["rows"] == 0
+    assert manifest["markdown_shards"] == full["markdown_shards"]
+
+
+def test_the_layer_over_its_byte_cap_drops_body_terms_first(shards, monkeypatch):
+    markdown = _md_rows(shards, MD_TREE)
+    full, _blobs = _built(shards, markdown)
+    raw = sum(entry["raw_bytes"] for table in (full["markdown_shards"], full[shards.TERMS_KEY])
+              for layer, keys in table.items() if layer != "overview"
+              for entry in keys.values())
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_BYTES", raw - 1)
+    manifest, _ = _built(shards, markdown)
+    assert manifest["markdown"]["truncated"] == ["markdown:terms"]
+    assert manifest[shards.TERMS_KEY] == {}
+    assert manifest["markdown_shards"] == full["markdown_shards"]
+
+
+def test_body_terms_split_into_parts_under_the_shard_cap_and_lose_no_row(shards, monkeypatch):
+    markdown = _md_rows(shards, MD_TREE)
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_SHARD_BYTES", 80)
+    manifest, blobs = _built(shards, markdown)
+    keys = set(manifest[shards.TERMS_KEY][shards.TERMS_LAYER])
+    assert any("#" in key for key in keys), keys
+    assert _canon(_terms_rows(shards, manifest, blobs)) == _canon(markdown["rows"]["terms"])
+
+
+def test_an_extractor_answer_without_terms_stores_no_terms_layer(shards):
+    manifest, _blobs = _built(shards, _no_terms(_md_rows(shards, MD_TREE)))
+    assert shards.TERMS_KEY not in manifest and "markdown_terms" not in manifest
+    assert "markdown:terms" not in manifest["truncated"]
+    assert manifest["markdown"]["available"] is True
+
+
+# --- the names that are no symbol (added 2026-12-27) --------------------------------
+
+NAMES_TREE = {**MD_TREE, "docs/slots.md": (b"# Slots\n\n## Gate\n\nSee `GATE_SLOTS`.\n\n"
+                                           b"## Origins\n\n`MAX_ORIGINS`, `GATE_SLOTS`.\n"),
+              "guide/more.md": b"# More\n\n`GATE_SLOTS` again.\n"}
+
+
+def _names_rows(shards: Any, manifest: dict, blobs: dict[str, bytes]) -> list[dict]:
+    table = manifest[shards.NAMES_KEY].get(shards.NAMES_LAYER) or {}
+    return [row for entry in table.values()
+            for row in shards.decode_shard(blobs[entry["blob"].split(":", 1)[1]])]
+
+
+def test_the_names_index_is_stored_under_its_own_key_beside_the_body_terms(shards):
+    markdown = _md_rows(shards, NAMES_TREE)
+    names = markdown["rows"]["names"]
+    assert {"name": "GATE_SLOTS", "section": "docs/slots.md#slots/gate"} in names
+    manifest, blobs = _built(shards, markdown)
+    assert _canon(_names_rows(shards, manifest, blobs)) == _canon(names)
+    markdown_module = shards._markdown_module()
+    assert manifest["markdown_names"] == {
+        "layer": shards.NAMES_LAYER, "rows": len(names),
+        "max_sections": markdown_module.MAX_NAME_SECTIONS,
+        "max_chars": markdown_module.MAX_NAME_CHARS, "max_rows": markdown_module.MAX_NAME_ROWS}
+    # No older key names it, so an older checker still accepts the manifest.
+    assert set(manifest["markdown_shards"]) <= {"sections", "doc_edges", "doc_out", "overview"}
+    assert set(manifest[shards.TERMS_KEY]) == {shards.TERMS_LAYER}
+    # Keyed by the section's directory, and never deleted under a live manifest.
+    entries = manifest[shards.NAMES_KEY][shards.NAMES_LAYER]
+    assert {"docs", "guide"} <= set(entries)
+    assert {e["blob"].split(":", 1)[1] for e in entries.values()} \
+        <= shards.referenced_blobs(manifest)
+    with pytest.raises(ValueError):
+        shards.referenced_blobs({**manifest, shards.NAMES_KEY: {"other": {}}})
+
+
+def test_over_a_cap_the_names_index_goes_after_the_terms_and_before_any_edge(shards, monkeypatch):
+    markdown = _md_rows(shards, NAMES_TREE)
+    full, _blobs = _built(shards, markdown)
+    raw = sum(entry["raw_bytes"] for table in (full["markdown_shards"], full[shards.NAMES_KEY])
+              for layer, keys in table.items() if layer != "overview"
+              for entry in keys.values())
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_BYTES", raw)
+    manifest, _ = _built(shards, markdown)
+    assert manifest["markdown"]["truncated"] == ["markdown:terms"]
+    assert manifest[shards.NAMES_KEY] == full[shards.NAMES_KEY]
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_BYTES", raw - 1)
+    manifest, _ = _built(shards, markdown)
+    assert manifest["markdown"]["truncated"] == ["markdown:names", "markdown:terms"]
+    assert manifest[shards.NAMES_KEY] == {} and manifest["markdown_names"]["rows"] == 0
+    assert manifest["markdown_shards"] == full["markdown_shards"]
+
+
+def test_the_names_index_splits_into_parts_and_loses_no_row(shards, monkeypatch):
+    markdown = _md_rows(shards, NAMES_TREE)
+    monkeypatch.setattr(shards, "MAX_MARKDOWN_SHARD_BYTES", 80)
+    manifest, blobs = _built(shards, markdown)
+    assert any("#" in key for key in manifest[shards.NAMES_KEY][shards.NAMES_LAYER])
+    assert _canon(_names_rows(shards, manifest, blobs)) == _canon(markdown["rows"]["names"])
+
+
+def test_an_extractor_answer_without_names_stores_no_names_layer(shards):
+    manifest, _blobs = _built(shards, _no_terms(_md_rows(shards, NAMES_TREE)))
+    assert shards.NAMES_KEY not in manifest and "markdown_names" not in manifest
+    assert manifest["markdown"]["available"] is True
+
+
+def test_rows_the_names_caps_cut_are_counted_and_the_base_is_still_built_on(shards, monkeypatch):
+    monkeypatch.setattr(shards._markdown_module(), "MAX_NAME_SECTIONS", 1)
+    manifest, _blobs = _built(shards, _md_rows(shards, NAMES_TREE))
+    assert manifest["markdown"]["dropped"] == {"markdown:names:sections": 2}
+    assert manifest["markdown"]["truncated"] == []

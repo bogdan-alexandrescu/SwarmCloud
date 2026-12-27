@@ -680,9 +680,9 @@ describe('a reason shared by neighbouring rows is said once (#100)', () => {
     // Hidden from sight, never from the row's name.
     for (const r of rows.slice(0, 3)) {
       // The row's opener, not its id line's copy button, whose name carries
-      // the id too (archived issue 94). The opener is an empty button over the row
+      // the id too (archived issue 94). The opener is an empty link over the row (issue 522; it was a button)
       // (visual QA QA-032), so the reason is in its name, not its text.
-      const named = screen.getAllByRole('button', { name: new RegExp(r.querySelector('.tid-text')!.textContent!) }).filter((b) => b.classList.contains('cr-open'))
+      const named = screen.getAllByRole('link', { name: new RegExp(r.querySelector('.tid-text')!.textContent!) }).filter((b) => b.classList.contains('cr-open'))
       expect(named).toHaveLength(1)
       expect(named[0]!.getAttribute('aria-label')).toContain(WAIT)
       expect(r.textContent).toContain(WAIT)

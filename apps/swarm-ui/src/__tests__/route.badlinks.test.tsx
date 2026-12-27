@@ -25,7 +25,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { RouteParamsValue } from '../routeParam'
 import { serve, visible } from './repofixture'
-import { withoutWorkspace } from '../workspaceAddress'
+import { withWorkspace, withoutWorkspace } from '../workspaceAddress'
 
 // The context App provides, set after each fresh import of App's module graph.
 // The factory itself imports nothing: an `await import` inside it, run while
@@ -99,12 +99,24 @@ async function freshAppGraph(): Promise<void> {
   vi.resetModules()
 }
 
-async function mountApp(path: string, extra: (m: string, url: string) => { status: number; body: unknown } | null = () => null) {
+async function mountApp(
+  path: string,
+  extra: (m: string, url: string) => { status: number; body: unknown } | null = () => null,
+  holdMe?: Promise<void>,
+) {
   const calls = serve((m, url) => {
     if (url.includes('/v1/tenants/mine')) return { status: 200, body: [] }
     if (url.includes('/v1/tenants/me')) return { status: 200, body: me() }
     return extra(m, url)
   })
+  if (holdMe !== undefined) {
+    // The same stub, with /v1/tenants/me answered only once `holdMe` resolves.
+    const stub = globalThis.fetch
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/v1/tenants/me')) await holdMe
+      return stub(input, init)
+    }) as unknown as typeof fetch
+  }
   vi.stubEnv('VITE_LIVE', '1')
   await freshAppGraph()
   const mod = await import('../App')
@@ -121,6 +133,19 @@ async function mountApp(path: string, extra: (m: string, url: string) => { statu
 
 /** The last mount's unmount, for a case that mounts twice. */
 const mounted: { unmount: () => void } = { unmount: () => {} }
+
+const bar = () => window.location.pathname + window.location.search
+
+// THE ADDRESS ONCE IT HAS SETTLED (as capacity.urlstate.llm.test.tsx). App names
+// the workspace in hand on a scoped page (`&workspace=eng`, issue 521) once
+// /v1/tenants/me answers, some tens of milliseconds after the route's own
+// rewrite. Comparing the bar to the value without it right after the notice
+// shows passed only while the check sampled inside that window; on the
+// 2026-12-26 merge train it sampled after, and read
+// '/capacity/holders?pool=x&workspace=eng'. So a case on a scoped page waits
+// for the whole settled bar: the route's keys exactly, then the workspace, as
+// the last pair.
+const settled = (landed: string) => withWorkspace(landed, (me().tenant as { tenant_id: string }).tenant_id)
 
 const crashed = () => /The interface crashed/.test(visible(document.body))
 
@@ -186,6 +211,30 @@ describe('a case resets the App graph only once the previous graph has settled',
   })
 })
 
+describe('the settled bar is reached in two steps', () => {
+  // The cause, shown rather than argued: with /v1/tenants/me held back, the
+  // route's rewrite drops bogus=1 and lands the bar WITHOUT the workspace;
+  // releasing the answer adds `workspace=eng` as the last pair. A bare
+  // `expect(bar()).toBe('/capacity/holders?pool=x')` can therefore only pass
+  // while it samples between the two, and never once the answer is in.
+  it('/capacity/holders?pool=x&bogus=1 rewrites first, names the workspace when /v1/tenants/me answers', async () => {
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const landed = '/capacity/holders?pool=x'
+    await mountApp('/capacity/holders?pool=x&bogus=1', undefined, held)
+    await waitFor(() => expect(notices()).toEqual(['Ignored bogus=1']))
+    await waitFor(() => expect(bar()).toBe(landed))
+    expect(bar()).not.toBe(settled(landed))
+    release()
+    await waitFor(() => expect(bar()).toBe(settled(landed)))
+    // A short timeout only keeps the demonstration quick: the bare bar is gone for good.
+    await expect(waitFor(() => expect(bar()).toBe(landed), { timeout: 300 })).rejects.toThrow()
+    expect(crashed()).toBe(false)
+  })
+})
+
 describe('a key the route does not carry', () => {
   it('/capacity/holders?pool=%E0, a malformed escape in a registered key, opens the page with no crash and no second notice', async () => {
     await mountApp('/capacity/holders?pool=%E0')
@@ -198,14 +247,15 @@ describe('a key the route does not carry', () => {
   it('/capacity/holders?pool=x&bogus=1 keeps pool=x in the bar and says Ignored bogus=1', async () => {
     await mountApp('/capacity/holders?pool=x&bogus=1')
     await waitFor(() => expect(notices()).toEqual(['Ignored bogus=1']))
-    expect(window.location.pathname + window.location.search).toBe('/capacity/holders?pool=x')
+    await waitFor(() => expect(bar()).toBe(settled('/capacity/holders?pool=x')))
+    expect(crashed()).toBe(false)
     expect(await screen.findByText('view=pool=x')).toBeTruthy()
   })
 
   it('/capacity/runtimes?bogus=1, a tab that registers no key, says Ignored bogus=1 too', async () => {
     await mountApp('/capacity/runtimes?bogus=1')
     await waitFor(() => expect(notices()).toEqual(['Ignored bogus=1']))
-    expect(window.location.pathname + window.location.search).toBe('/capacity/runtimes')
+    await waitFor(() => expect(bar()).toBe(settled('/capacity/runtimes')))
     expect(crashed()).toBe(false)
   })
 
@@ -310,7 +360,9 @@ describe('sign-in and one-time link keys stay outside the helper', () => {
     const t = fake('t')
     await mountApp(`/config/secrets?scope=workspace&runner_key=anthropic&t=${t}`)
     await waitFor(() => expect(window.location.pathname).toBe('/config/secrets'))
-    await waitFor(() => expect(window.location.search).toBe('?scope=workspace&runner_key=anthropic'))
+    // t leaves the bar on App's first commit; the default workspace (`me` names eng) is written in later,
+    // once /v1/tenants/me answers, so wait for that end state: every ordering of the two writes reaches it.
+    await waitFor(() => expect(window.location.search).toBe('?scope=workspace&runner_key=anthropic&workspace=eng'))
     expect(window.location.href).not.toContain(t)
     expect(notices()).toEqual([])
     expect(stored()).not.toContain(t)

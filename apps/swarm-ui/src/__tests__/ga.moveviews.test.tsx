@@ -334,7 +334,7 @@ describe('Browser logins is a tab of Config › Secrets', () => {
     expect(visible(document.body)).not.toMatch(/The browser sessions you saved/)
     // MUTATION: keep the head's UrRefresh or Add a secret on the Browser logins tab -> fails.
     expect(document.querySelector('.c-phead .c-refresh')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add a secret' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Add a secret' })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Secrets' }))
     await waitFor(() => expect(document.querySelector('.c-phead .c-refresh')).not.toBeNull())
   })

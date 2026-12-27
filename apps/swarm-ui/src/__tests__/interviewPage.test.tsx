@@ -302,9 +302,11 @@ describe('answering', () => {
     const go = draw()
     fireEvent.click(screen.getAllByRole('radio')[1]!)
     fireEvent.click(screen.getByRole('button', { name: 'Answer B' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Back to Needs you' })).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Needs you' }))
-    expect(go).toHaveBeenCalledWith('work/running')
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Back to Needs you' })).toBeTruthy())
+    // A link to the live agents list (issue 523): an href, and a plain click goes in the app.
+    expect(screen.getByRole('link', { name: 'Back to Needs you' }).getAttribute('href')).toBe('/agents/live')
+    fireEvent.click(screen.getByRole('link', { name: 'Back to Needs you' }))
+    expect(go).toHaveBeenCalledWith('work/running/live')
   })
 })
 

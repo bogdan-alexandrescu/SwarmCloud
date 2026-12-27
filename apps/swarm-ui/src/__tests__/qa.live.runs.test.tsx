@@ -13,8 +13,8 @@
  *   RT-10/12/13/14/16/17/18   the smaller ones, each by its rule.
  *
  * MUTATIONS: drop `.rn-fold-b`'s `grid-template-columns` in runs.css; look
- * plan steps up by `step_id` alone; return null from `stepSkip`; drop the
- * `useEffect` that writes `?state=`/`?q=`; return 'not read yet' from
+ * plan steps up by `step_id` alone; return null from `stepSkip`; write
+ * the chip or the search into local state instead of the route; return 'not read yet' from
  * `ChecksUnread` -- each turns a case red.
  */
 import { fireEvent, render, waitFor, within } from '@testing-library/react'
@@ -27,6 +27,7 @@ import NAMES_CSS from '../styles/names.css?raw'
 import STYLES from '../styles.css?raw'
 import { cascade, type CascadeEnv } from './cssgate'
 import { task } from './runfixture'
+import { fakeHistory, type FakeHistory } from './routeharness'
 import type { IssueRun, Task } from '../types'
 import type { StepRow } from '../RunSteps'
 
@@ -115,12 +116,15 @@ async function mountRun(r: Record<string, unknown>, extra: Record<string, unknow
   return utils
 }
 
-async function mountList(runs: unknown[], view: string | null = null) {
+async function mountList(runs: unknown[], view: string | null = null, history?: FakeHistory) {
   serve({ '/v1/runs': { runs, next_page_token: null, tenant_id: 'eng' } })
   vi.stubEnv('VITE_LIVE', '1')
   vi.resetModules()
   const { RunsScreen } = await import('../Runs')
-  const utils = render(<RunsScreen view={view} go={vi.fn()} />)
+  const { RouteHarness } = await import('./routeharness')
+  // Under a router, as App mounts it: the list's filters are the route's (issue 523).
+  const path = view === null || view === '' ? '/work/runs' : `/work/runs?${view}`
+  const utils = render(<RouteHarness path={path} history={history}><RunsScreen view={view} go={vi.fn()} /></RouteHarness>)
   await waitFor(() => expect(utils.container.querySelector('.rn-list')).not.toBeNull(), WAIT)
   return utils
 }
@@ -252,14 +256,14 @@ describe('RT-6: the list\'s chip and search are its address', () => {
   })
 
   it('writes a chip and a search to the address in place', async () => {
-    window.history.replaceState(null, '', '/runs')
-    const before = window.history.length
-    const { container } = await mountList(runs)
+    // Through the router (issue 523 row 10), never into the browser's history.
+    const history = fakeHistory('/work/runs')
+    const { container } = await mountList(runs, null, history)
     const chips = within(container).getByRole('group', { name: 'Which runs' })
     fireEvent.click(within(chips).getByRole('button', { name: /^Failed/ }))
     fireEvent.change(within(container).getByRole('searchbox'), { target: { value: 'merge' } })
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/runs?state=failed&q=merge'))
-    expect(window.history.length, 'replaced, never pushed').toBe(before)
+    await waitFor(() => expect(history.entries).toEqual(['/work/runs?state=failed&q=merge']))
+    expect(history.index, 'replaced, never pushed').toBe(0)
   })
 
   it('offers not ready and rejected, finds a run by its workflow id, and links the issue (RT-10, RT-12)', async () => {

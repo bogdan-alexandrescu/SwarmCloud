@@ -1151,12 +1151,14 @@ def tool_call_graph(snap: Snapshot, args: dict) -> Computed:
 
 
 def tool_index(snap: Snapshot, args: dict) -> Computed:
-    args = _args(args, {"layer", "key", "path", "cursor"}, {"layer"})
+    args = _args(args, {"layer", "key", "path", "cursor", "row", "field", "fields"}, {"layer"})
     layer = args.get("layer")
     if layer not in ALL_LAYERS:
         raise ToolInputError(f"layer must be one of {', '.join(ALL_LAYERS)}")
     if "key" in args and "path" in args:
         raise ToolInputError("give key or path, not both")
+    if "row" in args or "field" in args:
+        return _row_in_parts(snap, layer, args)
     head: dict[str, Any] = {"layer": layer}
     if "path" in args:
         if layer == DOCUMENT_LAYER:
@@ -1183,13 +1185,63 @@ def tool_index(snap: Snapshot, args: dict) -> Computed:
 
         return Computed(head, keys, count)
     if layer in MARKDOWN_LAYERS:
-        return _markdown_index(snap, layer, key, head)
+        computed = _markdown_index(snap, layer, key, head)
+        if "fields" not in args or computed.expand is None:
+            return computed
+        # Only these fields of each row (not in the schema: `swarm-lookup`'s
+        # doc-search reads a section's heading, lead, path and lines, and
+        # pages the whole layer, so the rest would only add pages).
+        keep = _strings(args, "fields")
+        if not keep:
+            raise ToolInputError("fields must name at least one field")
+        whole = computed.expand
+        return Computed(computed.head, computed.rows,
+                        lambda row: {k: v for k, v in whole(row).items() if k in keep})
+    if "fields" in args:
+        raise ToolInputError("fields is taken for a document layer's rows only")
     if not snap.has_layer(layer):
         raise ToolInputError(NO_LAYER.format(layer=layer))
     if snap.entry(layer, key) is None:
         raise ToolInputError(f"the {layer} layer has no shard {key!r}; call index with "
                              "the layer alone for its keys")
     return Computed(head, snap.shard(layer, key).rows)
+
+
+#: What `index` shows of a row it pages in parts (`_row_in_parts`) besides
+#: the list it pages: the row's scalar fields.
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def _row_in_parts(snap: Snapshot, layer: str, args: dict) -> Computed:
+    """One stored row too large for one answer, paged inside: `row` is its
+    position in the shard of `key` (as a cursor counts it; `path` names its
+    module's shard), `field` the list of it to page. The head carries the
+    row's scalar fields; each answer row is one item of the list as
+    `{"value": item}`, shown as the layer's rows are. Not in the tool's
+    schema: `swarm-lookup` asks it when a page answered ONE_ROW_OVER, so a
+    row larger than the cap is read whole without raising the cap."""
+    if "key" not in args and "path" not in args:
+        raise ToolInputError("row takes key or path: the shard the row is in")
+    position = _int(args, "row", 0, 0, 10 ** 9)
+    name = _string(args, "field")
+    key = module_of(_file_arg(_string(args, "path"))) if "path" in args \
+        else _string(args, "key")
+    if not snap.has_layer(layer) or snap.entry(layer, key) is None:
+        raise ToolInputError(f"the {layer} layer has no shard {_escaped(key, SHOWN_TEXT)!r}")
+    rows = snap.shard(layer, key).rows
+    if position >= len(rows) or not isinstance(rows[position], dict):
+        raise ToolInputError(f"row must be an integer below {len(rows)}")
+    row = rows[position]
+    items = row.get(name)
+    if not isinstance(items, list):
+        raise ToolInputError(f"row {position} has no list {_escaped(name, SHOWN_TEXT)!r}")
+    shown: Callable[[Any], Any] = (
+        (lambda value: _bounded(value, SHOWN_LINE if layer == "overview" else SHOWN_TEXT))
+        if layer in MARKDOWN_LAYERS else (lambda value: value))
+    scalars = {k: v for k, v in row.items() if k != name and isinstance(v, _SCALARS)}
+    head = {"layer": layer, "key": _escaped(key, SHOWN_TEXT), "row": position,
+            "field": _escaped(name, SHOWN_TEXT), "fields": shown(scalars)}
+    return Computed(head, items, lambda item: {"value": shown(item)})
 
 
 def _absent_note(snap: Snapshot, layer: str) -> str:

@@ -414,6 +414,8 @@ describe('WF-6: the attempt stepper and the table count the same thing, or say w
 
 describe('WF-7/WF-17: another view of a workflow is a new history entry', () => {
   it('pushes the new address when a tab is chosen, so Back returns to the one before', async () => {
+    // Pushed through the app's router (`onView` with push, issue 523), never
+    // by the screen writing the browser's history itself.
     const push = vi.spyOn(window.history, 'pushState')
     const onView = vi.fn()
     render(<WorkflowsScreen view="wf=wf_fresh" onView={onView} />)
@@ -425,8 +427,8 @@ describe('WF-7/WF-17: another view of a workflow is a new history entry', () => 
       return a!
     })
     fireEvent.click(table)
-    expect(push).toHaveBeenCalledWith(null, '', '/workflows/wf_fresh/table')
-    expect(onView).toHaveBeenLastCalledWith('wf=wf_fresh&tab=table')
+    expect(onView).toHaveBeenLastCalledWith('wf=wf_fresh&tab=table', { push: true })
+    expect(push).not.toHaveBeenCalled()
   })
 })
 

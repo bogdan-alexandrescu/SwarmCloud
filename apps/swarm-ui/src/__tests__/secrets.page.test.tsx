@@ -294,7 +294,7 @@ describe('a secret cannot be submitted from the wrong scope', () => {
     const calls = api({ overview: groupYours })
     const { SecretsScreen } = await load()
     const { rerender } = render(<SecretsScreen view="scope=personal" />)
-    fireEvent.click(await screen.findByRole('button', { name: /^add a secret$/i }))
+    fireEvent.click(await screen.findByRole('link', { name: /^add a secret$/i }))
     const sheet = screen.getByRole('dialog', { name: /add a secret/i })
     expect((within(sheet).getByRole('radio', { name: /^yours/i }) as HTMLInputElement).checked).toBe(true)
     fireEvent.click(within(sheet).getByRole('button', { name: /^next$/i }))

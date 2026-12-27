@@ -147,7 +147,7 @@ describe('the address of Add a secret, a consumer picked', () => {
     await new Promise((r) => setTimeout(r, 20))
     // MUTATION: open the wizard without asking can_manage -> fails.
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.queryByRole('button', { name: /^add a secret$/i })).toBeNull()
+    expect(screen.queryByRole('link', { name: /^add a secret$/i })).toBeNull()
   })
 
   it('closing the form leaves its address, so a reload does not reopen it', async () => {

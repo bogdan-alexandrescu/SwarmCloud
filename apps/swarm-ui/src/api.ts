@@ -18252,7 +18252,7 @@ function fixtureVoiceCatalogue(): unknown {
     ],
     planner_models: [
       { name: 'fable', label: 'Fable class (planning)', model: 'claude-fable-5-2' },
-      { name: 'opus', label: 'Opus class (coding)', model: 'claude-opus-5-5' },
+      { name: 'opus', label: 'Opus class (coding)', model: 'claude-opus-5-6' },
     ],
     idle: [
       { name: '2m', seconds: 120 },

@@ -4,6 +4,7 @@ import { WorkspaceRefusalBanner, workspaceRefusal } from './WorkspaceRefusal'
 import { chosenTenant, subscribeTenant, type ApiError } from './fetch'
 import { useWorkspaceName } from './workspaceName'
 import { linkPath } from './paths'
+import { useRouteParam } from './routeParam'
 import { OWN_WORKSPACE_LABEL } from './Spine'
 import { Button, NamedMark, Tag, WarnMark } from './components'
 import { InfoTip } from './InfoTip'
@@ -192,8 +193,27 @@ export function IssueSubmitScreen({ go }: { go: (to: string) => void }) {
 }
 
 function IssueForm({ capacity, go }: { capacity: Capacity; go: (to: string) => void }) {
-  const [typed, setTyped] = useState('')
-  const [preview, setPreview] = useState<Preview>({ kind: 'idle' })
+  // THE REFERENCE IS THE ROUTE'S `?issue=` (issue 523), written (push) when a
+  // reference is read for preview, never on a keystroke: the box keeps its own
+  // draft. Opened with one, the box is filled and its preview read starts;
+  // nothing is submitted until the reader presses Plan. One that is not a
+  // well-formed reference fills the box with the form's own validation, and
+  // nothing is read.
+  const [routeIssue, setRouteIssue] = useRouteParam<string>('issue', { fallback: '' })
+  const [typed, setTyped] = useState(routeIssue)
+  const [preview, setPreview] = useState<Preview>(() => {
+    const ref = routeIssue.trim()
+    return ref !== '' && parseIssueRef(ref) !== null ? { kind: 'reading', ref } : { kind: 'idle' }
+  })
+  // Back or Forward to another `?issue=`: the box and the read follow it.
+  // Only a change of the route's value moves them (with no route, it never does).
+  const [routeSeen, setRouteSeen] = useState(routeIssue)
+  if (routeIssue !== routeSeen) {
+    setRouteSeen(routeIssue)
+    setTyped(routeIssue)
+    const ref = routeIssue.trim()
+    setPreview(ref !== '' && parseIssueRef(ref) !== null ? { kind: 'reading', ref } : { kind: 'idle' })
+  }
   const [closedOk, setClosedOk] = useState(false)
   const [approval, setApproval] = useState<'required' | 'auto'>('required')
   const [rounds, setRounds] = useState(String(DEFAULT_FIX_ROUNDS))
@@ -250,22 +270,37 @@ function IssueForm({ capacity, go }: { capacity: Capacity; go: (to: string) => v
   // were new. Read once per issue read, from the runs list Work › Runs draws.
   const openRuns = useOpenRuns(read)
 
-  async function readIssue() {
+  function readIssue() {
     const ref = typed.trim()
     if (ref === '' || parseIssueRef(ref) === null) return
+    setRouteIssue(ref)
     setPreview({ kind: 'reading', ref })
     setClosedOk(false)
     setMerge(null)
-    const r = await loadIssuePreview(ref)
-    // A reference changed while its read was in flight: the answer is not the
-    // one on screen any more, so it is dropped.
-    setPreview((now) => {
-      if (now.kind !== 'reading' || now.ref !== ref) return now
-      if (r.status === 'ok' || r.status === 'stale') return { kind: 'read', ref, data: r.data, at: Date.now() }
-      if (r.status === 'error') return { kind: 'refused', ref, error: r.error }
-      return now
-    })
   }
+
+  // THE PREVIEW READ, for the reference being read: one asked for by Read or
+  // Enter, or the route's on mount. A second Read of the same reference reads
+  // again (the preview leaves `reading` between the two).
+  const reading = preview.kind === 'reading' ? preview.ref : null
+  useEffect(() => {
+    if (reading === null) return
+    let live = true
+    void loadIssuePreview(reading).then((r) => {
+      if (!live) return
+      // A reference changed while its read was in flight: the answer is not the
+      // one on screen any more, so it is dropped.
+      setPreview((now) => {
+        if (now.kind !== 'reading' || now.ref !== reading) return now
+        if (r.status === 'ok' || r.status === 'stale') return { kind: 'read', ref: reading, data: r.data, at: Date.now() }
+        if (r.status === 'error') return { kind: 'refused', ref: reading, error: r.error }
+        return now
+      })
+    })
+    return () => {
+      live = false
+    }
+  }, [reading])
 
   function retype(value: string) {
     setTyped(value)
@@ -325,12 +360,12 @@ function IssueForm({ capacity, go }: { capacity: Capacity; go: (to: string) => v
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault()
-                  void readIssue()
+                  readIssue()
                 }
               }}
             />
             <Button disabled={!parses || preview.kind === 'reading'}
-              onClick={() => void readIssue()}>
+              onClick={() => readIssue()}>
               Read
             </Button>
           </div>
@@ -362,7 +397,7 @@ function IssueForm({ capacity, go }: { capacity: Capacity; go: (to: string) => v
           )}
           {preview.kind === 'refused' && (
             <Refusal error={preview.error} typed={preview.ref} tenant={tenant}
-              onAgain={() => void readIssue()} onTask={() => go(TASK_FORM)} />
+              onAgain={() => readIssue()} onTask={() => go(TASK_FORM)} />
           )}
         </Move>
 

@@ -7,12 +7,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, render, screen, fireEvent } from '@testing-library/react'
 
 import {
+  REGISTRY,
   RESERVED_KEYS,
+  SHARED_PARAMS,
   SHARED_PREFIXES,
   decodeSegment,
   defineRegistry,
   linkNoticeText,
   oneOf,
+  oneOfOrNone,
   readParam,
   readParams,
   routeKeys,
@@ -27,11 +30,12 @@ import { RouteHarness, fakeHistory } from './routeharness'
 
 describe('the registry', () => {
   it("carries today's kept keys for each route, in the order canonical writes them", () => {
-    expect(routeKeys('admin/limits')).toEqual(['pool'])
-    expect(routeKeys('automate/schedules')).toEqual(['schedule', 'tab', 'edit', 'scope', 'type', 'proposes'])
+    // Pool limits' filter text rides beside the linked row (issue 527).
+    expect(routeKeys('admin/limits')).toEqual(['pool', 'q'])
+    expect(routeKeys('automate/schedules')).toEqual(['schedule', 'tab', 'edit', 'scope', 'type', 'proposes', 'state', 'firings', 'page', 'hpage'])
     expect(routeKeys('automate/approvals')).toEqual(['approval', 'kind', 'from', 'source', 'state', 'waits'])
-    expect(routeKeys('automate/pipeline')).toEqual(['source', 'state', 'waits'])
-    expect(routeKeys('config/github')).toEqual(['view'])
+    expect(routeKeys('automate/pipeline')).toEqual(['source', 'state', 'waits', 'stage'])
+    expect(routeKeys('config/github')).toEqual(['view', 'owner', 'q', 'page', 'only'])
     expect(routeKeys('capacity/pools')).toEqual(['pool'])
     expect(routeKeys('capacity/holders')).toEqual(['pool', 'tenant'])
     expect(routeKeys('capacity/llm-providers')).toEqual(['account'])
@@ -44,6 +48,42 @@ describe('the registry', () => {
 
   it('reserves one prefix for each shared component', () => {
     expect(Object.keys(SHARED_PREFIXES)).toEqual(['agent', 'diff', 'ckpt'])
+  })
+})
+
+describe('the Agents route and the shared components (issue 522)', () => {
+  it('registers work/running\'s keys, in order, and no `t`', () => {
+    expect(routeKeys('work/running')).toEqual([
+      'theater', 'wf', 'side', 'replay', 'at', 'profile', 'q', 'owner', 'sort', 'only', 'needs', 'mode', 'offset',
+    ])
+    expect(REGISTRY.isOpen('work/running')).toBe(true)
+    expect(routeKeys('work/running')).not.toContain('t')
+  })
+
+  it('gives each key its history kind', () => {
+    const kind = (name: string) => REGISTRY.spec('work/running', name)?.history
+    for (const k of ['theater', 'wf', 'side', 'agent.stream', 'agent.attempt', 'ckpt.open', 'ckpt.file']) expect(kind(k), k).toBe('push')
+    for (const k of ['replay', 'at', 'profile', 'q', 'owner', 'sort', 'only', 'needs', 'mode', 'offset', 'agent.q', 'agent.from', 'diff.view', 'diff.filter', 'diff.find']) {
+      expect(kind(k), k).toBe('replace')
+    }
+  })
+
+  it('registers the inspector\'s, diff viewer\'s and checkpoint browser\'s keys', () => {
+    expect(Object.keys(SHARED_PARAMS.agent)).toEqual(['stream', 'attempt', 'q', 'from'])
+    expect(Object.keys(SHARED_PARAMS.diff)).toEqual(['view', 'filter', 'find'])
+    expect(Object.keys(SHARED_PARAMS.ckpt)).toEqual(['open', 'file'])
+  })
+
+  it('reads the sort, the side tab and the diff mode as one of their values, else none', () => {
+    expect(readParam('work/running', 'sort=spent', 'sort')).toBe('spent')
+    expect(readParam('work/running', 'sort=bogus', 'sort')).toBeNull()
+    expect(readParam('work/running', '', 'sort')).toBeNull()
+    expect(readParam('work/running', 'side=logs', 'side')).toBe('logs')
+    expect(readParam('work/running', 'side=x', 'side')).toBeNull()
+    expect(readParam('work/running', 'diff.view=split', 'diff.view')).toBe('split')
+    expect(readParam('work/running', 'diff.view=x', 'diff.view')).toBeNull()
+    const s = oneOfOrNone(['a', 'b'], 'replace')
+    expect([s.parse('a'), s.parse('c'), s.fallback, s.history]).toEqual(['a', null, null, 'replace'])
   })
 })
 

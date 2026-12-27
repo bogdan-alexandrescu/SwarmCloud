@@ -2,8 +2,8 @@
 
 Lane 2 of [managed-plugins.md](managed-plugins.md) §17, measured on 6 November 2026. It does not merge into the
 product path. It answers the questions the design left to measurement, using the Claude Code CLI the image pinned then
-(2.1.283, `ARG CLAUDE_CODE_VERSION` in `images/agent-runtime-base/Dockerfile`; the pin is 2.1.330 since 23 November
-2026, see [Re-run on 2.1.330](#re-run-on-21330)). Each answer gives the evidence and
+(2.1.283, `ARG CLAUDE_CODE_VERSION` in `images/agent-runtime-base/Dockerfile`; the pin was 2.1.330 from 23 November
+2026, see [Re-run on 2.1.330](#re-run-on-21330), and is 2.1.358 since 24 December 2026, not re-run). Each answer gives the evidence and
 what lane 8 (worker install, load and launcher) must do because of it.
 
 ## How it was measured

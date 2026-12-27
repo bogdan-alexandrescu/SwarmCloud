@@ -12,7 +12,8 @@ import {
   type ReactNode,
 } from 'react'
 import { DRAWER_SETTLE_MS, Em, Mark, MaskedNote } from './AgentDetail'
-import { Button, ButtonLink, Count, ToneMark } from './components'
+import { Button, ButtonLink, Count, ToneMark, routedClick } from './components'
+import { AgentRouteContext } from './agentRoute'
 import {
   ARTIFACT_PAGE_LIMIT,
   artifactRawUrl,
@@ -113,16 +114,35 @@ import {
  */
 const RoutedArtifact = createContext<{ name: string | null; open: (name: string | null) => void } | null>(null)
 
+/**
+ * A STAGED FILE'S ADDRESS (issue 522): the viewer open on a staged (upstream)
+ * file is `<pane>/staged/<key>`, the key `rowKey`'s, and which one is open is
+ * AgentRouteContext's `staged`. Each opener is a link to that address -- a
+ * plain click is pushed through `open`, so Back closes it; cmd-click and copy
+ * link keep the browser's own -- and closing goes back to the pane.
+ */
+export interface StagedLinks {
+  /** The path of the pane with this staged file open. */
+  href: (key: string) => string
+  /** Go to the staged file's address (pushed), or back to the pane: null. */
+  open: (key: string | null) => void
+}
+
+const RoutedStaged = createContext<StagedLinks | null>(null)
+
 export function ArtifactsScreen({
   taskId,
   open,
   onOpen,
+  staged,
 }: {
   taskId: string
   /** The output the address names, or null for none. */
   open?: string | null
   /** Write an opened (or closed: null) output into the address. */
   onOpen?: (name: string | null) => void
+  /** The staged files' addresses; absent where no route is wired, and a staged file is then never opened. */
+  staged?: StagedLinks
 }) {
   // The previous poll's answers, so a read whose object cannot change any
   // more -- a complete listing, a settled answer, a final transcript -- is not
@@ -140,6 +160,7 @@ export function ArtifactsScreen({
 
   return (
     <RoutedArtifact.Provider value={routed}>
+    <RoutedStaged.Provider value={staged ?? null}>
     <Screen
       // KEYED ON THE TASK for the reason AgentDetailScreen's is: `Screen`
       // re-runs its load on its own nonce only, so a changed task id would
@@ -156,6 +177,7 @@ export function ArtifactsScreen({
     >
       {(v, reading) => <Body v={v} reading={reading} />}
     </Screen>
+    </RoutedStaged.Provider>
     </RoutedArtifact.Provider>
   )
 }
@@ -603,11 +625,19 @@ export function PromptText({ text }: { text: string }) {
  */
 function StagedFiles({ v }: { v: ArtifactsView }) {
   const { rows, malformed } = taskInputsOf(v.task)
-  const [open, setOpen] = useState<string | null>(null)
-  if (rows.length === 0 && malformed === 0) return null
-  const shown = open === null ? null : rows.find((r) => rowKey(r) === open) ?? null
+  const route = useContext(AgentRouteContext)
+  const links = useContext(RoutedStaged)
+  // WHICH STAGED FILE IS OPEN IS THE ADDRESS'S (issue 522): `/staged/<key>`.
+  const open = route?.staged ?? null
   const upstreamTaskOf = (r: TaskInputRow): string | null => (r.from.kind === 'task' ? r.from.taskId : null)
+  const shown = open === null ? null : rows.find((r) => rowKey(r) === open && upstreamTaskOf(r) !== null) ?? null
   const shownFrom = shown === null ? null : upstreamTaskOf(shown)
+  // A KEY THIS RUN DOES NOT STAGE, or one with no upstream run to read it
+  // from: the one notice, and the pane without it. The rows are the task's
+  // own report, read before this draws, so there is no loading to wait out.
+  const missing = open !== null && shown === null
+  useNotFoundOnce(missing ? `staged:${open}` : null, route)
+  if (rows.length === 0 && malformed === 0) return null
   return (
     <div className="arts-block">
       <span className="ctl-eyebrow">staged files</span>
@@ -630,14 +660,9 @@ function StagedFiles({ v }: { v: ArtifactsView }) {
                       {up === null ? (
                         <span className="mono">{r.file}</span>
                       ) : (
-                        <button
-                          type="button"
-                          className="art-open"
-                          aria-expanded={rowKey(r) === open}
-                          onClick={() => setOpen((cur) => (cur === rowKey(r) ? null : rowKey(r)))}
-                        >
+                        <StagedOpener links={links} rowId={rowKey(r)} open={rowKey(r) === open}>
                           {r.file}
-                        </button>
+                        </StagedOpener>
                       )}
                       {up !== null && (
                         <span className="ctl-sub">
@@ -675,7 +700,8 @@ function StagedFiles({ v }: { v: ArtifactsView }) {
           // copy in this run's workspace was never uploaded on its own.
           taskId={shownFrom}
           artifact={{ name: shown.file, bytes: shown.arrival.kind === 'staged' ? (shown.arrival.bytes ?? 0) : 0, uri: '' }}
-          onClose={() => setOpen(null)}
+          onClose={() => links?.open(null)}
+          routed
           absent={{
             heading: 'removed from the upstream run',
             say: 'The upstream run still lists this file and its object is gone -- removed by the bucket’s retention, most likely, or an upload that never completed. The size in the table is what was staged into this run.',
@@ -684,6 +710,51 @@ function StagedFiles({ v }: { v: ArtifactsView }) {
       )}
     </div>
   )
+}
+
+/**
+ * A staged file's opener: a link to its address, which a plain click on an
+ * open one takes back to the pane. With no route wired it is the file's name.
+ */
+function StagedOpener({
+  links,
+  rowId,
+  open,
+  children,
+}: Readonly<{ links: StagedLinks | null; rowId: string; open: boolean; children: ReactNode }>) {
+  if (links === null) return <span className="mono">{children}</span>
+  return (
+    <a
+      className="art-open"
+      href={links.href(rowId)}
+      aria-expanded={open}
+      onClick={(e) => {
+        if (!routedClick(e)) return
+        e.preventDefault()
+        links.open(open ? null : rowId)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
+
+/**
+ * Says once that the name a link gave is not there (`notFound('Artifact')`):
+ * `missing` is that name's key while it is missing, null otherwise. Once per
+ * key, so a re-render before the route has dropped it says nothing twice.
+ */
+function useNotFoundOnce(missing: string | null, route: { notFound: (thing: 'Artifact') => void } | null): void {
+  const said = useRef<string | null>(null)
+  useEffect(() => {
+    if (missing === null) {
+      said.current = null
+      return
+    }
+    if (route === null || said.current === missing) return
+    said.current = missing
+    route.notFound('Artifact')
+  }, [missing, route])
 }
 
 function rowKey(r: TaskInputRow): string {
@@ -1112,6 +1183,7 @@ function Files({ v }: { v: ArtifactsView }) {
   const { task, listing } = v
   const submitter = isSubmitter(useSignedInEmail(), task.submitted_by)
   const routed = useContext(RoutedArtifact)
+  const agentRoute = useContext(AgentRouteContext)
   const [local, setLocal] = useState<string | null>(null)
   const open = routed !== null ? routed.name : local
   const setOpen = routed !== null ? routed.open : setLocal
@@ -1184,6 +1256,11 @@ function Files({ v }: { v: ArtifactsView }) {
 
   const showing = open === null ? null : (entries.find((e) => e.name === open) ?? null)
   const images = entries.filter((e) => e.kind === 'image')
+  // AN OUTPUT THE ADDRESS NAMES AND THE RUN DOES NOT HOLD (issue 522): once
+  // the whole listing has been read -- never while it loads, is incomplete or
+  // failed to read -- the one notice, and the pane without it.
+  const listed = ok(listing) && listing.data.complete
+  useNotFoundOnce(routed !== null && listed && open !== null && showing === null ? `artifact:${open}` : null, agentRoute)
 
   // THE NOTE BESIDE THE COUNT: each thing that makes this list less than a
   // plain answer, as a mark and a few words.
@@ -1287,6 +1364,8 @@ function Files({ v }: { v: ArtifactsView }) {
           kind={showing.kind ?? null}
           rawPatch={submitter}
           onClose={() => setOpen(null)}
+          // Its mode and window are the address's when the address names it.
+          routed={routed !== null}
         />
       )}
       {showing !== null && showing.kind === 'binary' && (

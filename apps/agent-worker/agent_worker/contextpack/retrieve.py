@@ -626,24 +626,47 @@ def _section_pointers(snap: Snapshot, seeds: Seeds) -> list[Candidate] | None:
     return [cand for _key, cand in found[:MAX_DOC_POINTERS]]
 
 
-def _next_component(label: str, files: list[str]) -> str:
-    counts: dict[str, int] = {}
-    for path in files:
-        rest = path if label == "." else (path[len(label) + 1:]
-                                          if path.startswith(label + "/") else None)
-        parts = rest.split("/") if rest is not None else []
-        if len(parts) >= 2 and parts[0]:
-            counts[parts[0]] = counts.get(parts[0], 0) + 1
-    return min(counts, key=lambda c: (-counts[c], len(c), c)) if counts else ""
+def _deeper(label: str, files: list[str]) -> list[str]:
+    """`label`, then each directory below it holding more than half of the
+    community's files, one component at a time (the child holding most of
+    them; shortest, then first, on a tie)."""
+    chain, here = [label], label
+    while True:
+        prefix = "" if here == "." else here + "/"
+        counts: dict[str, int] = {}
+        for path in files:
+            parts = path[len(prefix):].split("/") if path.startswith(prefix) else []
+            if len(parts) >= 2 and parts[0]:
+                counts[parts[0]] = counts.get(parts[0], 0) + 1
+        child = min(counts, key=lambda c: (-counts[c], len(c), c)) if counts else ""
+        if not child or counts[child] * 2 <= len(files):
+            return chain
+        here = prefix + child
+        chain.append(here)
+
+
+def _name_candidates(label: str, files: list[str]) -> list[str]:
+    """`_deeper`'s directories, shortest first, then the files: those directly
+    in the deepest directory first, each group in path order."""
+    chain = _deeper(label, files)
+    inside = sorted(f for f in files if (posixpath.dirname(f) or ".") == chain[-1])
+    rest = sorted(f for f in files if (posixpath.dirname(f) or ".") != chain[-1])
+    return list(dict.fromkeys([*chain, *inside, *rest]))
 
 
 def community_names(rows: list[dict]) -> dict[str, str]:
     """community id -> the name its overview page goes by (document-layer.md,
-    "How communities get names without a model"): the community's `label`,
-    told apart from a namesake by the next directory below it, then by
-    " (2)", " (3)" in id order. The indexer's `repo_index_overview.
-    community_names` names the pages; a test holds the two equal."""
-    by_label: dict[str, list[tuple[str, list[str]]]] = {}
+    "How communities get names without a model"), always a path in the tree:
+    the community's `label` when no other community has it; else the first
+    of its `_name_candidates` no other community's candidates hold, which is
+    the deepest directory holding more than half of its files when that tells
+    it apart, else the first of its own files in path order (directly in that
+    directory first). No counter, no bracket; unique for every community with
+    a file of its own, and independent of row order. A row with no id is
+    skipped; a namesake with no file of its own keeps its label. The
+    indexer's `repo_index_overview.community_names` names the pages by the
+    same rule; a test holds the two equal."""
+    found: list[tuple[str, str, list[str]]] = []
     for row in rows:
         ident = row.get("id") if isinstance(row.get("id"), str) else ""
         if not ident:
@@ -652,20 +675,18 @@ def community_names(rows: list[dict]) -> dict[str, str]:
         members = sorted({f for f in files if isinstance(f, str) and f}) \
             if isinstance(files, list) else []
         label = row.get("label") if isinstance(row.get("label"), str) else ""
-        by_label.setdefault(label or ".", []).append((ident, members))
-    names: dict[str, str] = {}
-    for label, group in by_label.items():
-        if len(group) == 1:
-            names[group[0][0]] = label
-            continue
-        seen: dict[str, int] = {}
-        for ident, members in sorted(group):
-            component = _next_component(label, members)
-            name = ((component if label == "." else f"{label}/{component}")
-                    if component else label)
-            seen[name] = seen.get(name, 0) + 1
-            names[ident] = name if seen[name] == 1 else f"{name} ({seen[name]})"
-    return names
+        found.append((ident, label or ".", members))
+    shared: dict[str, int] = {}
+    for _ident, label, _members in found:
+        shared[label] = shared.get(label, 0) + 1
+    tried = {ident: _name_candidates(label, members) if shared[label] > 1 else [label]
+             for ident, label, members in found}
+    held: dict[str, int] = {}
+    for paths in tried.values():
+        for path in paths:
+            held[path] = held.get(path, 0) + 1
+    return {ident: next((p for p in tried[ident] if held[p] == 1), label)
+            for ident, label, _members in found}
 
 
 def _overview_pointer(snap: Snapshot, seeds: Seeds) -> Candidate | None:

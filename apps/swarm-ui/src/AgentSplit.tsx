@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { AgChildrenPane, useChildCount } from './AgentChildren'
 import { AgentDetailScreen, DRAWER_POLL_MS, Mark, timesRun } from './AgentDetail'
 import { AgentLogs, LogLastLine } from './AgentLogs'
 import { backLabel, type AgentTab } from './agentlist'
+import { splitView } from './agentRoute'
 import { agentPanelGone, agentPanelOpening, agentPanelShown } from './agentPanel'
 import { loadAttempts, loadTask } from './api'
 import type { Result } from './fetch'
 import type { TaskPane } from './App'
-import { ArtifactsScreen } from './Artifacts'
+import { ArtifactsScreen, type StagedLinks } from './Artifacts'
 import { AttemptTimelineScreen } from './AttemptTimeline'
 import { CheckpointsPane } from './CheckpointsPane'
 import { trapTab } from './focus'
 import { toggleListSnap, useListSnap } from './listSnap'
+import { addressToPath } from './paths'
+import { RouteParamsContext } from './routeParam'
 import { useRead } from './RunFiles'
 import { AgentChangesPane } from './WorkflowChanges'
 import { isLiveBrowser, ownerQuestionsHold } from './Handoff'
@@ -24,7 +27,7 @@ import { useCheckpointCount } from './agent-split/checkpoints'
 import { SplitTick } from './agent-split/clock'
 import { AgDivider, useListWidth } from './agent-split/divider'
 import { isModal, useSplitFocus } from './agent-split/focus'
-import { useListGroup } from './agent-split/group'
+import { listTabOf, useListGroup } from './agent-split/group'
 import { AgHandoff } from './agent-split/handoff'
 import { AgHead } from './agent-split/head'
 import { useOpeningPane } from './agent-split/opening'
@@ -329,6 +332,25 @@ export function AgentSplit({
     questions: asked.open ?? undefined,
   })
   const selected: TaskPane = pane
+  // EACH PANE TAB IS A LINK (issue 522, row 12): its href is the pane's
+  // `/agents/<list tab>/<id>/<pane>` path with the list's keys (the filters
+  // the agent was opened from), never this pane's own, so cmd-click, a middle
+  // click and Copy link open that pane. A plain click is still `go` (push),
+  // which carries the keys itself.
+  const listView = splitView(useContext(RouteParamsContext)?.view).list
+  const listTab = listTabOf(closeTo) ?? 'live'
+  const paneHref = (to: string) => addressToPath(listView === '' ? to : `${to}?${listView}`, listTab)
+  // A STAGED FILE'S VIEWER HAS AN ADDRESS (issue 522): `<pane>/staged/<key>`,
+  // pushed by a plain click; its link's path is under the list tab the split
+  // was opened from, with the list's keys (never the pane's: a viewer's mode
+  // and window belong to the file open now, not the one the link opens).
+  const stagedLinks = useMemo<StagedLinks>(() => {
+    const at = (key: string) => `${base}/artifacts/staged/${encodeURIComponent(key)}`
+    return {
+      href: (key) => addressToPath(listView === '' ? at(key) : `${at(key)}?${listView}`, listTab),
+      open: (key) => go(key === null ? `${base}/artifacts` : at(key)),
+    }
+  }, [base, go, listView, listTab])
   // THE THEATER ASKED FOR IS HELD UNTIL THE BROWSER TAB IS DRAWN (part of
   // archived issue 1346, comment 3): the route drops `?theater=1` after arrival, and the
   // tab waits on the task's read, so a route rebuilt in between handed the
@@ -423,6 +445,7 @@ export function AgentSplit({
           tabs={tabs.map((t) => ({
             key: t.id,
             label: t.label,
+            href: paneHref(t.to),
             ...((t.id === 'detail' && t.count === null) || t.id === 'logs' || (t.id === 'browser' && t.count === null)
               ? {}
               : { count: t.count, why: t.say ?? undefined }),
@@ -471,6 +494,7 @@ export function AgentSplit({
               theater={theater || theaterAsked.current === taskId}
               onHandoffReady={reload}
               onPicture={setPicture}
+              go={go}
             />
           ) : selected === 'browser' && held ? null : selected === 'logs' && task !== null ? (
             <AgentLogs key={taskId} task={task} />
@@ -513,7 +537,7 @@ export function AgentSplit({
               {task !== null && isLiveBrowser(task) && <RecordingsPanel task={task} />}
             </>
           ) : selected === 'checkpoints' ? null : (
-            <ArtifactsScreen taskId={taskId} open={artifact} onOpen={openArtifact} />
+            <ArtifactsScreen taskId={taskId} open={artifact} onOpen={openArtifact} staged={stagedLinks} />
           )}
           {/* Mounted with the split, shown on its tab (D21, above). */}
           <div className="ag-ckpts-host" hidden={selected !== 'checkpoints'}>

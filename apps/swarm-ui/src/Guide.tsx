@@ -29,6 +29,7 @@ import { USE_FIXTURES } from './api'
 import { GUIDE_SOURCES } from './guidePages'
 import { GuideLink, onGuideClick } from './GuideLink'
 import { GUIDE_INDEX, guidePath } from './guidePaths'
+import { useRouteParamOrLocal } from './routeParam'
 import './styles/guide.css'
 
 export { GuideLink, openGuide } from './GuideLink'
@@ -452,14 +453,23 @@ export function GuideScreen({ slug, served: given }: { slug: string; served?: Gu
   const at = pages.findIndex((p) => p.slug === page)
   const prev = at > 0 ? pages[at - 1] : undefined
   const next = at >= 0 && at < pages.length - 1 ? pages[at + 1] : undefined
-  const [query, setQuery] = useState('')
+  // The title search rides as `?q=`, in place (issue 526). A page change is
+  // a new address without it, so the search clears as it always has.
+  const [query, setQuery] = useRouteParamOrLocal<string>('q', { fallback: '' })
   const q = query.trim().toLowerCase()
   const hits = q === '' ? [] : pages.filter((p) => p.title.toLowerCase().includes(q))
   const top = useRef<HTMLDivElement | null>(null)
+  const shownPage = useRef(page)
+
+  // The search the page opened with is kept; a later page change clears it.
+  useEffect(() => {
+    if (shownPage.current === page) return
+    shownPage.current = page
+    setQuery(null)
+  }, [page, setQuery])
 
   // A new page starts at its top, or at the heading its address names.
   useEffect(() => {
-    setQuery('')
     const id = window.location.hash.replace(/^#/, '')
     const el = id === '' ? null : document.getElementById(decodeURIComponent(id))
     if (el !== null && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start' })

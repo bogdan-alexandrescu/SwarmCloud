@@ -36,7 +36,7 @@ export function agentTabOf(state: TaskState): AgentTab {
 }
 
 /** The list tab a list address names, as `backLabel` reads it; null for the plain list. */
-function listTabOf(listAddress: string): AgentTab | null {
+export function listTabOf(listAddress: string): AgentTab | null {
   const m = /running\/(live|waiting|recent)(?:[/?]|$)/.exec(listAddress)
   return m === null ? null : (m[1] as AgentTab)
 }

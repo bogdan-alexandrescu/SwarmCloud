@@ -48,7 +48,7 @@ afterEach(() => {
 const flat = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim()
 
 async function list(): Promise<void> {
-  render(<WorkflowsScreen view="" onView={() => {}} />)
+  render(<WorkflowsScreen view="" />)
   await waitFor(() => expect(document.querySelector(`.wfg-table tr[data-workflow="${AUDIT}"]`)).toBeTruthy(), { timeout: 4000 })
 }
 
@@ -69,7 +69,7 @@ async function summary(id: string): Promise<HTMLElement> {
 }
 
 async function page(id: string): Promise<void> {
-  render(<WorkflowsScreen view={`wf=${id}`} onView={() => {}} />)
+  render(<WorkflowsScreen view={`wf=${id}`} />)
   await waitFor(() => expect(document.querySelector('.wfp:not(.is-loading) .wfp-head')).toBeTruthy(), { timeout: 4000 })
 }
 

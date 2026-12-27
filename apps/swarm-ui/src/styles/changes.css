@@ -78,9 +78,11 @@
 .chg-mx-table tr.is-on > * { background: var(--surface-2); }
 .chg-mx-file {
   padding: 0; border: 0; background: none; color: var(--text); font: var(--t-meta)/var(--lh-meta) var(--mono);
-  text-align: left; overflow-wrap: anywhere; cursor: pointer;
+  text-align: left; overflow-wrap: anywhere; cursor: pointer; text-decoration: none;
 }
-.chg-mx-file[aria-pressed="true"] { font-weight: 600; }
+/* The open file: a button's pressed state, or a link's current one (issue 523 row 5). */
+.chg-mx-file[aria-pressed="true"],
+.chg-mx-file[aria-current="true"] { font-weight: 600; }
 .chg-mx-file:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
 .chg-mx-cell { white-space: nowrap; font-family: var(--mono); }
 .chg-mx-cell.is-none { color: var(--text-faint); }

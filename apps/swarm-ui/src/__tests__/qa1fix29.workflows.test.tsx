@@ -168,7 +168,7 @@ afterEach(() => {
 })
 
 async function page(tab: string | null = null): Promise<void> {
-  render(<WorkflowsScreen view={tab === null ? 'wf=wf_fan' : `wf=wf_fan&tab=${tab}`} onView={() => {}} />)
+  render(<WorkflowsScreen view={tab === null ? 'wf=wf_fan' : `wf=wf_fan&tab=${tab}`} />)
   await waitFor(() => expect(document.querySelector('.wfp:not(.is-loading) .wfp-head')).toBeTruthy())
 }
 
@@ -430,7 +430,7 @@ describe('88: the timeline draws a short run readably and a parked step as parke
   async function timeline(): Promise<HTMLElement> {
     const f = long()
     api.loadWorkflowBoard.mockResolvedValue({ status: 'ok', data: { workflows: [f.w], taskById: f.tasks, statesDetail: null }, fetchedAt: T0 } satisfies Result<WorkflowBoard>)
-    render(<WorkflowsScreen view="wf=wf_long&tab=timeline" onView={() => {}} />)
+    render(<WorkflowsScreen view="wf=wf_long&tab=timeline" />)
     return waitFor(() => {
       const el = document.querySelector<HTMLElement>('.wf-timeline')
       expect(el?.querySelector('.wf-tl-track[data-step="report"] .wf-tl-span')).toBeTruthy()

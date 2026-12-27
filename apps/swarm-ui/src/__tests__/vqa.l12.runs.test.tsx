@@ -106,7 +106,9 @@ async function mountList(page: { runs: unknown[]; next_page_token: string | null
   vi.resetModules()
   const { RunsScreen } = await import('../Runs')
   const go = vi.fn()
-  const utils = render(<RunsScreen view={null} go={go} />)
+  const { RouteHarness } = await import('./routeharness')
+  // Under a router, as App mounts it: the list's filters are the route's (issue 523).
+  const utils = render(<RouteHarness path="/work/runs"><RunsScreen view={null} go={go} /></RouteHarness>)
   await waitFor(() => expect(utils.container.querySelector('.rn-list')).not.toBeNull(), WAIT)
   return { ...utils, go }
 }

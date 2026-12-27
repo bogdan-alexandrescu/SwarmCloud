@@ -9,6 +9,7 @@ import { errorHeading, isPaused, route, write, type ApiError, type Result } from
 import { Refusal } from './GitHubConnect'
 import { ACCESS } from './Onboarding'
 import { addressToPath } from './paths'
+import { useRouteParamOrLocal } from './routeParam'
 import { HelpCard } from './HelpCard'
 import { InfoTip } from './InfoTip'
 import { DIAGRAM_EXAMPLES, DIAGRAMS_LABEL, MODEL_LABEL } from './PlanSettingsCard'
@@ -1204,7 +1205,10 @@ function PoolEditor({
   const [writing, setWriting] = useState<readonly string[]>([])
   const onWriting = (pool: string, on: boolean) =>
     setWriting((w) => (on ? [...w.filter((p) => p !== pool), pool] : w.filter((p) => p !== pool)))
-  const [filter, setFilter] = useState('')
+  // THE FILTER TEXT RIDES ON THE ADDRESS (issue 527): `?q=`, beside `?pool=`,
+  // written in place as it is typed. Mounted alone (no route) it is this
+  // editor's own state.
+  const [filter, setFilter] = useRouteParamOrLocal<string>('q', { fallback: '' })
   const target = useSyncExternalStore(subscribeHash, linkedPool, () => null)
   const phone = useSyncExternalStore(subscribePhone, atPhoneWidth, () => false)
   const beside = useSyncExternalStore(subscribeBeside, atBesideWidth, () => true)

@@ -6,6 +6,7 @@ import { EmptyState } from './components'
 import { CountNote, PageHead } from './Shell'
 import { GuideLink } from './GuideLink'
 import { helpPageOf } from './helpPage'
+import { useRouteParamOrLocal } from './routeParam'
 
 export { helpPageOf } from './helpPage'
 
@@ -52,7 +53,8 @@ export function HelpScreen({ topic }: { topic: string }) {
   const target = useRef<HTMLDivElement | null>(null)
   // SEARCH ACROSS ALL TOPICS, whatever group is open: names, claims, cards and
   // the long form, case-insensitively. Nothing is fetched.
-  const [query, setQuery] = useState('')
+  // It rides as `?q=` (issue 526), written in place as it is typed.
+  const [query, setQuery] = useRouteParamOrLocal<string>('q', { fallback: '' })
   const q = query.trim().toLowerCase()
   const hits = q === '' ? [] : searchTopics(q)
 
