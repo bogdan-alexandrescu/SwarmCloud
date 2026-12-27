@@ -241,6 +241,10 @@ ALLOWED_METHODS: frozenset[str] = frozenset(
         "Target.getTargets",
         "Target.getTargetInfo",
         "Target.createTarget",
+        # A close of the browser's last page (this, `Page.close` and
+        # `Target.disposeBrowserContext`) is allowed too: the last-page rule
+        # is the proxy's (`CdpProxy._forward`), which opens the gate's own
+        # about:blank first so Chromium never quits with its last window.
         "Target.closeTarget",
         "Target.activateTarget",
         "Target.createBrowserContext",

@@ -166,6 +166,31 @@ owns. Never the only tab: when every page would go, none does. It runs on a
 task of its own, because the reader must not wait on a reply, and only while
 the agent is not held.
 
+THE LAST PAGE (issue 683). Headed Chromium quits, with exit code 0, when its
+last window closes, and the gate counts every exit as a crash. MEASURED on two
+tasks on 2026-12-18: after the sweep above the agent's own page was the only
+tab, its script did Playwright's ordinary `new_page()` ... `close()`, and
+Chromium exited with code 0 three times 20 s apart, then live_browser_crashed,
+on every attempt. So before the proxy forwards an agent's `Target.closeTarget`,
+`Page.close` or `Target.disposeBrowserContext` (in `_forward`, so a close held
+through control is covered too) it reads `Target.getTargets`; when no page
+would be left -- leaving out the ones being closed, the ones an earlier close
+is still closing, and pages in a context the gate owns -- it first opens
+an about:blank in the default context, in the background, and only then
+forwards the close. That blank is the gate's, like the launch tab: never one
+of the agent's targets. If the list cannot be read the blank is opened anyway;
+if the blank cannot be opened the close is refused (`last_page`), never
+forwarded. One lock serialises these checks and the sweep above, so two closes
+cannot each count the other's page as the one left. A page counts as closing
+from the forward of its close until it is really gone (its
+`Target.targetDestroyed`, or a later list without it), not until the close is
+answered: MEASURED on headless Chromium, a closed target was still listed after
+the reply in most runs of `Target.closeTarget` and `Page.close`. A close
+answered with an error closes nothing, so its claim on the page is dropped. A
+page that stays open after an accepted close (a `beforeunload` dialog
+dismissed) keeps counting as closing: that costs one spare blank tab, never the
+browser. `Browser.close` stays denied.
+
 THE AGENT'S POINTER (LB-CURSOR; part of archived issue 1030). The x and y of every
 `Input.dispatchMouseEvent` the proxy forwards are handed to `on_pointer`, so
 the gate can paint the pointer where the agent left it (pointer.py). They go
@@ -360,8 +385,9 @@ def split_client(target: str) -> tuple[str, str | None]:
 
 #: Why the proxy refused an agent method, as the timeline names it: the method
 #: policy (cdppolicy.py), a session the agent's connection does not own, or a
-#: request body from a request made while a person was in control (§5.4.3).
-REFUSAL_CAUSES = ("method_policy", "not_its_session", "control_window_request")
+#: request body from a request made while a person was in control (§5.4.3),
+#: or a close of the browser's last page the gate could not keep (THE LAST PAGE).
+REFUSAL_CAUSES = ("method_policy", "not_its_session", "control_window_request", "last_page")
 
 
 def action_url(raw: Any) -> str | None:
@@ -567,6 +593,8 @@ class _Pending:
     agent_session: str | None
     params: dict[str, Any]
     future: asyncio.Future[dict[str, Any]] | None
+    #: The page targets this command closes (THE LAST PAGE); empty for most.
+    closes: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -675,6 +703,12 @@ class CdpProxy:
         self._agent_targets: set[str] = set()
         self._blank_swept = False
         self._sweeps: set[asyncio.Task[None]] = set()
+        #: The last page (module docstring): one close checked and forwarded
+        #: at a time, and each target being closed, until it is really gone,
+        #: with the ids of the commands closing it. Ids, because a page closed
+        #: twice may answer the second close with an error while it still goes.
+        self._close_lock = asyncio.Lock()
+        self._closing_pages: dict[str, set[int]] = {}
 
     # ------------------------------------------------------------------ state
 
@@ -718,6 +752,8 @@ class CdpProxy:
     def _allocate(self, pending: _Pending) -> int:
         self._next_id += 1
         self._pending[self._next_id] = pending
+        for target in pending.closes:
+            self._closing_pages.setdefault(target, set()).add(self._next_id)
         return self._next_id
 
     async def _write(self, command_id: int, method: str, params: Mapping[str, Any], session: str | None) -> None:
@@ -726,12 +762,14 @@ class CdpProxy:
             message["sessionId"] = session
         await self._send(message)
 
-    async def call(self, method: str, params: Mapping[str, Any] | None = None, session_id: str | None = None) -> dict[str, Any]:
-        """The gate's own command; the method policy does not apply to it."""
+    async def call(self, method: str, params: Mapping[str, Any] | None = None, session_id: str | None = None,
+                   *, closes: frozenset[str] = frozenset()) -> dict[str, Any]:
+        """The gate's own command; the method policy does not apply to it.
+        `closes` is the page targets it closes (THE LAST PAGE)."""
         if self._gone:
             raise CdpError("the browser closed")
         future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
-        pending = _Pending(None, None, method, session_id, None, dict(params or {}), future)
+        pending = _Pending(None, None, method, session_id, None, dict(params or {}), future, closes)
         command_id = self._allocate(pending)
         await self._write(command_id, method, pending.params, session_id)
         return await future
@@ -842,6 +880,7 @@ class CdpProxy:
             task.cancel()
         self._contexts.clear()
         self._journals.clear()
+        self._closing_pages.clear()
         pending, self._pending = self._pending, {}
         for entry in pending.values():
             if entry.future is not None and not entry.future.done():
@@ -1008,11 +1047,21 @@ class CdpProxy:
             self._scripts.removed_binding(session, params["name"])
         elif method == "Target.setAutoAttach" and session == connection.browser_session:
             connection.auto_attach = bool(params.get("autoAttach"))
-        self._note(method, params)
-        if method == "Input.dispatchMouseEvent":
-            self._pointer(params)
-        pending = _Pending(connection, message["id"], method, session, agent_session, params, None)
-        await self._write(self._allocate(pending), method, params, session)
+        closes = method in _CLOSE_METHODS
+        if closes:
+            await self._close_lock.acquire()
+        try:
+            closing = await self._keep_a_page(connection, message, params) if closes else set()
+            if closing is None:
+                return
+            self._note(method, params)
+            if method == "Input.dispatchMouseEvent":
+                self._pointer(params)
+            pending = _Pending(connection, message["id"], method, session, agent_session, params, None, frozenset(closing))
+            await self._write(self._allocate(pending), method, params, session)
+        finally:
+            if closes:
+                self._close_lock.release()
 
     # --------------------------------------------------------- from Chromium
 
@@ -1023,6 +1072,8 @@ class CdpProxy:
         if "id" in message:
             pending = self._pending.pop(message["id"], None)
             if pending is not None:
+                if "error" in message:
+                    self._close_failed(message["id"], pending.closes)
                 await self._on_response(pending, message)
             return
         method = message.get("method")
@@ -1149,23 +1200,99 @@ class CdpProxy:
         task.add_done_callback(self._sweeps.discard)
 
     async def _close_launch_blank(self, keep: str) -> None:
-        reply = await self._call_quietly("Target.getTargets", {}, None)
-        if reply is None or self._mode != _OPEN:
-            return
-        infos = reply.get("targetInfos")
-        pages = [i for i in infos if isinstance(i, Mapping) and i.get("type") == "page"] if isinstance(infos, list) else []
-        watched = set(self._gate_sessions.values())
-        blank = [
-            str(i.get("targetId")) for i in pages
-            if _is_blank(str(i.get("url", ""))) and i.get("targetId") not in (keep, self._controlled)
-            and i.get("targetId") not in self._agent_targets and i.get("targetId") not in watched
-            and i.get("browserContextId") not in self._gate_contexts
-        ]
-        if not blank or len(blank) >= len(pages):
-            return
-        for target in blank:
-            if await self._call_quietly("Target.closeTarget", {"targetId": target}, None) is not None:
+        # Under the lock agent closes take, list to last close: neither may
+        # count a page the other is closing as the one left (THE LAST PAGE).
+        async with self._close_lock:
+            pages, going = await self._pages_and_going()
+            if pages is None or self._mode != _OPEN:
+                return
+            watched = set(self._gate_sessions.values())
+            # A page already closing, or in a context the gate owns, is
+            # neither swept nor the page that would be left.
+            staying = [
+                i for i in pages
+                if i.get("targetId") not in going and i.get("browserContextId") not in self._gate_contexts
+            ]
+            blank = [
+                str(i.get("targetId")) for i in staying
+                if _is_blank(str(i.get("url", ""))) and i.get("targetId") not in (keep, self._controlled)
+                and i.get("targetId") not in self._agent_targets and i.get("targetId") not in watched
+            ]
+            if not blank or len(blank) >= len(staying):
+                return
+            for target in blank:
+                try:
+                    await self.call("Target.closeTarget", {"targetId": target}, closes=frozenset({target}))
+                except CdpError:
+                    continue
                 log.info("live gate: closed the launch's blank tab %s", target)
+
+    async def _pages_and_going(self) -> tuple[list[Mapping[str, Any]] | None, set[str]]:
+        """Under `_close_lock`: the pages Chromium lists (None when the list
+        could not be read) and the targets an earlier close is still closing."""
+        # Taken before the list is asked for: the reader may handle a page's
+        # `targetDestroyed` after the list that still names it and before the
+        # caller runs again, and that page must not read as one that stays.
+        going = set(self._closing_pages)
+        reply = await self._call_quietly("Target.getTargets", {}, None)
+        infos = reply.get("targetInfos") if reply is not None else None
+        if not isinstance(infos, list):
+            return None, going
+        listed = [i for i in infos if isinstance(i, Mapping)]
+        for target in going - {str(i.get("targetId")) for i in listed}:
+            self._closing_pages.pop(target, None)
+        return [i for i in listed if i.get("type") == "page"], going
+
+    def _close_failed(self, command_id: int, targets: frozenset[str]) -> None:
+        """Chromium answered this close with an error: it closes nothing. A
+        target another accepted close is closing still counts as closing."""
+        for target in targets:
+            claims = self._closing_pages.get(target)
+            if claims is not None:
+                claims.discard(command_id)
+                if not claims:
+                    del self._closing_pages[target]
+
+    def _closed_by(self, connection: AgentConnection, message: Mapping[str, Any], params: Mapping[str, Any],
+                   pages: list[Mapping[str, Any]]) -> set[str]:
+        """The page targets an agent's close (`_CLOSE_METHODS`) would close."""
+        method = message["method"]
+        if method == "Target.closeTarget":
+            target = params.get("targetId")
+            return {target} if isinstance(target, str) and target else set()
+        if method == "Page.close":
+            session = message.get("sessionId")
+            target = connection.sessions.get(session, "") if isinstance(session, str) else ""
+            return {target} if target else set()
+        context = params.get("browserContextId")
+        return {str(i.get("targetId")) for i in pages if context and i.get("browserContextId") == context}
+
+    async def _keep_a_page(self, connection: AgentConnection, message: Mapping[str, Any],
+                           params: Mapping[str, Any]) -> set[str] | None:
+        """THE LAST PAGE (module docstring), under `_close_lock`: the targets
+        the agent's close will close, after opening the gate's about:blank
+        first when no page would be left; None when the close was refused
+        because that blank could not be opened (the agent is answered here)."""
+        method = message["method"]
+        listed, going = await self._pages_and_going()
+        pages = listed or []
+        closing = self._closed_by(connection, message, params, pages)
+        going |= closing
+        if any(i.get("targetId") not in going and i.get("browserContextId") not in self._gate_contexts for i in pages):
+            return closing
+        # No page would be left, or the list could not be read: the blank
+        # first. Nobody's, like the launch tab: never in `_agent_targets`.
+        blank = await self._call_quietly("Target.createTarget", {"url": "about:blank", "background": True}, None)
+        if blank is None:
+            self._record("cdp_method_refused", {"method": method, "cause": "last_page"})
+            self._note(method, params, "last_page")
+            await self._reply_error(connection, message, (
+                f"refused by the live gate: {method} would close the browser's last page, which ends "
+                "the platform's browser, and the gate could not open a page to keep it"))
+            return None
+        self._record("cdp_last_page_kept", {"method": method})
+        log.info("live gate: opened a blank page before the agent's %s closed the last one", method)
+        return closing
 
     def _track_contexts(self, session: str, method: str, params: Mapping[str, Any]) -> None:
         contexts = self._contexts.setdefault(session, {})
@@ -1278,6 +1405,10 @@ class CdpProxy:
                 self._end_control("insecure_connection")
             elif self._on_qa_host(url):
                 self._end_control("qa_identity_host")
+        elif method == "Target.targetDestroyed":
+            # Told on the root session once `DeviceController.start` discovers
+            # targets; without it the next list says the page is gone.
+            self._closing_pages.pop(str(params.get("targetId")), None)
         elif method == "Target.attachedToTarget" and session in self._gate_sessions:
             child = params.get("sessionId")
             if isinstance(child, str):
@@ -1621,6 +1752,8 @@ class CdpProxy:
 
 #: The methods whose result is a response body (`qa_identity_body`).
 _BODY_METHODS = frozenset({"Network.getResponseBody", "Fetch.getResponseBody"})
+#: The agent's methods that can close the browser's last page (THE LAST PAGE).
+_CLOSE_METHODS = frozenset({"Target.closeTarget", "Page.close", "Target.disposeBrowserContext"})
 
 
 class _Scrubber(Protocol):
