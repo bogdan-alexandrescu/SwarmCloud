@@ -76,7 +76,7 @@ class RunnerFailure(RuntimeError):
     this into result.json so the worker can record it.
 
     `provider_error` is the provider-transient error the run ended in, when
-    the runner classified one (`cliagent.classify_account_error`): only its
+    the runner classified one (`cliagent.terminal_provider_error`): only its
     `kind` and the already-redacted one-line `message`. `run_runner` writes it
     into result.json's `output` under `PROVIDER_ERROR_OUTPUT_KEY`, where the
     worker reads it to end the attempt retryably (issue 625).
@@ -146,7 +146,7 @@ class CredentialRevokedSignal(RuntimeError):
 
 #: The key in a failed run's result.json `output` that names the
 #: provider-transient error it ended in (`RunnerFailure.provider_error`): the
-#: worker ends such an attempt retryably (`lifecycle._provider_error_kind`).
+#: worker ends such an attempt retryably (`attempt_retry.provider_error_kind`).
 PROVIDER_ERROR_OUTPUT_KEY = "provider_error"
 
 
