@@ -743,22 +743,23 @@ def test_an_ancestor_of_the_worker_is_never_chosen():
 
 def test_a_caller_that_is_not_the_worker_cannot_make_the_workers_tree_a_candidate():
     """The issue 518 incident under issue 492's orphan rule: tini is pid 1, the
-    worker its same-uid child, and the caller is a pytest deep in the agent's
-    tree looking at a runner of its own. Given the worker's pid, the agent's
-    CLI and everything else under the worker stay out; the orphan is chosen."""
+    worker its same-uid child with the agent's CLI the largest process under it,
+    and the caller is a pytest the agent left under pid 1, guarding a runner of
+    its own. Protecting the caller's pid instead of the worker's would choose
+    the CLI; given the worker's pid, only the orphan (that pytest) is left. A
+    pure call on a scripted table: nothing is signalled."""
     from agent_worker.metrics import ProcessInfo, memory_guard_victim
 
     me = os.getpid()
     mine = me + 1
-    outer = [p for p in _tree(cli_rss=30 * GIB) if p.pid not in (me, mine)]
-    table = outer + [
-        ProcessInfo(pid=me, ppid=BASH, pgid=RUNNER, rss_bytes=1 * GIB, name="pytest", uid=UID),
+    table = [p for p in _tree(cli_rss=30 * GIB) if p.pid not in (me, mine)] + [
+        ProcessInfo(pid=me, ppid=1, pgid=me, rss_bytes=1 * GIB, name="pytest", uid=UID),
         ProcessInfo(pid=mine, ppid=me, pgid=mine, rss_bytes=1 << 20, name="python", uid=UID),
     ]
 
-    assert memory_guard_victim(table, mine, worker_pid=WORKER) is None
-    chosen = memory_guard_victim(table + [_orphan(rss=1 << 20)], mine, worker_pid=WORKER)
-    assert chosen is not None and chosen.pid == ORPHAN
+    chosen = memory_guard_victim(table, mine, worker_pid=WORKER)
+
+    assert chosen is not None and chosen.pid == me
 
 
 def test_an_ancestry_loop_in_the_table_ends():
