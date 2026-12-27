@@ -266,6 +266,34 @@ their edges are kept is one of the owner's decisions.
   The plugin's agent files carry front matter, and it describes the agent, not
   the code.
 
+**Addition, 2026-12-08, after the third measurement: body terms.** Each
+section also has a short list of distinctive terms from its own body (not its
+sub-sections'), kept beside the row rather than in it. They are single
+lower-cased word and identifier tokens. An identifier such as `kubectl_bin`,
+or a dotted or path-like name, is kept whole and also split into its parts.
+Prose counts 1. Inside a fenced block only identifiers count, at half weight,
+because a fence's ordinary words are a command's or a config's vocabulary.
+Stop words, numbers of more than five digits and tokens over 48 characters are
+never counted. These credential shapes are dropped: a token or a
+whitespace-delimited word (with its `+`, `/` and `=`) holding a run of 16 or
+more hex digits or of 20 or more base64 characters with a letter and a digit,
+`+` or `=`, or starting with a provider prefix the shared redaction rules mask;
+every line of a PEM block, from `-----BEGIN` to `-----END`, fenced or not; and
+the rest of a line after a credential keyword and `:` or `=`, an
+Authorization header or a `Bearer` scheme. The shared rules' own line check
+drops every token of a line they flag, but it runs only where
+`swarm_redaction` is installed, and the indexer image does not install it, so
+in production the checks above are the whole filter. Terms are exempt from the
+rule that stores a lead empty without that check: a lead is a sentence, which
+can hold a shape no single-token check sees, while a term is one token that
+has passed every check above. What they do not catch is a secret under those
+lengths, or a run of letters, `/`, `_` and `-` alone, that carries no known prefix and
+follows no keyword. Terms are ranked by TF-IDF over every section of the same
+build. A term in more than a quarter of the sections is dropped, and ties are
+broken by the term itself, so two builds of one tree store the same list. A
+section keeps at most 16 terms and 192 bytes. They only order `doc-search`'s
+rows and are never printed.
+
 ---
 
 ## Edges
@@ -474,6 +502,19 @@ commits, and the sweep removes only blobs no manifest names. Bumping
 `markdown.version` forces the next run full and changes no other layer. A
 reader that finds a `markdown.version` newer than it knows reports the layer as
 absent.
+
+**Addition, 2026-12-08, after the third measurement: where the body terms
+live.** The terms are stored as their own layer, `section_terms`. It has one
+`{id, terms}` row per section and is keyed and split into parts as `sections`
+is. It sits under a sixth manifest key, `markdown_terms_shards`, with a
+`markdown_terms` block beside it. It is not in `markdown_shards` because an
+image from before it refuses an unknown layer there, and its sweep would stop.
+Under a key of its own an older reader ignores it. A reader that finds the
+layer missing, refused or dropped treats it as absent, never as an error, and
+`doc-search` ranks exactly as it did before. Over the layer's cap or the
+commit ceiling it is dropped first, as `markdown:terms`, before any edge or
+section. The worker reads it only from the staged snapshot. The `index` tool
+does not serve it, so no answer can print it.
 
 ---
 
@@ -735,6 +776,18 @@ gate's test selection is untouched. A failed section pass leaves
 `markdown.available` false with its reason and writes the graph exactly as
 before, as `mine_context` does for the context layers: a document layer is
 never worth a graph.
+
+**Addition, 2026-12-08, after the third measurement: what the body terms
+cost.** Measured on a real index of this repository built with the real
+indexer. The markdown layer stores 2,488,595 bytes (22,124,587 raw) before
+and after. The terms layer adds 441,898 stored bytes (2,005,388 raw), 17.8
+percent of the markdown layer's stored size, under the 20 percent ceiling at
+the 16-term, 192-byte cap. The extractor took 8.6 s before and 22.1 s after,
+one run each, both with the writer's redaction. The terms account for about
+6 s of the profiled pass. The writer took 31.8 s before and 34.9 s after.
+`doc-search` took a median of 2.06 s before and 2.49 s after, three runs each
+(1.21 times). `docs-for` took 1.76 s and 1.70 s, and `section` 1.33 s and
+1.32 s.
 
 ---
 
