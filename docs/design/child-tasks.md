@@ -282,7 +282,9 @@ has, bounded the same way, and not one child more.
 ```
 agent writes await, exits 0
 worker: answer every outstanding request (bounded retry, §7)
-        -> no live child?  ignore the await, finish normally
+        -> no live child, and no children at all or every known child's end
+           already delivered to this attempt?  ignore the await, finish normally
+           (a child that ended DURING this attempt is not delivered: park)
         -> checkpoint("child-await")
         -> upload outputs (as the quota park does)
         -> park(CHILDREN_INCOMPLETE), refund the attempt (bounded), release lease, exit
@@ -299,9 +301,22 @@ worker: restore checkpoint, stage children's results, start the agent again
    plan it needs into `work/` before it awaits. The checkpoint carries it.
 2. **The worker answers every outstanding request first**, so a park never
    leaves a request half-submitted (§5 F3).
-3. **No live child, no park.** If every child is already terminal the await is
-   logged and ignored, and the attempt ends as the agent's exit says.
-   Otherwise the worker parks exactly as the quota path does
+3. **No live child and nothing undelivered, no park.** With no live child the
+   await is logged and ignored, and the attempt ends as the agent's exit says,
+   only when the task has no children or every known child's end was already
+   delivered to this attempt in `results/children.json`. Results are staged
+   once, at attempt start (step 7), so a child that ended during this attempt
+   has not been delivered: the worker parks exactly as for a live child, the
+   sweep (step 6) finds nothing outstanding and promotes the parent on its
+   next drain, and the resumed attempt is given the result (§5 F20). A
+   repeated await over delivered results is ignored, so this cannot loop.
+   The delivered set is the worker's own record, held in memory
+   (`apps/agent-worker/agent_worker/children.py::ChildPath.undelivered_children`),
+   and not read back from the file: the agent can write to `results/`, and
+   must not steer a park by editing or deleting it. A child listed with
+   `outputs: unavailable` (§5 F9) counts as delivered, because the agent was
+   told of its end.
+   To park, the worker does what the quota path does
    (`_park_for_quota`, `apps/agent-worker/agent_worker/parking.py::ParkMixin._park_for_quota`;
    `ControlPlane.park`, `apps/agent-worker/agent_worker/control.py::ControlPlane.park`):
    checkpoint, upload outputs, park, release, exit. `RUNNING -> PARKED` is a
@@ -553,11 +568,12 @@ repository the person who started the parent did not choose.
 | F12 | The worker's memory protection was not established, so an attempt key would sit in a readable heap. | The worker generates no key. It registers a tombstone in the attempt's slot before the agent exists, so the nonce the agent can read in `/proc/1/environ` is spent; it does not create `$SWARM_CHILDREN` and refuses every request with `code: worker_unprotected`, as it refuses to read the git token (`_git_token_refusal`). |
 | F13 | `swarm-child-key` is rotated while attempts run. | swarm-api accepts a nonce or an attestation under the current and the previous secret version and derives registration ids under both; the scheduler mints with the current one. A rotation is two steps a dispatch window apart. |
 | F14 | The parent has used `max_child_await_resumes` and awaits again. | The park counts the attempt; at `max_attempts` the scheduler's await sweep dead-letters the parent as soon as it finds it -- it does not wait for the children, because no resume is coming to read them -- and F6 cancels its children as `parent_ended`. |
-| F15 | The agent awaits with no children. | Logged and ignored; the attempt ends as the agent's exit says. No park, no container restart. |
+| F15 | The agent awaits with no children, or with every child's end already delivered to this attempt. | Logged and ignored; the attempt ends as the agent's exit says. No park, no container restart. |
 | F16 | A tenant is disabled while its parent awaits. | The sweep promotes the parent; admission refuses to lease a disabled tenant's work, as today. The children are unaffected by the sweep. |
 | F18 | The agent reads `SWARM_CHILD_NONCE` from `/proc/1/environ` and calls the registration route, or calls the children route with the tenant ID token and no key. | Registration: `409 child_key_taken`, because the worker spent the slot before spawning it, and `409 child_key_window_closed` anyway, because the agent is `RUNNING`. Children route: `403 child_submit_unproven`, because nothing it holds verifies against the attested key. The only residual is §3.2's empty slot. |
 | F19 | The worker crashes after registering and the same generation's container restarts. | The slot is taken by the first key, which died with the first process. The restarted worker's registration is `409 child_key_taken`; it offers no child path for this attempt (`child_key_unregistered`) and runs the agent otherwise unchanged. The next attempt has a new generation and a new slot. |
 | F17 | The child's own worker sees an agent with a `parent_task_id` and the agent writes requests anyway. | The variable and directory do not exist for a child; a request written by hand is never read. The route refuses it too (depth). |
+| F20 | The agent awaits after a child ended during this attempt, so its result was never staged. | Parked on `CHILDREN_INCOMPLETE` as for a live child, promoted on the next drain, resumed with the result in `results/children.json` (§3.3 step 3). Bounded by `max_child_await_resumes` (F14). |
 
 ---
 

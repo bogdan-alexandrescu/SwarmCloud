@@ -211,8 +211,11 @@ class ParkMixin:
         agent that exited 0 --
         having asked to `await`, or not (step 8: a parent never succeeds over
         running children) -- a live child means checkpoint, upload, park,
-        release, exit, exactly as the quota park does. No live child, no park:
-        the await is ignored (F15). An agent that failed fails its attempt in
+        release, exit, exactly as the quota park does. No live child, no park
+        -- the await is ignored (F15) -- with one exception: an agent that
+        asked, while a child it knows of ended without this attempt being
+        given that end (F20), parks the same way, so the resumed attempt
+        stages the result. An agent that failed fails its attempt in
         the ordinary way; its children are kept (F4). None means "finalise".
 
         WITHOUT A CHILD PATH this attempt can neither submit nor list, but
@@ -260,6 +263,14 @@ class ParkMixin:
         live = self.children.live_children(ws.work)
         if live == []:
             if requested:
+                undelivered = self.children.undelivered_children(ws.work)
+                if undelivered:
+                    self.log.warning(
+                        "children ended without their results reaching this attempt; "
+                        "parking so the next one is given them",
+                        undelivered_children=len(undelivered),
+                    )
+                    return self._park_awaiting(requested=True, live=[])
                 self.log.info("await asked with no live child; ignored")
             return None
         self.log.warning(
