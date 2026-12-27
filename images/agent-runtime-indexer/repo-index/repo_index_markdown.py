@@ -428,11 +428,11 @@ class _Heading:
 
 class _Doc:
     __slots__ = ("path", "data", "offsets", "lines", "headings", "front_end", "title",
-                 "definitions")
+                 "definitions", "key_lines")
 
     def __init__(self, path: str, data: bytes, offsets: list[int], lines: list[_Line],
                  headings: list[_Heading], front_end: int, title: str,
-                 definitions: dict[str, str]) -> None:
+                 definitions: dict[str, str], key_lines: frozenset[int]) -> None:
         self.path = path
         self.data = data
         self.offsets = offsets
@@ -441,6 +441,7 @@ class _Doc:
         self.front_end = front_end  # 1-based last front-matter line, 0 when none
         self.title = title
         self.definitions = definitions
+        self.key_lines = key_lines  # 1-based lines of its PEM blocks (`_key_lines`)
 
 
 def _split(data: bytes) -> tuple[list[str], list[int]]:
@@ -687,7 +688,8 @@ def _parse(path: str, data: bytes) -> _Doc:
             eligible = _NOT_PARAGRAPH.match(text) is None and not text.startswith("    ")
         elif _NOT_PARAGRAPH.match(text) is not None:
             eligible = False
-    return _Doc(path, data, offsets, lines, headings, front_end, title, definitions)
+    return _Doc(path, data, offsets, lines, headings, front_end, title, definitions,
+                _key_lines(texts))
 
 
 def _label(text: str) -> str:
@@ -797,9 +799,12 @@ def _lead(doc: _Doc, first: int, last: int, withhold: Withhold | None) -> str:
 #     whitespace-delimited word as written, `+`, `/` and `=` kept, and drops
 #     the whole word, so a standard base64 value is not cut into pieces under
 #     the run lengths. Every line of a PEM block (`-----BEGIN` to `-----END`,
-#     fenced or not) gives no token, and neither does any text after a
-#     credential keyword and `:` or `=`, an Authorization header or a
-#     `Bearer` scheme on its line (`_CREDENTIAL_ASSIGN`). When the writer passes
+#     fenced or not) gives no token. The blocks are worked out once for the
+#     whole document (`_key_lines`), so a heading inside one does not end it.
+#     Neither does any text after a credential keyword directly before its `:`
+#     or `=`, or after `bearer` and a space, on the same line
+#     (`_CREDENTIAL_ASSIGN`; docs/repo-index.md names the forms this does not
+#     cover). When the writer passes
 #     `withhold` (only where swarm_redaction is installed: the indexer image
 #     does not install it, so in production these token checks are the whole
 #     filter), a line it flags gives no token at all (`_body_bag`). Unlike a
@@ -868,14 +873,34 @@ _HEX_RUN = re.compile(r"[0-9a-fA-F]{16,}")
 _BASE64_RUN = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
 #: The key/value rule's shape: a credential word, then `:` or `=`, with any
 #: quotes or emphasis marks closing around the word between them
-#: (`**Password**:`); and an Authorization header or a Bearer scheme, whose
-#: value follows it.
+#: (`**Password**:`); and a Bearer scheme, with any emphasis marks around it,
+#: whose value follows a space.
 _CREDENTIAL_ASSIGN = re.compile(
-    r"(?i)(?:(?:token|secret|password|passwd|credential|api[_-]?key|private[_-]?key|auth"
-    r"|authorization)s?[\"'*_~]*[ \t]*[:=]|\bbearer[ \t]+)")
+    r"(?i)(?:(?:token|secret|password|passwd|credential|api[ _-]?key|private[_-]?key|auth"
+    r"|authorization)s?[\"'*_~]*[ \t]*[:=]|\b_{0,2}bearer[*_~]*[ \t]+)")
 #: A PEM block's armour lines: every line from BEGIN to END is skipped.
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*-----")
 _PEM_END = re.compile(r"-----END [A-Z0-9 ]*-----")
+
+
+def _key_lines(texts: list[str]) -> frozenset[int]:
+    """The 1-based numbers of a document's lines that are in a PEM block, armour
+    lines included. Read over the whole document, never per section: a heading
+    inside a block starts a new section but does not end the block. A block with
+    no END line runs to the end of the document, the stricter reading."""
+    found: set[int] = set()
+    inside = False
+    for number, text in enumerate(texts, 1):
+        begins = [match.start() for match in _PEM_BEGIN.finditer(text)]
+        if inside or begins:
+            found.add(number)
+            ends = [match.start() for match in _PEM_END.finditer(text)]
+            # The line's last marker decides what the next line is in.
+            if begins or ends:
+                inside = max(begins, default=-1) > max(ends, default=-1)
+    return frozenset(found)
+
+
 #: What surrounds a word in markdown and is not part of it.
 _WORD_TRIM = "`*_~\"'()[]{}<>,;:.!?|"
 
@@ -933,27 +958,24 @@ def _checked_lines(doc: _Doc, first: int, last: int, withhold: Withhold | None,
     a flagged line gives no token and the rest still count. A line without
     those is left to the token checks (`_secret_shaped`), which mirror the
     rules' single-token shapes, applied to each whitespace-delimited word whole
-    and then to each token. A PEM block's lines give no token at all.
+    and then to each token. A PEM block's lines give no token at all, whichever
+    section they fall in: its body is base64 lines that a token split at `+`, `/`
+    or `=` would cut under every length check (`doc.key_lines`).
 
-    `only` answers for those line numbers alone and checks no other line's
-    text; every line is still read for the PEM blocks, which run over lines.
+    `only` answers for those line numbers alone and reads no other line.
     """
     texts: list[tuple[int, bool, str]] = []
-    in_pem = False
     for number in range(first, last + 1):
         line = doc.lines[number - 1]
-        raw = doc.data[doc.offsets[number - 1]:doc.offsets[number]].decode("utf-8", "replace")
-        # A PEM block, fenced or not, gives no token: its body is base64 lines
-        # that a token split at `+`, `/` or `=` would cut under every length check.
-        if in_pem or _PEM_BEGIN.search(raw):
-            in_pem = not _PEM_END.search(raw)
+        if number in doc.key_lines:
             continue
         if line.kind not in ("text", "fence") or only is not None and number not in only:
             continue
         fenced = line.kind == "fence"
         if fenced:
             # A fence line keeps no text in the parse: its raw bytes are read.
-            text = raw
+            text = doc.data[doc.offsets[number - 1]:doc.offsets[number]].decode(
+                "utf-8", "replace")
         else:
             text = " ".join([line.prose, *line.codes])
         if text.strip():
