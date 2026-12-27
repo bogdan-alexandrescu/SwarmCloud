@@ -1320,6 +1320,17 @@ jobs:
           gh workflow run auto-merge.yml --ref "${DEFAULT_BRANCH}" -f pr="${PR_NUMBER}"
           echo "dispatched a re-evaluation of #${PR_NUMBER} at its new head" | tee -a "${GITHUB_STEP_SUMMARY}"
 
+      # REST, not `gh pr edit --remove-label`: as scripts/merge-train.sh
+      # records, that one fails on this repository's classic Projects GraphQL
+      # field and changes nothing, and it exits 1 when there is no label to
+      # remove -- with no line saying which command failed (issue 390). The
+      # job's `if` reads the labels from the event payload, so `ready` can be
+      # gone by the time this runs (a draft conversion, another run, a
+      # person). An absent label is done, not a failure: when the DELETE
+      # fails the labels are READ BACK, and only `ready` still there, or a
+      # read that fails, fails the step -- naming the command and GitHub's
+      # answer. A red job here is a failed check at the head, and the merge
+      # train refuses the pull request for it until someone re-runs the job.
       - name: drop the stale ready label and say why
         id: strip
         if: ${{ !cancelled() && steps.classify.outputs.pure_base_merge != 'true' && steps.reevaluate.outcome != 'success' }}
@@ -1328,18 +1339,80 @@ jobs:
           DISARM_OUTCOME: ${{ steps.disarm.outcome }}
         run: |
           set -euo pipefail
-          gh pr edit "${PR_NUMBER}" --remove-label ready
+          delete_cmd="gh api -X DELETE repos/${GH_REPO}/issues/${PR_NUMBER}/labels/ready"
+          read_cmd="gh api repos/${GH_REPO}/issues/${PR_NUMBER}/labels --paginate"
+          out="$(mktemp)"
+          err="$(mktemp)"
           body="$(mktemp)"
-          {
-            if [[ "${DISARM_OUTCOME}" == "failure" ]]; then
-              echo "Removed \`ready\`: this pull request's head changed after the label was applied. **Auto-merge could not be turned off** -- see this run's log; until it is, GitHub may still merge this head."
-            else
-              echo "Removed \`ready\` and turned off auto-merge: this pull request's head changed after the label was applied."
+          if gh api -X DELETE "repos/${GH_REPO}/issues/${PR_NUMBER}/labels/ready" >"${out}" 2>"${err}"; then
+            echo "removed ready from #${PR_NUMBER}."
+            {
+              if [[ "${DISARM_OUTCOME}" == "failure" ]]; then
+                echo "Removed \`ready\`: this pull request's head changed after the label was applied. **Auto-merge could not be turned off** -- see this run's log; until it is, GitHub may still merge this head."
+              else
+                echo "Removed \`ready\` and turned off auto-merge: this pull request's head changed after the label was applied."
+              fi
+              echo
+              echo "A new head needs a new \`ready\` label to queue auto-merge again. A push that only merges the base branch in (Update branch) keeps it."
+            } >"${body}"
+            gh pr comment "${PR_NUMBER}" --body-file "${body}"
+            exit 0
+          else
+            rc=$?
+          fi
+          # The DELETE failed: is `ready` still there? Compared explicitly;
+          # --paginate may print one array per page, so they are slurped.
+          labels="$(mktemp)"
+          lerr="$(mktemp)"
+          read_rc=0
+          gh api "repos/${GH_REPO}/issues/${PR_NUMBER}/labels" --paginate >"${labels}" 2>"${lerr}" || read_rc=$?
+          present=""
+          if [[ "${read_rc}" -eq 0 ]]; then
+            if ! present="$(jq -r -s '[.[][]] | any(.[]; .name == "ready")' "${labels}" 2>>"${lerr}")"; then
+              read_rc="unreadable"
+              present=""
             fi
+          fi
+          if [[ "${read_rc}" == "0" && "${present}" == "false" ]]; then
+            echo "#${PR_NUMBER} carries no ready label: nothing to remove." | tee -a "${GITHUB_STEP_SUMMARY}"
+            if [[ "${DISARM_OUTCOME}" == "failure" ]]; then
+              # Nothing was removed, but the head changed and auto-merge is
+              # still on: that must still be said. The failed disarm step
+              # already fails the job.
+              {
+                echo "This pull request's head changed after \`ready\` was applied, and the label is already gone. **Auto-merge could not be turned off** -- see this run's log; until it is, GitHub may still merge this head."
+                echo
+                echo "A new head needs a new \`ready\` label to queue auto-merge again. A push that only merges the base branch in (Update branch) keeps it."
+              } >"${body}"
+              gh pr comment "${PR_NUMBER}" --body-file "${body}"
+            fi
+            exit 0
+          fi
+          # Only the command text and gh's captured answers: never the environment.
+          {
+            echo "failed: ${delete_cmd} (exit ${rc})"
+            echo "--- its stdout:"
+            cat "${out}"
             echo
-            echo "A new head needs a new \`ready\` label to queue auto-merge again. A push that only merges the base branch in (Update branch) keeps it."
-          } >"${body}"
-          gh pr comment "${PR_NUMBER}" --body-file "${body}"
+            echo "--- its stderr:"
+            cat "${err}"
+            if [[ "${read_rc}" != "0" ]]; then
+              echo "reading the labels back failed too: ${read_cmd} (exit ${read_rc})"
+              echo "--- its stdout:"
+              cat "${labels}"
+              echo
+              echo "--- its stderr:"
+              cat "${lerr}"
+            else
+              echo "the labels read back still list ready."
+            fi
+          } >&2
+          if [[ "${read_rc}" != "0" ]]; then
+            echo "::error::${delete_cmd} failed (exit ${rc}) on #${PR_NUMBER}, and reading its labels back failed (exit ${read_rc}): whether \`ready\` is still there is unknown (answers above)."
+          else
+            echo "::error::${delete_cmd} failed (exit ${rc}) on #${PR_NUMBER}, and \`ready\` is still on it (GitHub's answer above)."
+          fi
+          exit 1
 
   close-issues:
     name: close the merged pull request's issues
