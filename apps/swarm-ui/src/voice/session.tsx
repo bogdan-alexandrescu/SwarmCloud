@@ -62,7 +62,6 @@ import {
   type CaptionSide,
 } from './captions'
 import { micEnabled, useMic, type MicMode, type MicState } from './mic'
-import { takeResumedProject } from './Projects'
 import { connectTalk, endVoiceSession, reopenTalk, sendTurn, TalkError, TURN_MAX, TurnError, VOICE_SESSION_END, wakeTalk, type TalkCall, type TalkMode, type WakeCause } from './rtc'
 import { Listener, NO_RECOGNITION, recogniserClass, Speaker } from './speech'
 import {
@@ -377,7 +376,24 @@ function pushPath(to: string): void {
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 
-export function VoiceSessionHolder({ children, navigate = pushPath }: { children?: ReactNode; navigate?: (to: string) => void }) {
+/** A project id a start may continue: swarm-api's `vp_` ids only, else none. */
+function continuable(project: string | null | undefined): string | null {
+  return typeof project === 'string' && project.startsWith('vp_') ? project : null
+}
+
+export function VoiceSessionHolder({
+  children,
+  navigate = pushPath,
+  project: addressProject = null,
+}: {
+  children?: ReactNode
+  navigate?: (to: string) => void
+  /**
+   * The project the next start continues: Talk's `?project=` (issue 528),
+   * which App hands while the route is voice/talk, else null (a new project).
+   */
+  project?: string | null
+}) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [problem, setProblem] = useState<string | null>(null)
   const [problemTip, setProblemTip] = useState<string | null>(null)
@@ -431,9 +447,11 @@ export function VoiceSessionHolder({ children, navigate = pushPath }: { children
   const captionPause = useRef<Partial<Record<CaptionSide, ReturnType<typeof setTimeout>>>>({})
   const audio = useRef<HTMLAudioElement | null>(null)
   const feed = useMemo(stageFeed, [])
-  // The Resume's project: undefined until the first start takes it, then the
-  // id until a start succeeds, then null.
-  const resumed = useRef<string | null | undefined>(undefined)
+  // The address's project (Talk's `?project=`), read through a ref so `start` stays the same function.
+  const resumed = useRef<string | null>(continuable(addressProject))
+  useEffect(() => {
+    resumed.current = continuable(addressProject)
+  }, [addressProject])
   // The resumed project's open cards, read once per start: the list the start's stream opens on.
   const seeded = useRef<CardListState>(EMPTY_LIST)
   const seedRead = useRef(0)
@@ -858,9 +876,8 @@ export function VoiceSessionHolder({ children, navigate = pushPath }: { children
     setFallback(null)
     setTierLine(null)
     setPhase('connecting')
-    if (resumed.current === undefined) resumed.current = takeResumedProject()
-    setProjectId(resumed.current)
     const project = resumed.current
+    setProjectId(project)
     const reading = ++seedRead.current
     seeded.current = EMPTY_LIST
     if (project !== null) {
@@ -874,7 +891,7 @@ export function VoiceSessionHolder({ children, navigate = pushPath }: { children
     }
     try {
       // Only an engine read as GPT-Live sends the offer; `own` or not read yet starts with none.
-      const own = !USE_FIXTURES && engine.current !== GPT_LIVE ? await connectOwnSpeech(resumed.current) : GPT_LIVE
+      const own = !USE_FIXTURES && engine.current !== GPT_LIVE ? await connectOwnSpeech(project) : GPT_LIVE
       const c: AnyCall =
         own !== GPT_LIVE
           ? own
@@ -884,9 +901,8 @@ export function VoiceSessionHolder({ children, navigate = pushPath }: { children
                 onVoice: (s) => setVoice(s),
                 onDropped: dropped,
               },
-              resumed.current,
+              project,
             )
-      resumed.current = null
       if (!mounted.current) {
         c.hangUp()
         void endVoiceSession(c.sessionId)

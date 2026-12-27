@@ -53,7 +53,9 @@ import {
   type VoiceSettingField,
   type VoiceSettingsView,
 } from '../api'
+import { ButtonLink } from '../components'
 import type { ApiError } from '../fetch'
+import { addressToPath } from '../paths'
 import { Absent } from '../primitives'
 import { PageHead } from '../Shell'
 import { clockTime } from '../types'
@@ -314,11 +316,8 @@ function DedicatedKey({ k, canEdit, onDeleted }: { k: VoiceDedicatedKey; canEdit
   )
 }
 
-/** Telemetry, where the traces are kept: out of the router, as the console's other navigations go. */
-function openTraces(): void {
-  window.history.pushState(null, '', '/voice/telemetry')
-  window.dispatchEvent(new PopStateEvent('popstate'))
-}
+/** Telemetry, where the traces are kept: a link, so a cmd-click opens it in a new tab (issue 528). */
+const TRACES_ADDRESS = 'voice/telemetry'
 
 interface Conflict {
   by: string | null
@@ -553,7 +552,11 @@ export function VoiceSettings({ canEdit }: { canEdit: boolean }) {
                 >
                   <i aria-hidden="true" />
                 </button>
-                {view.debug && <Btn onClick={openTraces}>Traces</Btn>}
+                {view.debug && (
+                  <ButtonLink size="sm" href={addressToPath(TRACES_ADDRESS)}>
+                    Traces
+                  </ButtonLink>
+                )}
               </span>
             </div>
           </div>

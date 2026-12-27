@@ -7,16 +7,19 @@
  * the voice navigate test) and `object` one id the console builds its own page
  * for; a card that maps to neither is not drawn.
  *
- * ONLY A PERSON'S CLICK OPENS IT. Open posts the accept route on the person's
- * cookie and navigates once, when that answers; No dismisses the offer here
- * and draws no Open again. A card that was not an open offer when it was
+ * ONLY A PERSON'S CLICK OPENS IT. Open is a link to the page (issue 528): a
+ * plain press posts the accept route on the person's cookie and navigates
+ * once, when that answers (a refused accept says so and stays); a
+ * cmd/ctrl/shift/alt or middle press is the browser's, a new tab, and posts
+ * nothing. While the accept is in flight Open is aria-disabled and a second
+ * press does nothing. No dismisses the offer here and draws no Open again. A card that was not an open offer when it was
  * first drawn (accepted or dismissed earlier, or replayed on a reload) is
  * history: it is drawn with its state and never navigates.
  */
 
-import { createContext, useContext, useRef, useState } from 'react'
+import { createContext, useContext, useRef, useState, type MouseEvent } from 'react'
 
-import { Button } from '../../components'
+import { Button, ButtonLink } from '../../components'
 import { errorHeading, route, write } from '../../fetch'
 import { addressToPath, FIXED } from '../../paths'
 import type { CardProps } from '../CardList'
@@ -66,16 +69,20 @@ export function NavigateCard({ card, spec, body }: CardProps) {
   const [answer, setAnswer] = useState<'open' | 'busy' | 'opened' | 'no'>('open')
   const [refused, setRefused] = useState<string | null>(null)
   const navigated = useRef(false)
+  // An accept in flight: a second press meanwhile posts nothing, even before the busy state is drawn.
+  const inFlight = useRef(false)
   const to = offerPath(body)
   if (to === null) return null
   const sessionId = card.session_id
   const offered = !history && card.state === 'proposed' && answer !== 'no' && answer !== 'opened' && sessionId !== null
 
   const open = async () => {
-    if (sessionId === null || navigated.current) return
+    if (sessionId === null || navigated.current || inFlight.current) return
+    inFlight.current = true
     setAnswer('busy')
     setRefused(null)
     const r = await write(route(VOICE_CARD_ACCEPT, { session_id: sessionId, card_id: card.card_id }), 'POST')
+    inFlight.current = false
     if (r.status !== 'ok' && r.status !== 'stale') {
       setAnswer('open')
       setRefused(r.status === 'error' ? errorHeading(r.error) : 'Not opened')
@@ -87,6 +94,13 @@ export function NavigateCard({ card, spec, body }: CardProps) {
     go(to)
   }
 
+  const press = (e: MouseEvent<HTMLAnchorElement>) => {
+    // A modified or middle press opens the page in a new tab and answers nothing.
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    void open()
+  }
+
   const shown = answer === 'no' ? { ...card, state: 'dismissed' as const } : card
   return (
     <VoiceCardFrame
@@ -95,9 +109,9 @@ export function NavigateCard({ card, spec, body }: CardProps) {
       actions={
         offered && (
           <>
-            <Button size="sm" kind="primary" disabled={answer === 'busy'} onClick={() => void open()}>
+            <ButtonLink size="sm" kind="primary" href={to} aria-disabled={answer === 'busy' || undefined} onClick={press}>
               Open
-            </Button>{' '}
+            </ButtonLink>{' '}
             <Button size="sm" kind="secondary" disabled={answer === 'busy'} onClick={() => setAnswer('no')}>
               No
             </Button>

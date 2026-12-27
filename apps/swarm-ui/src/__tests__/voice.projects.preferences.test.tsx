@@ -35,7 +35,7 @@ vi.mock('../api', async (importOriginal) => ({
 }))
 
 import { VoiceProjectsScreen } from '../voice/Section'
-import { RESUME_KEY, TALK_PATH, VOICE_PROJECT, VOICE_PROJECTS, VoiceProjects, takeResumedProject } from '../voice/Projects'
+import { VOICE_PROJECT, VOICE_PROJECTS, VoiceProjects } from '../voice/Projects'
 import { VOICE_POOL, VOICE_PREFERENCES, VOICE_PREFERENCES_UNDO, VoiceStandingPreferences } from '../voice/Preferences'
 
 function ok(data: unknown) {
@@ -123,22 +123,18 @@ describe('Voice it › Projects', () => {
     expect(screen.queryByRole('table')).toBeNull()
   })
 
-  it('Resume navigates to Talk with the project', async () => {
+  it('Resume is a link to Talk on the project, with nothing handed over in storage', async () => {
     serveProjects([NEW])
-    const popped = vi.fn()
-    window.addEventListener('popstate', popped)
     render(<VoiceProjects />)
     await settle()
 
-    fireEvent.click(within(rowOf('Postgres migration plan')).getByRole('button', { name: 'Resume' }))
-
-    expect(window.location.pathname).toBe(TALK_PATH)
-    expect(popped).toHaveBeenCalled()
-    expect(window.sessionStorage.getItem(RESUME_KEY)).toBe(NEW.project_id)
-    // Talk takes it once: a reload of Talk later starts a new project.
-    expect(takeResumedProject()).toBe(NEW.project_id)
-    expect(takeResumedProject()).toBeNull()
-    window.removeEventListener('popstate', popped)
+    const resume = within(rowOf('Postgres migration plan')).getByRole('link', { name: 'Resume' })
+    expect(within(rowOf('Postgres migration plan')).queryByRole('button', { name: 'Resume' })).toBeNull()
+    const href = new URL(resume.getAttribute('href') ?? '', 'http://localhost')
+    expect(href.pathname).toBe('/voice/talk')
+    expect(href.searchParams.get('project')).toBe(NEW.project_id)
+    const stored = Array.from({ length: window.sessionStorage.length }, (_, i) => window.sessionStorage.getItem(window.sessionStorage.key(i) ?? ''))
+    expect(stored).not.toContain(NEW.project_id)
   })
 
   it('renames inline, sending only the title, and draws the answer', async () => {

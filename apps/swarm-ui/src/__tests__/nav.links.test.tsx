@@ -449,9 +449,13 @@ describe('the Voice it section', () => {
     await waitFor(() => expect(voiceEntries()).toEqual(['Talk', 'Projects', 'Preferences', 'Settings']))
   })
 
-  it('shows anyone else Settings, never Telemetry, on /voice/telemetry', async () => {
+  // MUTATION: draw Settings under the /voice/telemetry address, or move the
+  // reader without App's in-place route (issue 528), and this fails.
+  it('moves anyone else from /voice/telemetry to /voice/settings, saying so, never showing Telemetry', async () => {
     await liveApp(false, 'telemetry')
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
+    expect(window.location.pathname).toBe('/voice/settings')
+    expect(screen.getAllByRole('status').filter((n) => n.textContent === 'Telemetry is not open to you.')).toHaveLength(1)
     expect(screen.queryByRole('tab', { name: 'Telemetry' })).toBeNull()
     await waitFor(() => expect(voiceEntries()).toEqual(['Talk', 'Projects', 'Preferences', 'Settings']))
   })

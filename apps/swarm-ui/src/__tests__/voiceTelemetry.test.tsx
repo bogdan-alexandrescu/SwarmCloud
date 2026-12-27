@@ -16,7 +16,8 @@
 // figure, draw an empty timeline on a failed read, or show the tab to a
 // member.
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SHEET from '../styles/voice-telemetry.css?raw'
@@ -139,7 +140,18 @@ async function page() {
   vi.stubEnv('VITE_LIVE', '1')
   vi.resetModules()
   const { VoiceTelemetry } = await import('../voice/Telemetry')
-  return render(<VoiceTelemetry />)
+  const { RouteParamsProvider } = await import('../routeParam')
+  // App's route for /voice/telemetry: the page reads and writes its `?s=`,
+  // `?open=`, `?range=` and `?metric=` through it, starting from the bar's query.
+  function Route() {
+    const [view, setView] = useState(window.location.search.replace(/^\?/, ''))
+    return (
+      <RouteParamsProvider value={{ routeKey: 'voice/telemetry', view, notice: null, onView: (next) => setView(next) }}>
+        <VoiceTelemetry />
+      </RouteParamsProvider>
+    )
+  }
+  return render(<Route />)
 }
 
 const card = (id: string): HTMLElement => document.querySelector<HTMLElement>(`[data-card="${id}"]`)!
@@ -294,16 +306,19 @@ describe('the Telemetry tab', () => {
     return render(<VoiceSettingsSectionScreen />)
   }
 
-  it('is beside Settings for a platform admin and opens Telemetry', async () => {
+  // EACH TAB IS A LINK TO ITS OWN PATH (issue 528): App's click handler
+  // pushes it, so the tab shown follows the route (next case). MUTATION: turn
+  // a tab back into a button, or drop its href, and this fails.
+  it('is beside Settings for a platform admin, each tab a link to its own path', async () => {
     serve({ admin: true })
     await section()
     const tabs = await screen.findByRole('tablist')
     expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Settings', 'Telemetry'])
-    await act(async () => {
-      fireEvent.click(within(tabs).getByRole('tab', { name: 'Telemetry' }))
-    })
-    expect(within(tabs).getByRole('tab', { name: 'Telemetry' }).getAttribute('aria-selected')).toBe('true')
-    expect(await screen.findByRole('heading', { name: 'Telemetry' })).toBeTruthy()
+    expect(within(tabs).getAllByRole('tab').map((t) => [t.tagName, t.getAttribute('href')])).toEqual([
+      ['A', '/voice/settings'],
+      ['A', '/voice/telemetry'],
+    ])
+    expect(within(tabs).getByRole('tab', { name: 'Settings' }).getAttribute('aria-selected')).toBe('true')
   })
 
   // ITS OWN ROUTE OPENS IT (owner's pick, 2026-11-08): /voice/telemetry
@@ -330,6 +345,26 @@ describe('the Telemetry tab', () => {
     await section()
     await screen.findByRole('heading', { name: 'Settings' })
     expect(screen.queryByRole('tab', { name: 'Telemetry' })).toBeNull()
+    expect(calls.some((c) => c.url.includes('/v1/voice/telemetry'))).toBe(false)
+  })
+
+  // REFUSED BY ITS ROUTE (issue 528): on tab="telemetry" for anyone else the
+  // screen asks App once to move the route and draws nothing meanwhile, never
+  // Settings under the Telemetry address. MUTATION: draw Settings, or call
+  // onRefused on every render, and this fails.
+  it('asks App once to move anyone else off its Telemetry route, drawing nothing', async () => {
+    const calls = serve({ admin: false })
+    vi.stubEnv('VITE_LIVE', '1')
+    vi.resetModules()
+    const { VoiceSettingsSectionScreen } = await import('../voice/Section')
+    const onRefused = vi.fn()
+    const { container } = render(<VoiceSettingsSectionScreen tab="telemetry" onRefused={onRefused} />)
+    await waitFor(() => expect(onRefused).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30))
+    })
+    expect(onRefused).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toBe('')
     expect(calls.some((c) => c.url.includes('/v1/voice/telemetry'))).toBe(false)
   })
 })

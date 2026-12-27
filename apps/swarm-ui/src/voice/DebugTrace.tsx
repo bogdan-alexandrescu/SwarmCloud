@@ -11,8 +11,15 @@
  *              why, told the voice, the sideband, and the tier that served
  *              it when the turn carries one (llm-providers.md §5.4).
  *
- * Which session opens: Talk's Trace (`?s=&open=`), else the session picked in
- * the page's Sessions list when it has a trace, else the newest.
+ * Which session opens: the route's `?s=` when it has a trace (Talk's Trace
+ * link, the page's Sessions list and this card's list all write it), else the
+ * session the page shows when it has a trace, else the newest. The open turn
+ * is the route's `?open=`, and belongs to the session `?s=` names: it is never
+ * opened on a session drawn in its place, so a turn press writes both. Both
+ * are read and written through the route-param hooks, never off the address
+ * bar: a session press is one push that also drops `open`; a turn press is
+ * written in place. A session neither list holds, or a turn its trace does
+ * not, is handed to the page (`refuse`), which says it once and drops it.
  *
  * The reads follow Telemetry's access rule: a reader the route refuses (401,
  * 403) gets no card. Any other failed read says it was not read, with Retry,
@@ -21,9 +28,12 @@
  */
 import { Fragment, useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 
+import { useRouteParam, useRouteWrite } from '../routeParam'
+import { traceTurn } from '../routeParams'
 import { loadVoiceTrace, loadVoiceTraceSessions, type VoiceTrace, type VoiceTraceDrawn, type VoiceTraceSessionRow, type VoiceTraceText, type VoiceTraceTurn } from '../api'
 import type { ApiError, Result } from '../fetch'
 import { clockTime } from '../types'
+import type { StaleLink } from './staleLink'
 
 const when = (iso: string | null): string => (clockTime(iso)?.text ?? '—').replace(/ UTC$/, '')
 const secs = (s: number | null): string => (s === null ? '—' : `${s.toFixed(1)} s`)
@@ -319,32 +329,43 @@ function useRead<T>(read: (() => Promise<Result<T>>) | null): { data: T | null; 
   return { data, error, retry: () => void run() }
 }
 
-const urlParam = (name: string): string | null => new URLSearchParams(window.location.search).get(name)
-
 /**
  * Telemetry's trace card. `sessionId` is the session picked in the page's
- * Sessions list; `quiet` draws nothing when no session has a trace.
+ * Sessions list; `quiet` draws nothing when no session has a trace. `inPage`
+ * says whether the page's Sessions list holds the address's session (null:
+ * not read yet), and `refuse` takes the values of the address nothing holds;
+ * `onPick` hears a session press.
  */
-export function DebugTrace({ sessionId, quiet = false }: { sessionId: string | null; quiet?: boolean }) {
+export function DebugTrace({ sessionId, quiet = false, inPage = null, refuse, onPick }: { sessionId: string | null; quiet?: boolean; inPage?: boolean | null; refuse?: StaleLink['refuse']; onPick?: () => void }) {
   const list = useRead(loadVoiceTraceSessions)
-  const [chosen, setChosen] = useState<string | null>(() => urlParam('s'))
-  const [open, setOpen] = useState<number | null>(() => (urlParam('s') === null ? null : Number(urlParam('open')) || null))
-  const [page, setPage] = useState(sessionId)
-  if (page !== sessionId) {
-    setPage(sessionId)
-    setChosen(null)
-    setOpen(null)
-  }
+  const [chosen] = useRouteParam<string | null>('s', { fallback: null })
+  const [openRaw] = useRouteParam<string | null>('open', { fallback: null })
+  const { write } = useRouteWrite()
   const rows = list.data?.sessions ?? []
-  const shown = chosen ?? (rows.some((r) => r.session_id === sessionId) ? sessionId : (rows[0]?.session_id ?? null))
+  const traced = (id: string | null): boolean => id !== null && rows.some((r) => r.session_id === id)
+  const fallbackShown = traced(sessionId) ? sessionId : (rows[0]?.session_id ?? null)
+  const shown = traced(chosen) ? chosen : fallbackShown
   const readOne = useCallback(() => loadVoiceTrace(shown ?? ''), [shown])
   const one = useRead(shown === null ? null : readOne)
+  const trace = one.data !== null && one.data.session_id === shown ? one.data : null
+  const named = traced(chosen)
+  const open = named && openRaw !== null ? traceTurn(openRaw) : null
+
+  // WHAT THE ADDRESS NAMES THAT IS NOT THERE. Nothing is judged on a read
+  // still in flight or failed; a refused trace list holds no session.
+  const listed = list.data !== null || (list.error !== null && refused(list.error))
+  const noSession = listed && chosen !== null && !named && inPage === false
+  const noTurn = listed && openRaw !== null && (named ? trace !== null && !trace.turns.some((t) => t.n === open) : chosen === null || inPage === true)
+  useEffect(() => {
+    if (refuse === undefined) return
+    if (noSession) refuse([['s', chosen]], ['open'])
+    else if (noTurn) refuse([['open', openRaw]])
+  }, [refuse, noSession, noTurn, chosen, openRaw])
 
   if (list.error !== null && refused(list.error)) return null
   if (list.error === null && list.data === null) return null
   if (quiet && list.error === null && rows.length === 0) return null
 
-  const trace = one.data !== null && one.data.session_id === shown ? one.data : null
   return (
     <section className="vset-card vdg-trace" aria-labelledby="vdg-trace-h" data-card="trace">
       <header className="vset-card-head">
@@ -375,8 +396,8 @@ export function DebugTrace({ sessionId, quiet = false }: { sessionId: string | n
                   title={[r.session_id, r.project_id].filter((x) => x !== null).join(' · ')}
                   data-engine={r.engine_code ?? undefined}
                   onClick={() => {
-                    setChosen(r.session_id)
-                    setOpen(null)
+                    onPick?.()
+                    write({ s: r.session_id, open: null }, true)
                   }}
                 >
                   <span className="vtel-when">{when(r.started)}</span>
@@ -397,7 +418,7 @@ export function DebugTrace({ sessionId, quiet = false }: { sessionId: string | n
                   </h3>
                   <SessionEvents e={trace.events} />
                 </div>
-                <TurnTable s={trace} open={open} onToggle={(n) => setOpen(open === n ? null : n)} />
+                <TurnTable s={trace} open={open} onToggle={(n) => write(open === n ? { open: null } : { s: trace.session_id, open: String(n) }, false)} />
               </>
             )}
           </div>

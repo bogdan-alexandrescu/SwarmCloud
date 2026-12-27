@@ -238,14 +238,14 @@ describe('the Debug switch', () => {
     )
     await page()
     expect(debugSwitch().getAttribute('aria-checked')).toBe('false')
-    expect(within(card('engine')).queryByRole('button', { name: 'Traces' })).toBeNull()
+    expect(within(card('engine')).queryByRole('link', { name: 'Traces' })).toBeNull()
     await act(async () => {
       fireEvent.click(debugSwitch())
     })
     expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([{ version: 7, debug: true }])
     expect(debugSwitch().getAttribute('aria-checked')).toBe('true')
     // On, the row opens the traces on Telemetry; the page's Save waits for nothing.
-    expect(within(card('engine')).getByRole('button', { name: 'Traces' })).toBeTruthy()
+    expect(within(card('engine')).getByRole('link', { name: 'Traces' }).getAttribute('href')).toMatch(/^\/voice\/telemetry(\?|$)/)
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
     expect(screen.getByText(/^v8/)).toBeTruthy()
   })

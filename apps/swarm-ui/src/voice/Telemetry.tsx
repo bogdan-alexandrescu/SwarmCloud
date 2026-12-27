@@ -32,10 +32,14 @@
  * A FAILED READ IS NEVER DRAWN AS AN EMPTY TIMELINE: one line with its status,
  * and Retry. The empty state is one line.
  *
+ * A LINK'S VALUE THE PAGE WILL NOT TAKE (issue 528): a range or metric that is
+ * none, a session no list holds, a turn its trace does not. The default opens,
+ * one link notice says it (staleLink.tsx) and the bar drops it in place.
+ *
  * Platform admins only (the tab in Section.tsx), so every read is the platform
  * view (`scope=platform`): one machine, every workspace's sessions.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import {
   loadVoiceTelemetryDays,
@@ -54,11 +58,14 @@ import {
   type VoiceTimingName,
 } from '../api'
 import type { ApiError } from '../fetch'
+import { LinkNotice, useRouteParam, useRouteWrite } from '../routeParam'
+import { VOICE_DAY_METRICS, VOICE_RANGES, refusedPairs, traceTurn, type LinkNoticeData, type VoiceDayMetric, type VoiceRange } from '../routeParams'
 import { PageHead } from '../Shell'
 import { currentZone } from '../timezone'
 import { clockTime } from '../types'
 import { DebugTrace } from './DebugTrace'
 import { SessionRecord } from './SessionRecord'
+import { useStaleLink, type StaleLink } from './staleLink'
 import { Bars, CapMeter, PhaseTrack, Spark, Tile, orderedPhases, phaseWord, quantile, usd } from './telemetryCharts'
 import '../styles/voice-settings.css'
 import '../styles/voice-telemetry.css'
@@ -71,8 +78,12 @@ import '../styles/voice-telemetry.css'
 export const SESSION_CAP_USD = 100
 export const DAY_CAP_USD = 300
 
+/** The range radio's days, each `?range=` value (VOICE_RANGES) read as its number. */
 const RANGES = [7, 30, 90] as const
 type Range = (typeof RANGES)[number]
+const RANGE_DAYS: Readonly<Record<VoiceRange, Range>> = { '7d': 7, '30d': 30, '90d': 90 }
+const rangeDays = (r: VoiceRange): Range => RANGE_DAYS[r]
+const rangeWord = (d: Range): VoiceRange => VOICE_RANGES.find((r) => rangeDays(r) === d) ?? '30d'
 /** The live band keeps this many samples: an hour of 5 s readings. */
 const LIVE_KEEP = 720
 
@@ -276,7 +287,8 @@ function LiveCard({ live }: { live: Live }) {
 
 // ---- days ----------------------------------------------------------------------
 
-type DayMetric = 'minutes' | 'cost' | 'utterances' | 'p90' | 'stockouts'
+/** The day chart's figures, the `?metric=` values of routeParams.ts. */
+type DayMetric = VoiceDayMetric
 const DAY_METRICS: readonly { key: DayMetric; label: string; unit: string; of: (d: VoiceTelemetryDay) => number | null }[] = [
   { key: 'minutes', label: 'Minutes', unit: 'min', of: (d) => d.minutes },
   { key: 'cost', label: 'Cost', unit: 'USD', of: (d) => d.machine_usd },
@@ -286,7 +298,8 @@ const DAY_METRICS: readonly { key: DayMetric; label: string; unit: string; of: (
 ]
 
 function DaysCard({ days, range }: { days: readonly VoiceTelemetryDay[]; range: Range }) {
-  const [metric, setMetric] = useState<DayMetric>('minutes')
+  // The figure is the route's `?metric=` (replace; `minutes`: absent).
+  const [metric, setMetric] = useRouteParam<DayMetric>('metric', { fallback: VOICE_DAY_METRICS[0] })
   const m = DAY_METRICS.find((x) => x.key === metric) ?? DAY_METRICS[0]!
   const costs = days.map((d) => d.machine_usd)
   const costKnown = costs.every((c) => c !== null)
@@ -509,16 +522,48 @@ function SessionCards({ s, day, detail, detailError, onRetry }: { s: VoiceTeleme
 // ---- the page ------------------------------------------------------------------
 
 interface Read {
+  /** The range these were read over: a session is looked for only in its own range's list. */
+  range: Range
   days: VoiceTelemetryDay[]
   sessions: VoiceTelemetrySession[]
 }
 
+/** The values these keys take, judged off the address alone; a session and a turn also need their reads. */
+const TAKES: Readonly<Record<string, (raw: string) => boolean>> = {
+  range: (raw) => VOICE_RANGES.some((r) => r === raw),
+  metric: (raw) => VOICE_DAY_METRICS.some((m) => m === raw),
+  open: (raw) => traceTurn(raw) !== null,
+}
+
+/** A session or a turn alone is a thing not found; anything else, or several, is 'Ignored x=y'. */
+function staleWords(pairs: [string, string][]): LinkNoticeData {
+  const only = pairs.length === 1 ? pairs[0] : undefined
+  if (only?.[0] === 's') return { kind: 'not-found', thing: 'Session' }
+  if (only?.[0] === 'open' && traceTurn(only[1]) !== null) return { kind: 'not-found', thing: 'Turn' }
+  return { kind: 'ignored', pairs }
+}
+
 export function VoiceTelemetry() {
   const tz = useMemo(() => currentZone(), [])
-  const [range, setRange] = useState<Range>(30)
+  // The range is the route's `?range=` (replace; 30 days: absent), and the
+  // picked session its `?s=` (push, so Back returns to the one before). A
+  // session press also drops the trace's `?open=`, in the same history step.
+  const [rangeKey, setRangeKey] = useRouteParam<VoiceRange>('range', { fallback: '30d' })
+  const range = rangeDays(rangeKey)
+  const setRange = (d: Range) => setRangeKey(rangeWord(d))
+  const [picked] = useRouteParam<string | null>('s', { fallback: null })
+  const { view, write } = useRouteWrite()
+  const { refuse, notice, clear } = useStaleLink(staleWords)
+  const pick = (id: string) => {
+    clear()
+    write({ s: id, open: null }, true)
+  }
+  useEffect(() => {
+    const bad = refusedPairs(view, TAKES)
+    if (bad.length > 0) refuse(bad)
+  }, [view, refuse])
   const [data, setData] = useState<Read | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
-  const [picked, setPicked] = useState<string | null>(null)
   const [detail, setDetail] = useState<VoiceTelemetrySessionDetail | null>(null)
   const [detailError, setDetailError] = useState<ApiError | null>(null)
   const [latency, setLatency] = useState<VoiceLatency | null>(null)
@@ -536,7 +581,7 @@ export function VoiceTelemetry() {
     if (d.status !== 'ok' && d.status !== 'stale') return
     if (s.status !== 'ok' && s.status !== 'stale') return
     setError(null)
-    setData({ days: d.data, sessions: s.data })
+    setData({ range, days: d.data, sessions: s.data })
   }, [tz, range])
 
   useEffect(() => {
@@ -560,6 +605,20 @@ export function VoiceTelemetry() {
 
   const session = data?.sessions.find((x) => x.session_id === picked) ?? data?.sessions[0] ?? null
   const sessionId = session?.session_id ?? null
+  const inPage = data === null || data.range !== range ? null : session !== null && session.session_id === picked
+  // A session this page has drawn, then left out by a narrower range, was the
+  // reader's own press and no bad link: it leaves the address unsaid.
+  const drawn = useRef<string | null>(null)
+  useEffect(() => {
+    if (inPage === true) drawn.current = picked
+  }, [inPage, picked])
+  const refuseTrace = useCallback<StaleLink['refuse']>(
+    (pairs, along = []) => {
+      if (pairs.every(([k, v]) => k === 's' && v === drawn.current)) refuse([], [...pairs.map(([k]) => k), ...along])
+      else refuse(pairs, along)
+    },
+    [refuse],
+  )
 
   const loadDetail = useCallback(async () => {
     if (sessionId === null) return
@@ -580,15 +639,18 @@ export function VoiceTelemetry() {
   }, [loadDetail])
 
   const head = (
-    <PageHead title="Telemetry">
-      <div className="vset-seg" role="radiogroup" aria-label="Range">
-        {RANGES.map((r) => (
-          <button key={r} type="button" role="radio" aria-checked={r === range} className={r === range ? 'is-on' : ''} onClick={() => setRange(r)}>
-            {r} days
-          </button>
-        ))}
-      </div>
-    </PageHead>
+    <>
+      <LinkNotice notice={notice} onDismiss={clear} />
+      <PageHead title="Telemetry">
+        <div className="vset-seg" role="radiogroup" aria-label="Range">
+          {RANGES.map((r) => (
+            <button key={r} type="button" role="radio" aria-checked={r === range} className={r === range ? 'is-on' : ''} onClick={() => setRange(r)}>
+              {r} days
+            </button>
+          ))}
+        </div>
+      </PageHead>
+    </>
   )
 
   if (error !== null) {
@@ -615,7 +677,7 @@ export function VoiceTelemetry() {
       <div className="vset vtel">
         {head}
         <p className="vtel-empty">No sessions yet</p>
-        <DebugTrace sessionId={null} quiet />
+        <DebugTrace sessionId={null} quiet inPage={inPage} refuse={refuseTrace} onPick={clear} />
       </div>
     )
   }
@@ -630,13 +692,13 @@ export function VoiceTelemetry() {
         <section className="vtel-sessions" aria-label="Sessions">
           <ol className="vtel-slist">
             {data.sessions.map((s) => (
-              <SessionRow key={s.session_id} s={s} on={s.session_id === sessionId} onPick={() => setPicked(s.session_id)} />
+              <SessionRow key={s.session_id} s={s} on={s.session_id === sessionId} onPick={() => pick(s.session_id)} />
             ))}
           </ol>
         </section>
       )}
       {session !== null && <SessionCards s={session} day={day} detail={detail} detailError={detailError} onRetry={() => void loadDetail()} />}
-      <DebugTrace sessionId={sessionId} />
+      <DebugTrace sessionId={sessionId} inPage={inPage} refuse={refuseTrace} onPick={clear} />
     </div>
   )
 }

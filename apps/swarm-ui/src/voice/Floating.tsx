@@ -29,8 +29,9 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { USE_FIXTURES } from '../api'
-import { Button } from '../components'
+import { Button, ButtonLink } from '../components'
 import { route, write } from '../fetch'
+import { addressToPath } from '../paths'
 import { readSessionStream, specOf, type CardListState, type StreamEvent } from './CardList'
 import { typingIn } from './mic'
 import { useVoiceSession, type VoiceSession } from './session'
@@ -46,6 +47,9 @@ export interface Place {
 }
 
 const CORNERS: readonly Corner[] = ['br', 'bl', 'tr', 'tl']
+/** Talk's address, where Open Voice it goes. */
+const TALK_ADDRESS = 'voice/talk'
+
 export const PLACE_KEY = 'swarm.voice.floating'
 const HOME_PLACE: Place = { corner: 'br', collapsed: false }
 
@@ -644,9 +648,19 @@ export function FloatingView({ held, go }: { held: VoiceSession; go: (to: string
                   Hold to talk
                 </Button>
               )}
-              <Button kind="secondary" size="sm" onClick={() => go('voice/talk')}>
+              <ButtonLink
+                kind="secondary"
+                size="sm"
+                href={addressToPath(TALK_ADDRESS)}
+                onClick={(e) => {
+                  // A plain press is the shell's `go`; a cmd/ctrl/shift/alt or middle press opens a new tab (issue 528).
+                  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                  e.preventDefault()
+                  go(TALK_ADDRESS)
+                }}
+              >
                 Open Voice it
-              </Button>
+              </ButtonLink>
               <Button kind="danger" size="sm" title="Stop the session (Escape)" onClick={() => void end()}>
                 Stop
               </Button>
