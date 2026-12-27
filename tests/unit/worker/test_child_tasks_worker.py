@@ -75,6 +75,9 @@ class FakeChildRoutes:
         self.public_key: str | None = None
         self.registered_state: str | None = None
         self.fence_submissions = False
+        #: Merged into each new child's document: set, the child has ENDED before
+        #: its parent reads the response, so before the parent can `await`.
+        self.end_new_children: dict[str, Any] | None = None
         self._made = 0
 
     def _verify(self, method: str, path: str, body: bytes, headers: dict[str, str]) -> None:
@@ -111,6 +114,7 @@ class FakeChildRoutes:
                     "id": child_id, "tenant_id": TENANT, "state": "READY",
                     "parent_task_id": "task_1", "parent_attempt_id": payload["attempt_id"],
                     "metadata": {"child_request_id": payload["request_id"]},
+                    **(self.end_new_children or {}),
                 },
             )
             return 201, {"task": {"id": child_id}, "created": True}
@@ -337,6 +341,91 @@ def test_an_await_with_no_live_child_is_ignored(db, worker_factory, routes, agen
     worker, _, _ = _worker(worker_factory, routes)
     assert worker.run() == ExitCode.OK
     assert db.doc("tasks/task_1")["state"] == TaskState.SUCCEEDED.value
+
+
+def _park_over_an_ended_child(db, store, worker_factory, routes, agent) -> dict[str, Any]:
+    """Attempt 1 submits a child that ends at once, then awaits; it must park."""
+    key = f"tenants/{TENANT}/tasks/task_child1/attempts/att_c/artifacts/notes.md"
+    store.upload_bytes(key, b"helper notes")
+    routes.end_new_children = {
+        "state": "SUCCEEDED",
+        "result_summary": {"artifacts": [{"name": "notes.md", "uri": store.uri(key), "bytes": 12}]},
+    }
+    write_plan, _ = agent
+    write_plan(requests=[_request("one")], **{"await": True})
+    seed_attempt(db)
+    worker, _, _ = _worker(worker_factory, routes)
+    assert worker.run() == ExitCode.PARKED
+    return db.doc("tasks/task_1")
+
+
+def _resume(db, worker_factory, routes, task: dict[str, Any]):
+    """Admission's next lease over the park's checkpoint and metadata."""
+    metadata = dict(task["metadata"])
+    seed_attempt(db, attempt_id="att_2", lease_id="lease_2", generation=2, attempt_count=1,
+                 latest_checkpoint=task["latest_checkpoint"])
+    db.doc("tasks/task_1")["metadata"] = metadata
+    worker, _, _ = _worker(worker_factory, routes, attempt_id="att_2", lease_id="lease_2", generation=2)
+    return worker
+
+
+def test_an_await_after_a_child_ended_this_attempt_parks_for_its_result(
+    db, store, worker_factory, routes, agent
+):
+    """§5 F20: results are staged at attempt start only, so a child that ended
+    since then is parked for, and the resumed attempt is given its result."""
+    task = _park_over_an_ended_child(db, store, worker_factory, routes, agent)
+    assert task["state"] == TaskState.PARKED.value
+    assert task["park_reason"] == ParkReason.CHILDREN_INCOMPLETE.value
+    assert task["current_lease_id"] is None
+    assert db.doc("leases/lease_1")["released_at"] is not None
+    assert task["latest_checkpoint"]
+    assert task["attempt_count"] == 0
+    assert task["metadata"]["child_await_resumes"] == 1
+    parked = [e for e in db.events("task_1") if e["type"] == EventType.PARKED.value]
+    assert parked[-1]["detail"]["asked"] is True
+    assert parked[-1]["detail"]["live_children"] == []
+
+    write_plan, records = agent
+    write_plan()
+    assert _resume(db, worker_factory, routes, task).run() == ExitCode.OK
+    seen = records()[-1]
+    children = {c["task_id"]: c for c in seen["children_json"]["children"]}
+    assert children["task_child1"]["state"] == "SUCCEEDED"
+    assert children["task_child1"]["outputs"] == "staged"
+    assert "task_child1/notes.md" in seen["staged"]
+    assert db.doc("tasks/task_1")["state"] == TaskState.SUCCEEDED.value
+
+
+def test_a_repeated_await_after_the_results_were_delivered_is_ignored(
+    db, store, worker_factory, routes, agent
+):
+    """§5 F15: this attempt was given every known child's end, so no loop."""
+    task = _park_over_an_ended_child(db, store, worker_factory, routes, agent)
+    write_plan, records = agent
+    write_plan(**{"await": True})
+    assert _resume(db, worker_factory, routes, task).run() == ExitCode.OK
+    assert [c["task_id"] for c in records()[-1]["children_json"]["children"]] == ["task_child1"]
+    resumed = db.doc("tasks/task_1")
+    assert resumed["state"] == TaskState.SUCCEEDED.value
+    assert resumed["metadata"]["child_await_resumes"] == 1
+
+
+def test_a_second_child_ending_after_the_first_was_delivered_parks_again(
+    db, store, worker_factory, routes, agent
+):
+    """§5 F20: child one was delivered at the start of attempt 2, child two was not."""
+    task = _park_over_an_ended_child(db, store, worker_factory, routes, agent)
+    write_plan, records = agent
+    write_plan(requests=[_request("two")], **{"await": True})
+    assert _resume(db, worker_factory, routes, task).run() == ExitCode.PARKED
+    seen = records()[-1]
+    assert [c["task_id"] for c in seen["children_json"]["children"]] == ["task_child1"]
+    assert seen["responses"]["two"]["task_id"] == "task_child2"
+    parked = db.doc("tasks/task_1")
+    assert parked["state"] == TaskState.PARKED.value
+    assert parked["park_reason"] == ParkReason.CHILDREN_INCOMPLETE.value
+    assert parked["metadata"]["child_await_resumes"] == 2
 
 
 def test_a_failed_agent_fails_its_attempt_and_keeps_its_children(db, worker_factory, routes, agent):
@@ -572,6 +661,44 @@ def test_tick_limit_none_means_every_request_and_the_default_is_the_per_tick_cap
     _spool(work, 5)
     assert path.tick(work) == 2
     assert path.tick(work, limit=None) == 3
+
+
+def test_undelivered_children_are_the_known_ones_not_listed_as_ended(tmp_path):
+    """§3.3 step 3: agents and run kinds, held in memory and never read back."""
+
+    class Listing:
+        down = True
+
+        def call(self, method, path, *, body=None, headers=None):
+            if self.down:
+                raise children_mod.ChildApiError(403, "refused", "", retryable=False)
+            return 200, {"children": [
+                {"task_id": "task_ended", "state": "FAILED"},
+                {"task_id": "task_live", "state": "RUNNING"},
+                {"child_id": "run_ended", "kind": "issue_run", "state": "DONE", "ended": True},
+                {"child_id": "run_live", "kind": "issue_run", "state": "STARTED", "ended": False},
+            ]}
+
+    api = Listing()
+    path, work = _bare_path(tmp_path, api, [0.0])
+    assert path.undelivered_children(work) == []
+    known = [("task_id", "task_ended"), ("task_id", "task_live"), ("task_id", "task_unlisted"),
+             ("child_id", "run_ended"), ("child_id", "run_live")]
+    for key, child in known:
+        (path.spool(work) / "responses" / f"{child}.json").write_text(json.dumps({key: child}))
+    everything = sorted(child for _, child in known)
+    assert path.undelivered_children(work) == everything
+
+    # A listing that was unavailable delivers nothing.
+    path.stage_results(work, store=None, max_total_bytes=0)
+    assert path.undelivered_children(work) == everything
+
+    api.down = False
+    path.stage_results(work, store=None, max_total_bytes=0)
+    assert path.undelivered_children(work) == ["run_live", "task_live", "task_unlisted"]
+    # The agent can write to results/; deleting the file changes nothing.
+    (path.spool(work) / "results" / "children.json").unlink()
+    assert path.undelivered_children(work) == ["run_live", "task_live", "task_unlisted"]
 
 
 # --------------------------------------------------------------------------

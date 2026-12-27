@@ -698,6 +698,10 @@ class ChildPath:
         self._state_reads: Any = None
         #: Why this attempt has no state reads, once decided; None while it has them.
         self.state_reads_unavailable: str | None = "not_prepared"
+        #: The children whose END this attempt's agent was given, by
+        #: `stage_results`. In memory only: the agent can write to `results/`,
+        #: and must not steer a park by editing the file.
+        self._delivered: set[str] = set()
 
     @property
     def keyed(self) -> bool:
@@ -1487,6 +1491,15 @@ class ChildPath:
                 live.append(str(r.get("task_id")))
         return live
 
+    def undelivered_children(self, work: Path) -> list[str]:
+        """Known children whose end this attempt's agent was not given (§3.3 step 3).
+
+        Results are staged once, at attempt start, so a child that ended since
+        then is here; one listed as ended with its outputs `unavailable` (F9)
+        is not, because the agent was told of the end.
+        """
+        return sorted(set(self.known_children(work)) - self._delivered)
+
     # -- §3.3 step 7: stage the children's results on resume ---------------
 
     def stage_results(self, work: Path, *, store: Any, max_total_bytes: int) -> dict[str, Any] | None:
@@ -1552,6 +1565,11 @@ class ChildPath:
             out.append(entry)
         document = {"children": out, "listing": "complete"}
         _write_atomic(results / "children.json", document)
+        self._delivered = {
+            str(row.get("child_id") or row.get("task_id"))
+            for row in rows
+            if (row.get("ended") if row.get("child_id") else _state(row.get("state")) in TERMINAL_STATES)
+        }
         self.log.info("staged this task's children's results", children=len(out))
         return document
 
