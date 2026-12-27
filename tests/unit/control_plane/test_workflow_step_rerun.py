@@ -13,14 +13,20 @@ the owner's pick on archived pull request 3123: "Offer it, new route"). Pinned h
   cancelled workflow and for a step the workflow has not;
 * a second Retry of the same step races and writes nothing;
 * a step whose stored spec no longer verifies is refused 409
-  `step_spec_unverified`: nothing is signed, cloned or written (issue 207).
+  `step_spec_unverified`: nothing is signed, cloned or written (issue 207);
+* the new task carries none of the park records and refund counters the old
+  task's run wrote on its metadata, and keeps the rest (issue 729).
 """
 
 from __future__ import annotations
 
+import copy
 import json
+import secrets
 
 import pytest
+from swarm_api import attemptstate
+from swarm_api.mergewake import TRAIN_REBOARDED
 from swarm_common.states import TaskState
 
 from .conftest import auth_header, seed_pool
@@ -105,6 +111,83 @@ def test_rerun_writes_new_tasks_for_the_failed_step_and_what_it_cancelled(client
     # The old tasks are left as they ended.
     assert db.docs[f"tasks/{wf['steps']['test']}"]["state"] == "FAILED"
     assert db.docs[f"tasks/{wf['steps']['ship']}"]["state"] == "CANCELLED"
+
+
+def _rerun_test_step(client, db, wf: dict) -> dict:
+    """Re-run `test`; the document of the task the workflow's step now names."""
+    response = rerun(client, wf, "test")
+    assert response.status_code == 200, response.text
+    pointers = {s["step_id"]: s["task_id"]
+                for s in db.docs[f"workflows/{wf['workflow_id']}"]["steps"]}
+    assert pointers["test"] != wf["steps"]["test"]
+    return db.docs[f"tasks/{pointers['test']}"]
+
+
+def test_a_rerun_does_not_carry_the_old_steps_merge_wait(client, db) -> None:
+    """Issue 729: the merge step reads `merge_wait` at its head with the
+    re-boarded line as its own spent re-board, and refuses `train_ejected`."""
+    wf = submit_chain(client)
+    failed_at_test(db, wf)
+    old_id = wf["steps"]["test"]
+    head = secrets.token_hex(20)
+    merge_wait = {"code": attemptstate.TRAIN_WAITING, "head": head,
+                  "pending": [TRAIN_REBOARDED]}
+    merge_fix = {"rounds": [{"head": head}]}
+    db.docs[f"tasks/{old_id}"]["metadata"].update(
+        copy.deepcopy({attemptstate.MERGE_WAIT: merge_wait, "merge_fix": merge_fix}))
+
+    metadata = _rerun_test_step(client, db, wf)["metadata"]
+
+    assert attemptstate.MERGE_WAIT not in metadata
+    # Its round records name the heads this workflow pushed: kept.
+    assert metadata["merge_fix"] == merge_fix
+    assert metadata["rerun_of"] == old_id
+    # The failed task stays as it ended.
+    assert db.docs[f"tasks/{old_id}"]["metadata"][attemptstate.MERGE_WAIT] == merge_wait
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    (attemptstate.RELEASE_WAIT, {"wake_reason": "released"}),
+    (attemptstate.RELEASE_WAIT_RESUMES, 4),
+    (attemptstate.CHILD_AWAIT_RESUMES, 4),
+    (attemptstate.QUOTA_PARK_RESUMES, 5),
+    (attemptstate.PAUSE_REFUNDS, 5),
+    (attemptstate.TIME_LIMIT_CONTINUATIONS, 2),
+])
+def test_a_rerun_starts_with_no_refund_or_resume_counters(client, db, key, value) -> None:
+    wf = submit_chain(client)
+    failed_at_test(db, wf)
+    db.docs[f"tasks/{wf['steps']['test']}"]["metadata"][key] = value
+
+    metadata = _rerun_test_step(client, db, wf)["metadata"]
+
+    assert key not in metadata
+
+
+def test_a_rerun_keeps_the_metadata_submission_wrote(client, db) -> None:
+    """The drop list is a list, never a wipe."""
+    created = client.post(
+        "/v1/workflows",
+        headers=auth_header("alice"),
+        json={"steps": [
+            {"step_id": "build", "runner_profile": "mock"},
+            {"step_id": "test", "runner_profile": "mock", "depends_on": ["build"],
+             "input_from": {"build": "out.json"}, "metadata": {"team": "x"}},
+        ]},
+    )
+    assert created.status_code == 201, created.text
+    workflow = created.json()["workflow"]
+    wf = {"workflow_id": workflow["workflow_id"],
+          "steps": {s["step_id"]: s["task_id"] for s in workflow["steps"]}}
+    end(db, wf["steps"]["build"], "SUCCEEDED")
+    end(db, wf["steps"]["test"], "FAILED", "runner_error")
+    submitted = copy.deepcopy(db.docs[f"tasks/{wf['steps']['test']}"]["metadata"])
+    assert submitted["team"] == "x"
+    assert submitted["input_from"] == {wf["steps"]["build"]: "out.json"}
+
+    metadata = _rerun_test_step(client, db, wf)["metadata"]
+
+    assert metadata == {**submitted, "rerun_of": wf["steps"]["test"]}
 
 
 def test_the_scheduler_admits_the_rerun_step(client, db, make_scheduler) -> None:
