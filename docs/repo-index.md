@@ -677,6 +677,10 @@ edge.
     spaces, and emphasis marks or quotes closing around the keyword, may stand
     between the two;
   * the keyword is bearer, before a space. Emphasis marks may stand around it.
+
+  A line holding a backtick is read as written, backticks removed, so both
+  cases hold wherever inline code opens or closes. On such a line the keyword
+  itself may be stored; nothing after its separator is.
 * **What it does NOT cover.** In every other form a short value with no
   credential shape of its own is still stored, as a body term and, when it is
   inline code shaped like a name, as a name:
@@ -684,11 +688,7 @@ edge.
   * the keyword on the line before the value;
   * the keyword followed by other words or by brackets before the separator;
   * a full-width colon, or any separator other than `:` and `=`;
-  * bearer followed by quotes or by a colon instead of a space;
-  * for the body terms only, the keyword in inline code with the separator
-    outside it. The filter reads a line's inline code after its prose, so the
-    two are not adjacent there. The names index also reads the line as written,
-    and refuses the name.
+  * bearer followed by quotes or by a colon instead of a space.
 * **The caps**, constants in `repo_index_markdown.py`: 50 sections per name
   (`MAX_NAME_SECTIONS`, the first in path and line order), 80 characters per
   name (`MAX_NAME_CHARS`) and 100,000 rows per repository (`MAX_NAME_ROWS`; a

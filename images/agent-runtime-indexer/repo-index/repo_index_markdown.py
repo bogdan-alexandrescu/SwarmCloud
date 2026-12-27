@@ -804,7 +804,8 @@ def _lead(doc: _Doc, first: int, last: int, withhold: Withhold | None) -> str:
 #     Neither does any text after a credential keyword directly before its `:`
 #     or `=`, or after `bearer` and a space, on the same line
 #     (`_CREDENTIAL_ASSIGN`; docs/repo-index.md names the forms this does not
-#     cover). When the writer passes
+#     cover). The line is searched as written too, backticks removed, so a
+#     keyword in inline code counts where it stands. When the writer passes
 #     `withhold` (only where swarm_redaction is installed: the indexer image
 #     does not install it, so in production these token checks are the whole
 #     filter), a line it flags gives no token at all (`_body_bag`). Unlike a
@@ -946,6 +947,17 @@ def _token_terms(token: str, identifiers_only: bool) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _written_end(source: str) -> int | None:
+    """Where in `source`, a line holding a backtick, its first credential keyword
+    match ends when the backticks are not read; None without a backtick or a
+    match. Nothing of the line past it may be stored."""
+    if "`" not in source:
+        return None
+    kept = [at for at, char in enumerate(source) if char != "`"]
+    assign = _CREDENTIAL_ASSIGN.search("".join(source[at] for at in kept))
+    return None if assign is None else kept[assign.end() - 1] + 1
+
+
 def _checked_lines(doc: _Doc, first: int, last: int, withhold: Withhold | None,
                    only: Collection[int] | None = None) -> list[tuple[int, bool, str]]:
     """(line number, whether it is in a fence, its text) of the lines
@@ -961,6 +973,12 @@ def _checked_lines(doc: _Doc, first: int, last: int, withhold: Withhold | None,
     and then to each token. A PEM block's lines give no token at all, whichever
     section they fall in: its body is base64 lines that a token split at `+`, `/`
     or `=` would cut under every length check (`doc.key_lines`).
+
+    The text of a line outside a fence is its prose, then its inline code. That
+    order can put a value ahead of the keyword it follows, so a line holding a
+    backtick is searched as written, backticks removed (`_written_end`), and a
+    match there cuts the line at its end before the prose and the code are
+    put together.
 
     `only` answers for those line numbers alone and reads no other line.
     """
@@ -987,9 +1005,17 @@ def _checked_lines(doc: _Doc, first: int, last: int, withhold: Withhold | None,
     for number, fenced, text in texts:
         if flagged and withhold is not None and _LINE_SHAPED.search(text) and withhold(text):
             continue
-        assign = _CREDENTIAL_ASSIGN.search(text)
-        if assign is not None:
-            text = text[:assign.start()]
+        source = text if fenced else doc.lines[number - 1].plain
+        end = _written_end(source)
+        if end is not None:
+            text = source[:end]
+            if not fenced:
+                _plain, prose, codes = _inline(text)
+                text = " ".join([prose, *codes])
+        else:
+            assign = _CREDENTIAL_ASSIGN.search(text)
+            if assign is not None:
+                text = text[:assign.start()]
         # A whitespace-delimited word that is credential-shaped as written
         # (`+`, `/` and `=` kept) is dropped whole before it is split into tokens.
         text = " ".join(word for word in text.split()
@@ -1061,9 +1087,9 @@ def _body_terms(bags: list[tuple[dict[str, Any], dict[str, float]]]
 #   * Names only: no line, no surrounding prose, no body text.
 #   * NEVER A CREDENTIAL: the span must come whole through the filter the body
 #     terms use (`_checked_lines`, which holds every rule), and the name itself
-#     through `_secret_shaped` and `_assigned`. That filter reads a line's inline
-#     code after its prose, so a line whose prose says `token:` gives no name:
-#     the stricter way. Here the filter takes under 200 of 21,800 rows.
+#     through `_secret_shaped` and `_assigned`. That filter cuts a line holding
+#     a backtick where its first keyword match ends as written, so no name
+#     after it comes through. Here the filter takes under 200 of 21,800 rows.
 
 #: Sections stored per name, the first in stored order. On this
 #: repository 14 of 8,040 names are in more (`profiles.py` in 123, `standard` in

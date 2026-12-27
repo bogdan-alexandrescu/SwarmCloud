@@ -1181,6 +1181,26 @@ def test_the_api_key_and_bearer_keywords_as_written(md, line):
     assert "plainword" in stored and value not in stored, stored
 
 
+@pytest.mark.parametrize("line", [
+    # The keyword and its separator, or the bearer word, inside inline code and
+    # the value in the prose after it.
+    "`password:` {v}", "`password =` {v}", "`password=` {v}", "Set `the token:` {v} here.",
+    "`Bearer ` {v}", "`Authorization: Bearer` {v}", "`bearer` {v}", "``secret:`` {v}",
+    # The keyword alone in inline code, the separator outside it.
+    "`password`: {v}", "`token` = {v}", "**`Password`**: {v}",
+    # The same in a fence.
+    "```\n`password`: {v}\n```"])
+def test_a_keyword_in_inline_code_hides_the_prose_after_it(md, line):
+    value = _word()
+    doc = ("# Keys\n\n`GATE_SLOTS`, plainword " + line.replace("```\n", "\n\n```\n")
+           .format(v=value) + "\n\n" + _FILLER)
+    result = _run(md, {"docs/keys.md": doc.encode()})
+    stored = {t for row in result["terms"] for t in row["terms"]}
+    assert "plainword" in stored and value not in stored, stored
+    assert "GATE_SLOTS" in _named(result)
+    assert value not in _named(result)
+
+
 def test_a_line_the_credential_check_flags_gives_no_name(md):
     doc = b"# N\n\n`plain_name` here.\nflagged: `other_name`.\n"
     result = md.extract({"docs/n.md": doc}, withhold=lambda text: "flagged" in text)
