@@ -292,3 +292,48 @@ The draw, the sample size, the seed and the bars do not change.
 **The audit is still pending as of this amendment.** Until it is done,
 RESULTS.md gives the agent's figure for each kind, labelled as awaiting the
 person's audit, and reports the edge bar as neither met nor missed.
+
+## Fourth run, 2026-12-27: what changes in the harness and why (nothing above changed)
+
+Written before the fourth run and before the harness change. Since the third
+run (`61bc233`), these product changes are in the code under measurement:
+
+* the extractor stores each section's distinctive body terms, and `doc-search`
+  ranks with them as a fifth field;
+* the extractor stores the names that inline code holds and no symbol answers
+  to, and `docs-for` falls back to them, labelling each row a text match;
+* on this branch, two fixes to what those two layers refuse to store.
+
+`run.py` changes in three places. None answers, asks or scores a question.
+
+1. **`edge-sample.tsv` keeps the verdicts.** The third run's `write_tsv` writes
+   the file from scratch and would drop `agent_verdict` and `agent_reason`,
+   which an agent added after that run. From this run on, a
+   drawn row takes `agent_verdict`, `agent_reason` and `person_verdict` from the
+   committed file when its edge is unchanged: the same evidence, kind, from, to,
+   line and source line. The confidence is not part of that, because the
+   verdicts were given from the document text and the target alone. A row whose
+   edge is not in the committed file has all three columns empty. `build.json`
+   records under `edge_sample` how many rows kept a verdict and how many have
+   none. The draw is unchanged.
+2. **The two new layers' bytes.** They are stored under manifest keys of their
+   own (`markdown_terms_shards`, `markdown_names_shards`), so section 1 step 6's
+   count of `markdown_shards` does not see them. `build.json` gives them beside
+   it, under `markdown_terms_bytes` and `markdown_names_bytes`.
+   `markdown_bytes` keeps its meaning, so it still compares with earlier runs.
+3. **The label of a false text-match row.** `diagnosis.json` groups the false
+   `names` pointers by the edge printed on the row. A text match prints no edge
+   and would be counted as `unparsed`; it is counted as `text match`.
+
+What does **not** change, with the reason:
+
+* **A text-match row is a pointer.** It is printed as a `docs-for` row,
+  `PATH:FIRST-LAST  …`, so section 3 counts it like any other: right when it
+  lands on a gold section, false when it does not.
+* **The body terms** change the order of `doc-search`'s rows, not their format.
+* The snapshot already holds every blob the writer stored, so both new layers
+  are staged with no change.
+
+No question, gold pointer, bar, lookup argument or scoring rule changed. The
+command is run twice, and RESULTS.md says whether the answers files were
+byte-identical.
