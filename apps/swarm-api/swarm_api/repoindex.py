@@ -89,7 +89,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, Any, Callable, Iterable, Literal, Mapping, Sequence
+from typing import Annotated, Any, Callable, Iterable, Literal, Mapping, Sequence, get_args
 from urllib.parse import quote
 
 from google.cloud import firestore
@@ -733,6 +733,45 @@ def _parse_time(value: Any) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
+#: At most this many problem lines name what is wrong, then `and N more`
+#: (`agent_worker.indexspec.MAX_PROBLEMS`, held equal by its parity test).
+_MAX_PROBLEMS = 20
+
+
+def _problem_lines(errors: Iterable[tuple[tuple[Any, ...], str]]) -> list[str]:
+    """Every error, as `field: message` lines (issue 687).
+
+    Errors with the same location, list indices aside, and the same message
+    are one line, in order of first appearance: a group of one reads
+    `a.0.b: message`, a larger one `a[*].b: message (n entries, first a.0.b)`.
+    Then the first `_MAX_PROBLEMS` lines, and `and N more` when any are left.
+    Measured 2026-12-18: the first 20 errors were 20 `test_map.N.command`
+    lines of 300, and the `truncated.0` error they hid failed the run after
+    its one repair turn. The worker restates this as `indexspec._collapse`;
+    change both together.
+    """
+    def where(loc: tuple[Any, ...]) -> str:
+        return ".".join(str(part) for part in loc) or "index"
+
+    groups: dict[tuple[tuple[Any, ...], str], list[tuple[Any, ...]]] = {}
+    for loc, message in errors:
+        key = (tuple(None if isinstance(part, int) else part for part in loc), message)
+        groups.setdefault(key, []).append(loc)
+    lines = []
+    for (pattern, message), locs in groups.items():
+        if len(locs) == 1:
+            lines.append(f"{where(locs[0])}: {message}")
+            continue
+        field = ""
+        for part in pattern:
+            field += "[*]" if part is None else f".{part}" if field else str(part)
+        lines.append(f"{field or 'index'}: {message} "
+                     f"({len(locs):,} entries, first {where(locs[0])})")
+    if len(lines) > _MAX_PROBLEMS:
+        return [*lines[:_MAX_PROBLEMS], f"and {len(lines) - _MAX_PROBLEMS:,} more"]
+    return lines
+
+
 def parse_index(text: str) -> dict[str, Any]:
     """`repo-index.json`'s text, checked against `RepoIndexSpec`, normalised.
 
@@ -749,10 +788,8 @@ def parse_index(text: str) -> dict[str, Any]:
     try:
         spec = RepoIndexSpec.model_validate(dict(value))
     except ValidationError as exc:
-        problems = []
-        for error in exc.errors()[:20]:
-            where = ".".join(str(part) for part in error.get("loc") or ()) or "index"
-            problems.append(f"{where}: {error.get('msg')}")
+        problems = _problem_lines(
+            (tuple(error.get("loc") or ()), str(error.get("msg"))) for error in exc.errors())
         raise InvalidIndex(
             f"{INDEX_FILE} does not match {SCHEMA}: " + "; ".join(problems),
             detail={"errors": problems},
@@ -768,6 +805,12 @@ def content_digest(text: str) -> str:
 # --------------------------------------------------------------------------
 # the indexer prompt and task (§3.1)
 # --------------------------------------------------------------------------
+
+#: TestEdge.command and AlwaysTest.command are optional and at least one
+#: character long; the 2026-12-18 run (issue 687) wrote "" for hundreds of
+#: edges because the shape listed a bare "command".
+_OPTIONAL_COMMAND = ('<optional: "<the command that runs it>", or leave the key out when '
+                     'there is none, never "">')
 
 _INDEX_SHAPE = (
     '  {"schema": "swarm.repo-index/v1", "commit_sha": "<the sha above>",\n'
@@ -785,10 +828,12 @@ _INDEX_SHAPE = (
     '                    "network" | "docker"], "covers": ["<source glob this suite covers>"]}],\n'
     '   "test_map": [{"source": "<source path or glob>", "test": "<test path>",\n'
     '                 "evidence": "import" | "naming" | "co-change" | "declared" | "path-ref" |\n'
-    '                             "ast" | "lsp", "command",\n'
+    '                             "ast" | "lsp",\n'
+    '                 "command": ' + _OPTIONAL_COMMAND + ',\n'
     '                 "confidence": <its 0-1 confidence>, "also_evidence": [<its other evidence>]}],\n'
     '   "test_coverage": <the extractor\'s test_coverage, as it wrote it>,\n'
-    '   "always_tests": [{"target", "because", "command", "source"}],\n'
+    '   "always_tests": [{"target", "because", "command": ' + _OPTIONAL_COMMAND + ',\n'
+    '                     "source"}],\n'
     '   "territory": [{"path", "rule", "source": "<the file that says so>"}],\n'
     '   "commands": [{"name", "kind": "build" | "lint" | "test" | "ci" | "other", "command", "source"}],\n'
     '   "hot_spots": [{"path", "changes", "co_changed": ["<path>"]}],\n'
@@ -799,7 +844,9 @@ _INDEX_SHAPE = (
     '                  "fallback"}],\n'
     '   "graph": {"symbols": <count>, "edges": <count>,\n'
     '             "top_symbols": [{"id": "<symbol id>", "callers": <count>}]},\n'
-    '   "truncated": ["<a list you cut to fit, e.g. modules>"]}\n'
+    '   "truncated": [<each list you cut to fit, written as exactly one of '
+    + ", ".join(f'"{name}"' for name in get_args(_TRUNCATABLE))
+    + ' -- the name alone, no other words>]}\n'
 )
 
 
