@@ -58,9 +58,9 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/runbooks/quota-throttled-tenant.md:37-75  Raising a throttled tenant > Why the target is low, and why it stays low  score 14.782  The quota broker runs AIMD per (provider, tenant) ([quota-management.md ",
-        "docs/multi-tenancy.md:664-670  Multi-tenancy > 3. Isolation, layer by layer > Capacity  score 9.629  `tenant:<id>` caps how much of the platform one tenant can hold.",
-        "docs/quota-management.md:29-52  Provider quota management > 1. Quota state  score 8.113  `quota/{provider}:{tenant_id}` — keyed by both, because tenants bring their own API keys."
+        "docs/runbooks/quota-throttled-tenant.md:37-75  Raising a throttled tenant > Why the target is low, and why it stays low  score 14.778  The quota broker runs AIMD per (provider, tenant) ([quota-management.md ",
+        "docs/multi-tenancy.md:664-670  Multi-tenancy > 3. Isolation, layer by layer > Capacity  score 9.625  `tenant:<id>` caps how much of the platform one tenant can hold.",
+        "docs/quota-management.md:29-52  Provider quota management > 1. Quota state  score 8.107  `quota/{provider}:{tenant_id}` — keyed by both, because tenants bring their own API keys."
       ]
     },
     "explains-10": {
@@ -77,9 +77,9 @@
       ],
       "kind": "explains",
       "printed_rows": [
-        "docs/acceptance.md:209-237  The acceptance suite > What each check asserts, and why > claude-code  score 10.922  Prompts are one or two sentences: every check spends subscription quota.",
-        "docs/acceptance.md:107-140  The acceptance suite > The never-touch list is read before anything runs, and retried (2026-11-24)  score 9.513  The swarm-verify job sources `scripts/lib/commo",
-        "docs/acceptance.md:1-12  The acceptance suite  score 7.599  `scripts/acceptance/run.sh` dispatches **real** agents against a deployed environment and asserts what they **produced**"
+        "docs/acceptance.md:209-237  The acceptance suite > What each check asserts, and why > claude-code  score 10.921  Prompts are one or two sentences: every check spends subscription quota.",
+        "docs/acceptance.md:107-140  The acceptance suite > The never-touch list is read before anything runs, and retried (2026-11-24)  score 9.512  The swarm-verify job sources `scripts/lib/commo",
+        "docs/acceptance.md:1-12  The acceptance suite  score 7.598  `scripts/acceptance/run.sh` dispatches **real** agents against a deployed environment and asserts what they **produced**"
       ]
     },
     "explains-12": {

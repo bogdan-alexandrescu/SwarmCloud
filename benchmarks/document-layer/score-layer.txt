@@ -3,14 +3,14 @@ explains-01	explains	yes	1438	360	2	0	1/1
 explains-02	explains	no	1283	321	3	0	0/1
 explains-03	explains	yes	1219	305	2	0	1/1
 explains-04	explains	no	1084	271	3	0	0/1
-explains-05	explains	yes	958	240	2	1	1/1
+explains-05	explains	yes	960	240	2	1	1/1
 explains-06	explains	yes	1242	311	2	0	1/1
 explains-07	explains	yes	1146	287	2	1	1/1
 explains-08	explains	yes	1035	259	2	0	1/1
 explains-09	explains	yes	1243	311	2	0	1/1
 explains-10	explains	no	1128	282	3	0	0/1
 explains-11	explains	yes	1206	302	2	0	1/1
-explains-12	explains	no	1354	339	3	0	0/1
+explains-12	explains	no	1353	339	3	0	0/1
 explains-13	explains	no	1110	278	3	0	0/1
 explains-14	explains	yes	1463	366	2	0	1/1
 explains-15	explains	yes	1428	357	2	0	1/1
@@ -31,7 +31,7 @@ says-09	says	yes	1635	409	0	0	1/1
 says-10	says	yes	3083	771	0	0	1/1
 says-11	says	yes	2790	698	0	0	1/1
 says-12	says	yes	1578	395	0	0	1/1
-says-13	says	no	1456	364	0	0	0/1
+says-13	says	no	1455	364	0	0	0/1
 says-14	says	yes	1261	316	0	0	1/1
 says-15	says	yes	1497	375	0	0	1/1
 says-16	says	yes	3327	832	0	0	1/1
@@ -62,12 +62,12 @@ names-20	names	no	789	198	0	0	2/3
 undocumented-01	undocumented	no	1408	352	3	0	0/0
 undocumented-02	undocumented	no	1388	347	3	0	0/0
 undocumented-03	undocumented	no	1201	301	3	0	0/0
-undocumented-04	undocumented	no	1122	281	3	0	0/0
+undocumented-04	undocumented	no	1123	281	3	0	0/0
 undocumented-05	undocumented	no	1094	274	3	0	0/0
-undocumented-06	undocumented	no	1279	320	3	0	0/0
+undocumented-06	undocumented	no	1278	320	3	0	0/0
 
-explains: questions=20, answered=20, correct=14, bytes=24260, tokens=6071, tokens_per_correct=433.6, false_pointers=46, tempting_hits=2
-says: questions=20, answered=20, correct=19, bytes=39935, tokens=9991, tokens_per_correct=525.8, false_pointers=0, tempting_hits=0
+explains: questions=20, answered=20, correct=14, bytes=24261, tokens=6071, tokens_per_correct=433.6, false_pointers=46, tempting_hits=2
+says: questions=20, answered=20, correct=19, bytes=39934, tokens=9991, tokens_per_correct=525.8, false_pointers=0, tempting_hits=0
 names: questions=20, answered=20, correct=7, bytes=14724, tokens=3688, tokens_per_correct=526.9, false_pointers=0, tempting_hits=0, recall=0.5166666666666667, precision=1.0, macro_recall=0.55
 undocumented: questions=6, answered=6, correct=0, bytes=7492, tokens=1875, tokens_per_correct=None, false_pointers=18, tempting_hits=0
 

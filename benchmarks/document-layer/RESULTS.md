@@ -1067,14 +1067,15 @@ overview names (0 of 48 not paths).
 
 ## Fourth run, 2026-12-27
 
-* Product code: `main` at `c5caf10` and this branch's two fixes to what the
+* Product code: `main` at `c5caf10` and this branch's three fixes to what the
   Markdown indexer refuses to store. Since the third run (`61bc233`):
   * `d6c6e43`: each section's distinctive body terms are stored, and
     `doc-search` ranks with them as a fifth field;
   * `c5caf10`: the names that inline code holds and no symbol answers to are
     stored, and `docs-for` falls back to them as labelled text matches;
-  * this branch: a key block is the whole document's, not one section's, and
-    the keyword pattern accepts two more spellings
+  * this branch: a key block is the whole document's, not one section's, the
+    keyword pattern accepts two more spellings, and it is also read on a line
+    as written, so a keyword in inline code counts
     ([the repository index design](../../docs/repo-index.md), "What a credential
     keyword covers"). No tracked Markdown file on this branch holds a key block.
 * **The harness changed in three places, fixed in METHOD.md first** ("Fourth
@@ -1124,21 +1125,21 @@ wrong now:** none.
 
 | measure | third run | fourth run |
 |---|---|---|
-| extractor, whole tree (`--no-lsp`) | 43.0 s | 43.5 s (43.8 s in the other run) |
-| writer | 38.0 s | 50.2 s (50.4 s) |
-| markdown layer alone (`mine_markdown`) | 7.46 s | **19.14 s** (18.61 s) |
+| extractor, whole tree (`--no-lsp`) | 43.0 s | 44.9 s (45.0 s in the other run) |
+| writer | 38.0 s | 52.5 s (53.4 s) |
+| markdown layer alone (`mine_markdown`) | 7.46 s | **21.45 s** (21.30 s) |
 | sections stored / edges stored | 5,958 / 30,654 | 5,958 / 30,654 |
 | markdown layer stored / raw | 2,454,428 / 21,598,874 bytes | 2,454,428 / 21,598,874 bytes |
-| body terms stored / raw | none | 436,662 / 1,982,889 bytes, 37 blobs |
-| names index stored / raw | none | 264,944 / 4,021,596 bytes, 34 blobs (its section cap cut 326 rows) |
-| whole graph, raw / stored | 273,243,849 / 22,579,107 bytes | 279,248,334 / 23,280,713 bytes |
-| `doc-search`, median (max), 28 calls | 3.80 s (5.74 s) | 4.51 s (6.51 s); median 4.68 s in the other run |
-| `docs-for`, median (max), 20 calls | 1.42 s (2.25 s) | 1.50 s (2.34 s) |
-| `section`, median (max), 20 calls | 2.32 s (2.50 s) | 2.33 s (2.47 s) |
+| body terms stored / raw | none | 436,670 / 1,982,892 bytes, 37 blobs |
+| names index stored / raw | none | 265,061 / 4,023,620 bytes, 34 blobs (its section cap cut 326 rows) |
+| whole graph, raw / stored | 273,243,849 / 22,579,107 bytes | 279,250,361 / 23,280,838 bytes |
+| `doc-search`, median (max), 28 calls | 3.80 s (5.74 s) | 4.72 s (7.03 s); median 4.73 s in the other run |
+| `docs-for`, median (max), 20 calls | 1.42 s (2.25 s) | 1.54 s (2.63 s) |
+| `section`, median (max), 20 calls | 2.32 s (2.50 s) | 2.41 s (2.69 s) |
 
 **Timings vary from run to run**, as the other run's figures show, and the
 third run was made on another day. The markdown pass is the one difference too
-large for that: about 11 s more, in both runs. The likely cause is the body
+large for that: about 14 s more, in both runs. The likely cause is the body
 terms and the names index, which are new work in that pass. It was not
 profiled. `doc-search` is still over the terse hooks' 2-second limit.
 

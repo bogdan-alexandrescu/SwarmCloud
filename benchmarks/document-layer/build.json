@@ -10,10 +10,10 @@
     "no_agent_verdict": 0,
     "rows": 300
   },
-  "extract_seconds": 43.5,
+  "extract_seconds": 44.9,
   "graph_bytes": {
-    "raw": 279248334,
-    "stored": 23280713
+    "raw": 279250361,
+    "stored": 23280838
   },
   "line_checks": {
     "says-01": {
@@ -115,18 +115,18 @@
   "lookup_seconds": {
     "doc-search": {
       "calls": 28,
-      "max": 6.51,
-      "median": 4.51
+      "max": 7.03,
+      "median": 4.72
     },
     "docs-for": {
       "calls": 20,
-      "max": 2.34,
-      "median": 1.5
+      "max": 2.63,
+      "median": 1.54
     },
     "section": {
       "calls": 20,
-      "max": 2.47,
-      "median": 2.33
+      "max": 2.69,
+      "median": 2.41
     }
   },
   "lsp": "off (--no-lsp)",
@@ -142,7 +142,7 @@
       "stability": null,
       "truncated": []
     },
-    "seconds": 19.14
+    "seconds": 21.45
   },
   "markdown_block": {
     "available": true,
@@ -195,25 +195,25 @@
   "markdown_names_bytes": {
     "section_names": {
       "blobs": 34,
-      "raw_bytes": 4021596,
-      "stored_bytes": 264944
+      "raw_bytes": 4023620,
+      "stored_bytes": 265061
     },
     "total": {
       "blobs": 34,
-      "raw_bytes": 4021596,
-      "stored_bytes": 264944
+      "raw_bytes": 4023620,
+      "stored_bytes": 265061
     }
   },
   "markdown_terms_bytes": {
     "section_terms": {
       "blobs": 37,
-      "raw_bytes": 1982889,
-      "stored_bytes": 436662
+      "raw_bytes": 1982892,
+      "stored_bytes": 436670
     },
     "total": {
       "blobs": 37,
-      "raw_bytes": 1982889,
-      "stored_bytes": 436662
+      "raw_bytes": 1982892,
+      "stored_bytes": 436670
     }
   },
   "overview": {
@@ -327,7 +327,7 @@
     "sections": 5958,
     "sections_omitted": 0
   },
-  "write_seconds": 50.2,
+  "write_seconds": 52.5,
   "writer_report_markdown": {
     "available": true,
     "reason": null

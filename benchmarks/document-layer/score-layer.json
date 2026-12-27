@@ -132,7 +132,7 @@
     },
     {
       "answered": true,
-      "bytes": 958,
+      "bytes": 960,
       "correct": true,
       "false_pointers": 2,
       "gold_found": 1,
@@ -216,7 +216,7 @@
     },
     {
       "answered": true,
-      "bytes": 1354,
+      "bytes": 1353,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -468,7 +468,7 @@
     },
     {
       "answered": true,
-      "bytes": 1456,
+      "bytes": 1455,
       "correct": false,
       "false_pointers": 0,
       "gold_found": 0,
@@ -840,7 +840,7 @@
     },
     {
       "answered": true,
-      "bytes": 1122,
+      "bytes": 1123,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -864,7 +864,7 @@
     },
     {
       "answered": true,
-      "bytes": 1279,
+      "bytes": 1278,
       "correct": false,
       "false_pointers": 3,
       "gold_found": 0,
@@ -881,7 +881,7 @@
     "kinds": {
       "explains": {
         "answered": 20,
-        "bytes": 24260,
+        "bytes": 24261,
         "correct": 14,
         "false_pointers": 46,
         "questions": 20,
@@ -904,7 +904,7 @@
       },
       "says": {
         "answered": 20,
-        "bytes": 39935,
+        "bytes": 39934,
         "correct": 19,
         "false_pointers": 0,
         "questions": 20,
